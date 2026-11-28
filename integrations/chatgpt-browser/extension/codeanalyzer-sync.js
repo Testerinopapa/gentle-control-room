@@ -16,7 +16,8 @@
          marker!==document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]'))return;
       const report=response.report;
       if(!report){if(previous!==null)window.postMessage({type:"CODEANALYZER_REPORT_CLEARED_V1"},ORIGIN);previous=null;return;}
-      if(typeof report.id!=="string"||typeof report.raw!=="string"||previous===report.id)return;
+      if(typeof report.id!=="string"||!(/^[a-f0-9-]{36}$/i.test(report.id))||
+         typeof report.raw!=="string"||new TextEncoder().encode(report.raw).length>250000||previous===report.id)return;
       window.postMessage({type:"CODEANALYZER_REPORT_V1",mode:"extension-local",raw:report.raw,requestId:report.id},ORIGIN);
       // Only acknowledge delivery when the dashboard schema parser accepts it.
       // Retry if the receiver is not ready; never count a post as a receipt.
