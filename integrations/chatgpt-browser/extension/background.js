@@ -773,7 +773,7 @@ async function fetchVerificationPage(url) {
     if(!response.ok)throw Error("GitHub verification HTTP "+response.status);
     if(Number(response.headers?.get?.("content-length")||0)>1000000)throw Error("Verification response too large");
     const raw=await response.text();
-    if(raw.length>1000000)throw Error("Verification response too large");
+    if(new TextEncoder().encode(raw).length>1000000)throw Error("Verification response too large");
     return {body:JSON.parse(raw),more:/rel="next"/.test(response.headers?.get?.("link")||"")};
   }finally{clearTimeout(timer);}
 }

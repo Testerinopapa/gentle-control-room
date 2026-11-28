@@ -115,3 +115,13 @@ test("exact SHA verification keeps failure, pending, empty, and partial results 
  const h=setup(turn("user","u1","Fix bug")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),transport);
  try{const r=await h.send();assert.equal(r.ok,true,r.error);const v=r.data.githubVerification[0];assert.equal(v.actionsLookup,"partial");assert.deepEqual(Array.from(v.runs,x=>[x.status,x.conclusion]),[["completed","success"],["completed","failure"],["pending",null]]);assert.equal(v.pulls[0].state,"merged");assert.equal(v.pullsLookup,"complete");assert.equal(h.storageAccesses(),0);}finally{h.close();}
 });
+
+test("verification enforces the UTF-8 byte limit rather than character count",async()=>{
+ const sha=shas[0];
+ const h=setup(turn("user","u1","Validate response size")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>{
+  if(address.includes("/actions/runs"))return new Response(JSON.stringify({total_count:0,workflow_runs:[],padding:"é".repeat(510000)}));
+  if(address.includes("/pulls?"))return new Response("[]");
+  return new Response(JSON.stringify({sha,files:[{filename:"src/test.js",status:"modified",additions:1,deletions:0,patch:"@@ -1 +1 @@\n+x"}]}));
+ });
+ try{const r=await h.send();assert.equal(r.ok,true,r.error);assert.equal(r.data.githubVerification[0].actionsLookup,"unavailable");assert.equal(r.data.githubVerification[0].pullsLookup,"complete");}finally{h.close();}
+});
