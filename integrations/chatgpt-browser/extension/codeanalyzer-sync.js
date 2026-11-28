@@ -29,5 +29,8 @@
     }catch{ /* Extension reload or a closed dashboard; retry on next tick. */ }
     finally{inFlight=false;}
   }
-  void sync();setInterval(sync,1500);
+  // Hidden tabs do not need repeated polling. Refresh immediately on focus.
+  function poll(){if(!document.hidden)void sync();}
+  document.addEventListener("visibilitychange",poll);
+  poll();setInterval(poll,1500);
 })();
