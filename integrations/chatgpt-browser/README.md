@@ -1,3 +1,7 @@
+## Report delivery acknowledgement (0.9.32)
+
+The Analyze action stores the local report, reinjects the idempotent receiver into an already-open exact-origin dashboard, and checks the acknowledgement for the saved report ID. If no dashboard tab is open, it opens the known dashboard in an inactive tab; actual delivery remains pending until the receiver accepts the schema. The status distinguishes saved, accepted, rejected, waiting and permission/navigation errors. No report data is sent to any other site or network service. The dashboard must be opened as a top-level tab, not the embedded Lovable editor preview. This uses existing permissions and session storage; native host installation is unchanged.
+
 ## GitHub verification (0.9.31)
 
 The explicit Analyze workflow retrieves up to 10 GitHub Actions runs for each exact retrieved public commit SHA and up to 10 associated pull requests. It distinguishes incomplete/unavailable lookups from an empty result, filters mismatched SHAs, and exports metadata separately from model-generated findings. No logs, artifacts or actor details are exported. A success conclusion means GitHub reported a successful workflow, not proof of deployment, live functionality, authorship or complete test coverage. PR association and merged_at are not proof of current branch ancestry. No new permission, token or native host installation is necessary for this addition; public API limits apply. The report requires the updated CodeAnalyzer dashboard; old reports remain supported.

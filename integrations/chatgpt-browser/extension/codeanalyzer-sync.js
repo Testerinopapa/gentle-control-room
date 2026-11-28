@@ -1,31 +1,40 @@
-// Fixed-origin content script. Pull only while the CodeAnalyzer dashboard
-// has installed its receiver. Reports never travel over a network request.
+// Fixed-origin content script. Idempotent injection repairs already-open
+// dashboards after an extension reload. No report is sent over the network.
 (() => {
   const ORIGIN="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app";
-  if(location.origin!==ORIGIN||window.top!==window)return;
-  let previous=null,inFlight=false,receiver=null;
-  async function sync(){
-    if(inFlight)return;
-    const marker=document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]');
-    if(!marker){receiver=null;previous=null;return;}
+  if(location.origin!==ORIGIN||window.top!==window||globalThis.GcrCodeAnalyzerSync)return;
+  const selector='[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]';
+  let previous=null,receiver=null,inFlight=null;
+  async function deliver(){
+    const marker=document.querySelector(selector);
+    if(!marker){receiver=null;previous=null;return {status:"not-ready"};}
     if(receiver!==marker){receiver=marker;previous=null;}
-    inFlight=true;
     try{
       const response=await chrome.runtime.sendMessage({type:"codeAnalyzerReadLatest"});
-      if(!response?.ok||!marker.isConnected)return;
+      if(!response?.ok)return {status:"read-failed"};
+      if(!marker.isConnected||document.querySelector(selector)!==marker)return {status:"not-ready"};
       const report=response.report;
-      if(!report){if(previous!==null)window.postMessage({type:"CODEANALYZER_REPORT_CLEARED_V1"},ORIGIN);previous=null;return;}
-      if(typeof report.id!=="string"||typeof report.raw!=="string"||previous===report.id)return;
+      if(!report){if(previous!==null)window.postMessage({type:"CODEANALYZER_REPORT_CLEARED_V1"},ORIGIN);previous=null;return {status:"empty"};}
+      if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(report.id)||typeof report.raw!=="string"||new TextEncoder().encode(report.raw).length>250000)return {status:"invalid"};
+      if(previous===report.id&&marker.getAttribute("data-codeanalyzer-ack")===report.id)return {status:"accepted",id:report.id};
+      if(marker.getAttribute("data-codeanalyzer-rejected")===report.id)return {status:"rejected",id:report.id};
       window.postMessage({type:"CODEANALYZER_REPORT_V1",mode:"extension-local",raw:report.raw,requestId:report.id},ORIGIN);
-      // Only acknowledge delivery when the dashboard schema parser accepts it.
-      // Retry if the receiver is not ready; never count a post as a receipt.
-      if(marker.getAttribute("data-codeanalyzer-ack")===report.id)previous=report.id;
-      else {
+      for(let i=0;i<20;i++){
+        if(!marker.isConnected||document.querySelector(selector)!==marker)return {status:"not-ready"};
+        if(marker.getAttribute("data-codeanalyzer-ack")===report.id){previous=report.id;return {status:"accepted",id:report.id};}
+        if(marker.getAttribute("data-codeanalyzer-rejected")===report.id)return {status:"rejected",id:report.id};
         await new Promise(resolve=>setTimeout(resolve,100));
-        if(marker.getAttribute("data-codeanalyzer-ack")===report.id)previous=report.id;
       }
-    }catch{ /* Extension reload or a closed dashboard; retry on next tick. */ }
-    finally{inFlight=false;}
+      return {status:"not-acknowledged",id:report.id};
+    }catch{return {status:"read-failed"};}
   }
-  void sync();setInterval(sync,1500);
+  function sync(){
+    if(!inFlight)inFlight=deliver().finally(()=>{inFlight=null;});
+    return inFlight;
+  }
+  globalThis.GcrCodeAnalyzerSync=Object.freeze({sync});
+  function poll(){if(!document.hidden)void sync();}
+  document.addEventListener("visibilitychange",poll);
+  void sync();
+  setInterval(poll,1500);
 })();

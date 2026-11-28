@@ -1054,6 +1054,32 @@ function codeAnalyzerSender(sender) {
   try { return Boolean(sender.tab) && sender.frameId === 0 &&
     new URL(sender.url).origin === CODEANALYZER_ORIGIN; } catch { return false; }
 }
+// Explicit Analyze also repairs an already-open exact-origin tab. A stored
+// report alone is not a delivery acknowledgement. Do not send raw report
+// data in the injection call; the content script pulls via its scoped sender.
+async function deliverCodeAnalyzerReport(id) {
+  try {
+    if(typeof chrome.tabs.query!=="function")return {delivery:"waiting"};
+    const tabs=await chrome.tabs.query({url:CODEANALYZER_ORIGIN+"/*"});
+    const eligibleTabs=tabs.filter(t=>Number.isInteger(t.id)&&typeof t.url==="string"&&new URL(t.url).origin===CODEANALYZER_ORIGIN&&new URL(t.url).pathname==="/dashboard");
+    if(!eligibleTabs.length){
+      if(typeof chrome.tabs.create==="function"){
+        await chrome.tabs.create({url:CODEANALYZER_ORIGIN+"/dashboard",active:false});
+        return {delivery:"opened"};
+      }
+      return {delivery:"waiting"};
+    }
+    const results=await Promise.allSettled(eligibleTabs.slice(0,3).map(async tab=>{
+      await chrome.scripting.executeScript({target:{tabId:tab.id},files:["codeanalyzer-sync.js"]});
+      const reply=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>globalThis.GcrCodeAnalyzerSync?.sync()});
+      return reply?.[0]?.result;
+    }));
+    if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="accepted"&&r.value.id===id))return {delivery:"accepted"};
+    if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="rejected"&&r.value.id===id))return {delivery:"rejected"};
+    if(results.every(r=>r.status==="rejected"))return {delivery:"permission-or-navigation"};
+    return {delivery:"waiting"};
+  } catch {return {delivery:"permission-or-navigation"};}
+}
 async function codeAnalyzerSync(message,sender) {
   if (message.type==="codeAnalyzerReadLatest") {
     if (!codeAnalyzerSender(sender)) return {ok:false};
@@ -1068,8 +1094,9 @@ async function codeAnalyzerSync(message,sender) {
   if (typeof message.raw!=="string"||new TextEncoder().encode(message.raw).length>250000) return {ok:false,error:"Invalid report size"};
   let report;try{report=JSON.parse(message.raw);}catch{return {ok:false,error:"Invalid report JSON"};}
   if(report.schema!=="codeanalyzer.work-report.v1"||report.source!=="gentle-control-room"||!Array.isArray(report.tasks)||!Array.isArray(report.findings)||!Array.isArray(report.recommendations))return {ok:false,error:"Invalid report format"};
-  await chrome.storage.session.set({[CODEANALYZER_LATEST]:{id:crypto.randomUUID(),raw:message.raw}});
-  return {ok:true};
+  const id=crypto.randomUUID();
+  await chrome.storage.session.set({[CODEANALYZER_LATEST]:{id,raw:message.raw}});
+  return {ok:true,id,...await deliverCodeAnalyzerReport(id)};
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {

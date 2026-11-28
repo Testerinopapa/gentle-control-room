@@ -2648,3 +2648,20 @@ test("report export attaches API verification only for cited commits",()=>{
  const records=[{commit:key,checkedAt:"2026-11-28T00:00:00.000Z",actionsLookup:"complete",pullsLookup:"unavailable",runs:[{id:1,name:"Build",status:"completed",conclusion:"failure"}],pulls:[]},{commit:other}];
  const out=JSON.parse(build(attach(report,records),new Date("2026-11-28T00:00:00Z")));assert.equal(out.githubVerification.length,1);assert.equal(out.githubVerification[0].runs[0].conclusion,"failure");assert.equal(out.tasks[0].status,"unknown");
 });
+
+test("dashboard content script pulls a stored report and acknowledges only accepted schema delivery",async()=>{
+ const source=readFileSync(new URL("../extension/codeanalyzer-sync.js",import.meta.url),"utf8");
+ const origin="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app",id="00000000-0000-4000-8000-000000000001";
+ const dom=new JSDOM('<div data-codeanalyzer-import="v1" data-codeanalyzer-ready="v1"></div>',{url:origin+"/dashboard"});
+ const marker=dom.window.document.querySelector("div"),posts=[];
+ let report={id,raw:JSON.stringify({schema:"codeanalyzer.work-report.v1"})},reject=false;
+ const window={postMessage(message,destination){assert.equal(destination,origin);posts.push(message);marker.setAttribute(reject?"data-codeanalyzer-rejected":"data-codeanalyzer-ack",message.requestId);}};
+ window.top=window;
+ const ctx=vm.createContext({window,location:{origin},document:dom.window.document,chrome:{runtime:{sendMessage:async()=>({ok:true,report})}},TextEncoder,setTimeout,clearTimeout,setInterval:()=>1});
+ vm.runInContext(source,ctx);
+ const result=await ctx.GcrCodeAnalyzerSync.sync();assert.equal(result.status,"accepted");assert.equal(result.id,id);
+ vm.runInContext(source,ctx);await ctx.GcrCodeAnalyzerSync.sync();assert.equal(posts.length,1,"duplicate injection cannot repost acknowledged reports");
+ reject=true;report={...report,id:"00000000-0000-4000-8000-000000000002"};
+ assert.equal((await ctx.GcrCodeAnalyzerSync.sync()).status,"rejected");
+ dom.window.close();
+});
