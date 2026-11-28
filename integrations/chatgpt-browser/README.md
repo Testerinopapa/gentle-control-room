@@ -1,3 +1,7 @@
+## Public patch fallback (0.9.33)
+
+When an explicitly requested public commit lookup receives HTTP 403 or 429, the isolated Analyze action pauses REST requests according to rate-limit headers (or a conservative one-minute pause) and attempts GitHub's standard public commit .patch URL. Only exact-SHA mail-format patches with unambiguous safe paths and valid bounded unified hunks are accepted. Binary, unsupported, sensitive, and inaccessible patches are not invented. The fallback uses no cookies or tokens; it requires the additional github.com host permission and does not bypass private repository access. CI/PR data may remain unavailable until REST access resumes. No new native host installation is needed. The backoff is in service-worker memory and is not a guarantee across browser restarts.
+
 ## Report delivery acknowledgement (0.9.32)
 
 The Analyze action stores the local report, reinjects the idempotent receiver into an already-open exact-origin dashboard, and checks the acknowledgement for the saved report ID. If no dashboard tab is open, it opens the known dashboard in an inactive tab; actual delivery remains pending until the receiver accepts the schema. The status distinguishes saved, accepted, rejected, waiting and permission/navigation errors. No report data is sent to any other site or network service. The dashboard must be opened as a top-level tab, not the embedded Lovable editor preview. This uses existing permissions and session storage; native host installation is unchanged.

@@ -32,7 +32,7 @@ function setup(html, transport = fetch) {
     fetch: async (address, options) => {
       requests.push(address);
       const result = await transport(address, options);
-      if (result.ok) raw.set(address, await result.clone().json());
+      if (result.ok && !address.endsWith(".patch")) raw.set(address, await result.clone().json());
       return result;
     } });
   ctx.importScripts = name => vm.runInContext(source(name), ctx);
@@ -114,4 +114,14 @@ test("exact SHA verification keeps failure, pending, empty, and partial results 
  };
  const h=setup(turn("user","u1","Fix bug")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),transport);
  try{const r=await h.send();assert.equal(r.ok,true,r.error);const v=r.data.githubVerification[0];assert.equal(v.actionsLookup,"partial");assert.deepEqual(Array.from(v.runs,x=>[x.status,x.conclusion]),[["completed","success"],["completed","failure"],["pending",null]]);assert.equal(v.pulls[0].state,"merged");assert.equal(v.pullsLookup,"complete");assert.equal(h.storageAccesses(),0);}finally{h.close();}
+});
+
+test("REST 403 backoff retrieves a real-shaped public patch and does not retry REST verification",async()=>{
+ const sha=shas[0];const patch="From "+sha+" Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Repair sample\n\n---\n diff summary\n\ndiff --git a/src/example.js b/src/example.js\nindex abc..def 100644\n--- a/src/example.js\n+++ b/src/example.js\n@@ -1 +1 @@\n-old\n+new\n-- \n2.50.0\n";
+ const h=setup(turn("user","u1","Fix sample")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>address.endsWith(".patch")?new Response(patch):new Response("",{status:403,headers:{"x-ratelimit-remaining":"0","x-ratelimit-reset":String(Math.floor(Date.now()/1000)+3600)}}));
+ try{const r=await h.send();assert.equal(r.ok,true,r.error);assert.equal(r.diagnostics.retrieved,1);const c=r.data.commits[repo+"@"+sha];assert.equal(c.files[0].patch,"@@ -1 +1 @@\n-old\n+new");assert.equal(c.message,"Repair sample");assert.equal(r.data.githubVerification[0].actionsLookup,"unavailable");assert.equal(r.data.githubVerification[0].pullsLookup,"unavailable");assert.equal(h.requests.length,2);assert.ok(h.requests[1].endsWith(".patch"));}finally{h.close();}
+});
+test("public patch fallback rejects an incorrect commit identity",async()=>{
+ const sha=shas[0];const h=setup(turn("user","u1","Fix sample")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>address.endsWith(".patch")?new Response("From "+"b".repeat(40)+" Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Different change\n"):new Response("",{status:429}));
+ try{const r=await h.send();assert.equal(r.diagnostics.retrieved,0);assert.match(r.diagnostics.failures[0].error,/SHA mismatch/);}finally{h.close();}
 });

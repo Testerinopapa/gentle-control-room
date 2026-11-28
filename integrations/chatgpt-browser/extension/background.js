@@ -424,6 +424,102 @@ function secretPath(path) {
 function patchLooksSensitive(patch) {
   return /(?:-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|gh[pousr]_[a-zA-Z0-9]{20,}|sk-[a-zA-Z0-9_-]{24,})/.test(patch);
 }
+// Bounded, explicit public commit patch retrieval. This is not authenticated
+// access; never follow redirects or send cookies. No fallback for a private
+// or missing commit, and no guesses about missing/quoted paths.
+let githubRestBlockedUntil=0;
+function observeGitHubRateLimit(response){
+  if(response.status!==403&&response.status!==429)return;
+  const remaining=response.headers?.get?.("x-ratelimit-remaining");
+  const retry=response.headers?.get?.("retry-after");
+  const reset=response.headers?.get?.("x-ratelimit-reset");
+  const now=Date.now();
+  const until=remaining==="0"&&Number(reset)>0?Number(reset)*1000:
+    retry!==null&&retry!==undefined&&Number(retry)>0?now+Number(retry)*1000:now+60000;
+  githubRestBlockedUntil=Math.max(githubRestBlockedUntil,now+1000,until);
+}
+function githubRestPauseMessage(){
+  return "GitHub REST unavailable; retry after "+new Date(githubRestBlockedUntil).toISOString();
+}
+function parsePublicCommitPatch(text,sha){
+  if(typeof text!=="string"||!/^From [a-f0-9]{40} Mon Sep 17 00:00:00 2001\r?\n/i.test(text)||text.slice(5,45).toLowerCase()!==sha.toLowerCase())throw Error("Public patch SHA mismatch or unsupported format");
+  const lines=text.replace(/\r\n/g,"\n").split("\n");
+  const firstDiff=lines.findIndex(line=>line.startsWith("diff --git "));
+  if(firstDiff<0)throw Error("No public textual diff");
+  const subject=lines.slice(0,firstDiff).find(line=>line.startsWith("Subject: "))||"";
+  const message=subject.replace(/^Subject:\s*(?:\[PATCH[^\]]*\]\s*)?/,"").slice(0,160);
+  const files=[];let changedFiles=0,total=0;
+  for(let i=firstDiff;i<lines.length;){
+    if(!lines[i].startsWith("diff --git ")){i++;continue;}
+    const start=i++;while(i<lines.length&&!lines[i].startsWith("diff --git "))i++;
+    changedFiles++;
+    // Restrict to unambiguous simple git paths; fail closed on quoted,
+    // whitespace-containing or unusual filenames rather than misattribute.
+    const match=/^diff --git a\/([^\s"\\]+) b\/([^\s"\\]+)$/.exec(lines[start]);
+    if(!match)continue;
+    const old=match[1],path=match[2];
+    if(secretPath(path)||secretPath(old))continue;
+    const section=lines.slice(start+1,i);
+    const hunk=section.findIndex(line=>line.startsWith("@@ "));
+    if(hunk<0)continue;
+    const header=section.slice(0,hunk);
+    if(!header.includes("--- a/"+old)&&!header.includes("--- /dev/null"))continue;
+    if(!header.includes("+++ b/"+path)&&!header.includes("+++ /dev/null"))continue;
+    // Consume only valid unified hunk lines with exact old/new line counts.
+    // This excludes mail trailers, arbitrary appended prose and binary blobs.
+    const out=[];let additions=0,deletions=0,j=hunk,valid=true;
+    while(j<section.length&&section[j].startsWith("@@ ")){
+      const h=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(section[j]);
+      if(!h){valid=false;break;}
+      let a=Number(h[2]??1),b=Number(h[4]??1);
+      if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a>MAX_RESPONSE_BYTES||b>MAX_RESPONSE_BYTES){valid=false;break;}
+      out.push(section[j++]);
+      while(a||b){
+        const line=section[j++];
+        if(typeof line!=="string"){valid=false;break;}
+        if(line==="\\ No newline at end of file"){out.push(line);continue;}
+        if(line.startsWith("+")){b--;additions++;}
+        else if(line.startsWith("-")){a--;deletions++;}
+        else if(line.startsWith(" ")){a--;b--;}
+        else {valid=false;break;}
+        if(a<0||b<0){valid=false;break;}
+        out.push(line);
+      }
+      if(!valid)break;
+      if(section[j]==="\\ No newline at end of file")out.push(section[j++]);
+    }
+    if(!valid||!out.length)continue;
+    const patch=out.join("\n");
+    if(new TextEncoder().encode(patch).length>MAX_PATCH_BYTES||patchLooksSensitive(patch))continue;
+    if(total+patch.length>120000||files.length>=20)break;
+    total+=patch.length;
+    const status=header.includes("--- /dev/null")?"added":header.includes("+++ /dev/null")?"removed":old!==path?"renamed":"modified";
+    files.push({path,previousPath:old,status,additions,deletions,patch});
+  }
+  return {status:files.length?"retrieved":"metadata_only",files,changedFiles,message,committedAt:null,
+    note:"Public GitHub patch endpoint; only supported safe textual hunks retained. Authorship, tests and outcome are unverified."};
+}
+async function fetchPublicCommitPatch(repository,sha){
+  if(!/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repository)||repository.split("/").some(p=>p==="."||p==="..")||!/^[a-f0-9]{40}$/i.test(sha))throw Error("Invalid commit reference");
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);
+  try{
+    const response=await fetch("https://github.com/"+repository+"/commit/"+sha+".patch",{headers:{Accept:"text/plain"},credentials:"omit",redirect:"error",signal:controller.signal});
+    if(!response.ok)throw Error("Public patch returned HTTP "+response.status);
+    if(Number(response.headers?.get?.("content-length")||0)>MAX_RESPONSE_BYTES)throw Error("Public patch too large");
+    const text=await response.text();
+    if(new TextEncoder().encode(text).length>MAX_RESPONSE_BYTES)throw Error("Public patch too large");
+    return parsePublicCommitPatch(text,sha);
+  }finally{clearTimeout(timeout);}
+}
+async function fetchExplicitCommit(repository,sha){
+  if(Date.now()>=githubRestBlockedUntil){
+    try{return await fetchCommit(repository,sha);}
+    catch(error){if(Date.now()>=githubRestBlockedUntil)throw error;}
+  }
+  try{return await fetchPublicCommitPatch(repository,sha);}
+  catch(error){throw Error(githubRestPauseMessage()+"; "+String(error?.message||"public patch unavailable"));}
+}
+
 async function fetchCommit(repository, sha) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
@@ -431,7 +527,7 @@ async function fetchCommit(repository, sha) {
     const response = await fetch("https://api.github.com/repos/" + repository + "/commits/" + sha,
       { headers: { Accept: "application/vnd.github+json" }, signal: controller.signal,
         redirect: "error", credentials: "omit" });
-    if (!response.ok) throw Error("GitHub returned HTTP " + response.status);
+    if (!response.ok) { observeGitHubRateLimit(response); throw Error("GitHub returned HTTP " + response.status); }
     const length = Number(response.headers?.get?.("content-length") || 0);
     if (length > MAX_RESPONSE_BYTES) throw Error("Commit response too large");
     // Bound parsing work even if Content-Length is missing.
@@ -767,10 +863,11 @@ async function prepareConversationCodeReview(tabId, tab) {
 // Fetch only public metadata for the exact retrieved SHA. Never collect logs,
 // credentials, workflow artifacts, actor identity or arbitrary URLs.
 async function fetchVerificationPage(url) {
+  if(Date.now()<githubRestBlockedUntil)throw Error(githubRestPauseMessage());
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
   try{
     const response=await fetch(url,{headers:{Accept:"application/vnd.github+json"},signal:controller.signal,redirect:"error",credentials:"omit"});
-    if(!response.ok)throw Error("GitHub verification HTTP "+response.status);
+    if(!response.ok){observeGitHubRateLimit(response);throw Error("GitHub verification HTTP "+response.status);}
     if(Number(response.headers?.get?.("content-length")||0)>1000000)throw Error("Verification response too large");
     const raw=await response.text();
     if(raw.length>1000000)throw Error("Verification response too large");
@@ -842,7 +939,7 @@ async function testConversationGitHub(tabId) {
   let omitted = refs.size - selected.length, patchChars = 0;
   for (let i = 0; i < selected.length; i += 3) {
     const batch = await Promise.all(selected.slice(i, i + 3).map(async ([key, ref]) => {
-      try { return { key, ref, commit: await fetchCommit(ref.repository, ref.sha) }; }
+      try { return { key, ref, commit: await fetchExplicitCommit(ref.repository, ref.sha) }; }
       catch (error) { return { key, ref, commit: { status: "unavailable", files: [] },
         error: String(error?.message || "unavailable").slice(0, 120) }; }
     }));
