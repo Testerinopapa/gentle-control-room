@@ -12,7 +12,8 @@
     inFlight=true;
     try{
       const response=await chrome.runtime.sendMessage({type:"codeAnalyzerReadLatest"});
-      if(!response?.ok||!marker.isConnected)return;
+      if(!response?.ok||!marker.isConnected||
+         marker!==document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]'))return;
       const report=response.report;
       if(!report){if(previous!==null)window.postMessage({type:"CODEANALYZER_REPORT_CLEARED_V1"},ORIGIN);previous=null;return;}
       if(typeof report.id!=="string"||typeof report.raw!=="string"||previous===report.id)return;
