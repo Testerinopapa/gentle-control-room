@@ -58,7 +58,9 @@ test("DOM links -> actual GitHub diffs -> linked Codex payload", { timeout: 4500
     assert.equal(r.diagnostics.retrieved, 2, JSON.stringify(r.diagnostics));
     assert.equal(r.diagnostics.unavailable, 0);
     assert.ok(r.diagnostics.sourceFiles.some(file => file.endsWith("background.js")));
-    assert.equal(h.requests.length, 2);
+    assert.equal(h.requests.length, 6);
+    assert.equal(r.data.githubVerification.length,2);
+    for(const record of r.data.githubVerification){assert.ok(shas.some(sha=>record.commit===repo+'@'+sha));assert.ok(['complete','partial','unavailable'].includes(record.actionsLookup));assert.ok(['complete','partial','unavailable'].includes(record.pullsLookup));}
     const built = h.build(r), payload = JSON.parse(built.json);
     assert.equal(built.commitCount, 2);
     assert.equal(built.matchedRequests, 2);
@@ -101,4 +103,15 @@ test("GitHub HTTP failures remain visible, never fabricate patches", async () =>
     assert.match(r.diagnostics.failures[0].error, /403/);
     assert.equal(h.storageAccesses(), 0);
   } finally { h.close(); }
+});
+
+test("exact SHA verification keeps failure, pending, empty, and partial results distinct",async()=>{
+ const sha=shas[0],other=shas[1];
+ const transport=async address=>{
+  if(address.includes("/actions/runs"))return new Response(JSON.stringify({total_count:4,workflow_runs:[{id:1,head_sha:sha,name:"Build",status:"completed",conclusion:"success"},{id:2,head_sha:sha,name:"Regression",status:"completed",conclusion:"failure"},{id:3,head_sha:sha,name:"Pending",status:"queued",conclusion:null},{id:4,head_sha:other,name:"Wrong SHA",status:"completed",conclusion:"success"}]}));
+  if(address.includes("/pulls?"))return new Response(JSON.stringify([{number:8,state:"closed",merged_at:"2026-11-28T00:00:00Z",base:{ref:"main"}}]));
+  return new Response(JSON.stringify({sha,files:[{filename:"src/test.js",status:"modified",additions:1,deletions:0,patch:"@@ -1 +1 @@\n+x"}],commit:{message:"Test"}}));
+ };
+ const h=setup(turn("user","u1","Fix bug")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),transport);
+ try{const r=await h.send();assert.equal(r.ok,true,r.error);const v=r.data.githubVerification[0];assert.equal(v.actionsLookup,"partial");assert.deepEqual(Array.from(v.runs,x=>[x.status,x.conclusion]),[["completed","success"],["completed","failure"],["pending",null]]);assert.equal(v.pulls[0].state,"merged");assert.equal(v.pullsLookup,"complete");assert.equal(h.storageAccesses(),0);}finally{h.close();}
 });

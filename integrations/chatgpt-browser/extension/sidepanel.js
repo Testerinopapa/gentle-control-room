@@ -736,11 +736,19 @@ function reconcileCodeChangeUnits(report,payload) {
   return {...report,tasks,limitations:limits};
 }
 
+// Attach bounded GitHub metadata from the collector, not the model. Only
+// commits cited by accepted tasks/findings may be exported.
+function attachGitHubVerification(report, records) {
+  if(!Array.isArray(records))return report;
+  const cited=new Set([...(report.tasks||[]),...report.findings].flatMap(x=>x.evidence.filter(e=>Object.hasOwn(e,"commit")).map(e=>e.commit)));
+  return {...report,githubVerification:records.filter(r=>cited.has(r.commit)).slice(0,8)};
+}
 function buildCodeAnalyzerReport(report, now = new Date()) {
   const refs = list => list.map(ref => Object.hasOwn(ref,"turn") ? {turn:ref.turn} : {commit:ref.commit,path:ref.path});
   const data = {
     schema:"codeanalyzer.work-report.v1", source:"gentle-control-room", createdAt:now.toISOString(),
     summary:report.summary,
+    ...(Array.isArray(report.githubVerification)?{githubVerification:report.githubVerification}:{}),
     tasks:(report.tasks||[]).map(t=>({id:t.id,title:t.title,objective:t.objective,implementation:t.implementation,status:t.status,verification:t.verification,practices:[...t.practices],blocker:t.blocker,evidence:refs(t.evidence)})),
     findings:report.findings.map(f=>({id:f.id,kind:f.kind,title:f.title,observation:f.observation,hypothesis:f.hypothesis,impact:f.impact,evidence:refs(f.evidence)})),
     recommendations:report.actions.map(a=>({findingId:a.findingId,kind:a.kind,priority:a.priority,title:a.title,destination:a.destination,validation:a.validation})),
@@ -786,7 +794,7 @@ async function analyzeWithCodex() {
   codexPrepare.textContent = "Scanning conversation…";
   codexOutput.hidden = true;
   codexOutput.textContent = "";
-  codexStatus.textContent = "Checking real GitHub patches in this conversation…";
+  codexStatus.textContent = "Checking GitHub patches, CI runs and pull requests…";
   try {
     const tab = await activeTab();
     if (!Number.isInteger(tab?.id)) throw Error("Select the ChatGPT conversation.");
@@ -822,7 +830,7 @@ async function analyzeWithCodex() {
     const problem = codexResponseProblem(result);
     if (problem) throw Error(problem);
     const report = formatActionableReport(result.output, payload);
-    report.report = reconcileCodeChangeUnits(report.report,payload);
+    report.report = attachGitHubVerification(reconcileCodeChangeUnits(report.report,payload),response.data.githubVerification);
     renderImprovementAssets(codexOutput, report);
     offerCodeAnalyzerReport(codexOutput, report.report);
     codexOutput.hidden = false;

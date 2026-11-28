@@ -2639,3 +2639,12 @@ test("reconcile separates three code changes, ignores unlinked setup task and pr
  assert.ok(out.limitations.some(s=>s.includes("not independent user goals")));
  assert.equal(report.tasks.length,2);
 });
+
+test("report export attaches API verification only for cited commits",()=>{
+ const start=panel.indexOf("function attachGitHubVerification("),end=panel.indexOf("function offerCodeAnalyzerReport(",start);
+ const {attach,build}=new Function("TextEncoder",panel.slice(start,end)+"\nreturn {attach:attachGitHubVerification,build:buildCodeAnalyzerReport};")(TextEncoder);
+ const key="owner/repo@"+"a".repeat(40),other="owner/repo@"+"b".repeat(40);
+ const report={summary:"Review",tasks:[{id:"T1",title:"Change",objective:"Fix",implementation:"Patch",status:"unknown",verification:"Unknown",practices:[],blocker:"None",evidence:[{commit:key,path:"src/test.js"}]}],findings:[],actions:[],limitations:[]};
+ const records=[{commit:key,checkedAt:"2026-11-28T00:00:00.000Z",actionsLookup:"complete",pullsLookup:"unavailable",runs:[{id:1,name:"Build",status:"completed",conclusion:"failure"}],pulls:[]},{commit:other}];
+ const out=JSON.parse(build(attach(report,records),new Date("2026-11-28T00:00:00Z")));assert.equal(out.githubVerification.length,1);assert.equal(out.githubVerification[0].runs[0].conclusion,"failure");assert.equal(out.tasks[0].status,"unknown");
+});

@@ -764,6 +764,57 @@ async function prepareConversationCodeReview(tabId, tab) {
 
 // Isolated test path: no reads/writes to the normal activity store and no
 // inferred repo-history commits. Every fetched SHA must occur in this scan.
+// Fetch only public metadata for the exact retrieved SHA. Never collect logs,
+// credentials, workflow artifacts, actor identity or arbitrary URLs.
+async function fetchVerificationPage(url) {
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+  try{
+    const response=await fetch(url,{headers:{Accept:"application/vnd.github+json"},signal:controller.signal,redirect:"error",credentials:"omit"});
+    if(!response.ok)throw Error("GitHub verification HTTP "+response.status);
+    if(Number(response.headers?.get?.("content-length")||0)>1000000)throw Error("Verification response too large");
+    const raw=await response.text();
+    if(raw.length>1000000)throw Error("Verification response too large");
+    return {body:JSON.parse(raw),more:/rel="next"/.test(response.headers?.get?.("link")||"")};
+  }finally{clearTimeout(timer);}
+}
+async function fetchCommitVerification(repository,sha) {
+  if(!/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i.test(repository)||repository.split("/").some(p=>p==="."||p==="..")||!/^[a-f0-9]{40}$/i.test(sha))throw Error("Invalid commit reference");
+  const base="https://api.github.com/repos/"+repository;
+  const result={commit:repository+"@"+sha,checkedAt:new Date().toISOString(),actionsLookup:"unavailable",pullsLookup:"unavailable",runs:[],pulls:[]};
+  const clean=(s,fallback)=>typeof s==="string"&&s.trim()?s.trim().slice(0,120):fallback;
+  const safeId=n=>Number.isSafeInteger(n)&&n>0;
+  const conclusions=new Set(["success","failure","cancelled","timed_out","action_required","neutral","skipped","stale","startup_failure"]);
+  const pending=new Set(["queued","in_progress","waiting","requested","pending"]);
+  await Promise.all([
+    (async()=>{try{
+      const {body,more}=await fetchVerificationPage(base+"/actions/runs?head_sha="+sha+"&per_page=10");
+      if(!Array.isArray(body?.workflow_runs)||!Number.isSafeInteger(body.total_count)||body.total_count<0)return;
+      const seen=new Set();
+      for(const run of body.workflow_runs.slice(0,10)){
+        if(!safeId(run?.id)||seen.has(run.id)||String(run.head_sha||"").toLowerCase()!==sha.toLowerCase())continue;
+        seen.add(run.id);
+        const status=run.status==="completed"?"completed":pending.has(run.status)?"pending":"unknown";
+        result.runs.push({id:run.id,name:clean(run.name,"Unnamed workflow"),status,conclusion:status==="completed"?(conclusions.has(run.conclusion)?run.conclusion:"unknown"):null});
+      }
+      result.actionsLookup=more||body.total_count>result.runs.length||body.workflow_runs.length!==result.runs.length?"partial":"complete";
+    }catch{/* unavailable is different from no runs */}})(),
+    (async()=>{try{
+      const {body,more}=await fetchVerificationPage(base+"/commits/"+sha+"/pulls?per_page=10");
+      if(!Array.isArray(body))return;
+      const seen=new Set();
+      for(const pr of body.slice(0,10)){
+        if(!safeId(pr?.number)||seen.has(pr.number))continue;
+        seen.add(pr.number);
+        const merged=typeof pr.merged_at==="string"&&Number.isFinite(Date.parse(pr.merged_at));
+        const state=merged?"merged":pr.state==="open"?"open":pr.state==="closed"?"closed":"unknown";
+        result.pulls.push({number:pr.number,state,base:clean(pr.base?.ref,"Unknown")});
+      }
+      result.pullsLookup=more||body.length!==result.pulls.length?"partial":"complete";
+    }catch{/* unavailable is different from no PRs */}})()
+  ]);
+  return result;
+}
+
 async function testConversationGitHub(tabId) {
   if (!Number.isInteger(tabId)) throw Error("TEST: select a ChatGPT tab.");
   const tab = await chrome.tabs.get(tabId);
@@ -805,6 +856,13 @@ async function testConversationGitHub(tabId) {
         sessionId: "isolated-conversation-test", repository: ref.repository, commitSha: ref.sha, discovery: "conversation_scan" });
     }
   }
+  // Query verification only for retrieved source evidence, in bounded batches.
+  const verified=Object.entries(commits).filter(([,c])=>c.status==="retrieved");
+  const githubVerification=[];
+  for(let i=0;i<verified.length;i+=3){
+    const batch=await Promise.all(verified.slice(i,i+3).map(([,c])=>fetchCommitVerification(c.repository,c.sha)));
+    githubVerification.push(...batch);
+  }
   const latest = await chrome.tabs.get(tabId);
   if (!eligible(latest.url) || new URL(latest.url).pathname !== path)
     throw Error("TEST: conversation changed during retrieval.");
@@ -816,7 +874,7 @@ async function testConversationGitHub(tabId) {
     unavailable: Object.values(commits).filter(commit => commit.status === "unavailable").length,
     metadataOnly: Object.values(commits).filter(commit => commit.status === "metadata_only").length,
     omitted, messages: snapshot.messages.length, sourceFiles, failures };
-  const data = { version: 1, events, commits, reviewDiagnostics: diagnostics,
+  const data = { version: 1, events, commits, githubVerification, reviewDiagnostics: diagnostics,
     analysis: { tasks: [], patterns: [], coverage: {},
       limitations: ["Isolated test: commit links discovered in a fresh bounded DOM scan, not hardcoded. Conversation excerpts support candidate request linkage; authorship, runtime behavior and test outcomes remain unverified. No normal history was read or written."] } };
   return { ok: true, data, snapshot, diagnostics };
