@@ -114,7 +114,25 @@ internal static class CodexBridge
     an artifact, omit it. Do not produce generic advice or broad global rules.
     Never include credentials or sensitive text in drafts.
 
-    Step 3: reconstruct up to 12 distinct work items from the request turns.
+    Step 3: reconstruct up to 12 distinct code-change work items.
+    When codeChangeUnits is present, return one task per unit, citing that
+    exact commit/file and one of its listed turns. Do not merge separate
+    commits even when a single request asked for all of them; these are
+    change units, not independent user goals. Do not treat context-only
+    installation, collector testing, or chat troubleshooting as delivery work.
+    Those incidents may be useful friction findings, but prioritize problems
+    with the actual code and verification. If a commit changes setup code,
+    that actual code change remains in scope. Never infer completion from a
+    title, a patch, or text omitted from an excerpt.
+    Use contextOmitted and scanMayBeIncomplete to explicitly qualify findings.
+    Distinguish one incident from repeated independent occurrences.
+    Apply the established Code Insights friction categories when relevant:
+    wrong-approach, knowledge-gap, stale-assumptions, incomplete-requirements,
+    context-loss, scope-creep, repeated-mistakes, documentation-gap,
+    tooling-limitation. Describe the observable gap rather than blame.
+    For positive patterns consider structured-planning, incremental-implementation,
+    verification-workflow, systematic-debugging, self-correction, context-gathering,
+    domain-expertise and effective-tooling. Only use a category with evidence.
     Give each task a concise objective, reported implementation or "Unknown",
     workflow practices, blocker or "None recorded", and verification evidence
     description. Use "reported-delivered" only for an explicit completion report;

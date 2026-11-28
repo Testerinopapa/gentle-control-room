@@ -700,6 +700,42 @@ function renderImprovementAssets(container, formatted, io = {}) {
 }
 
 // Export a minimized, reviewable interchange document, not the original evidence.
+// Normalize the Codex result against the fixed evidence inventory, rather
+// than allowing the model to omit or merge observed commit-level changes.
+// Context-only setup incidents remain in findings, not the delivery inventory.
+function reconcileCodeChangeUnits(report,payload) {
+  const units=payload.codeChangeUnits;
+  if(!Array.isArray(units)||!units.length)return report;
+  const tasks=units.slice(0,12).map((unit,i)=>{
+    const candidate=(report.tasks||[]).find(t=>{
+      const commits=[...new Set(t.evidence.filter(r=>Object.hasOwn(r,"commit")).map(r=>r.commit))];
+      return commits.length===1&&commits[0]===unit.commit&&t.evidence.some(r=>Object.hasOwn(r,"turn")&&unit.turns.includes(r.turn));
+    });
+    const refs=[{turn:unit.turns[0]},...unit.files.slice(0,11).map(path=>({commit:unit.commit,path}))];
+    const title=String(unit.title||"Referenced code change").slice(0,1500);
+    return {
+      id:"T"+(i+1),title,
+      objective:candidate?.objective||"Observed commit-level change; exact user objective not independently established.",
+      implementation:candidate?.implementation||"Retrieved patch evidence for "+unit.files.length+" file(s); inspect references for actual changes.",
+      // Retrieval is evidence of a change, not proof of completion. The
+      // existing report schema has no independent outcome attestation.
+      status:candidate?.status||"unknown",
+      verification:candidate?.verification||"Patch retrieved; runtime, tests and delivery unverified.",
+      practices:candidate?.practices||[],
+      blocker:candidate?.blocker||"None recorded for this change",
+      evidence:refs
+    };
+  });
+  const note="Work items represent distinct explicitly referenced commits, not independent user goals. Unlinked troubleshooting is context only; outcomes and authorship remain unverified.";
+  const fallbackNote="Some code-change units lacked an individually matched model analysis; their details are conservative patch-backed fallbacks.";
+  const limits=[...report.limitations];
+  // Preserve room for the existing export's two mandatory limitations.
+  if(limits.length>10)limits.length=10;
+  limits.push(note);
+  if(tasks.some(t=>t.objective==="Observed commit-level change; exact user objective not independently established."))limits.push(fallbackNote);
+  return {...report,tasks,limitations:limits};
+}
+
 function buildCodeAnalyzerReport(report, now = new Date()) {
   const refs = list => list.map(ref => Object.hasOwn(ref,"turn") ? {turn:ref.turn} : {commit:ref.commit,path:ref.path});
   const data = {
@@ -786,6 +822,7 @@ async function analyzeWithCodex() {
     const problem = codexResponseProblem(result);
     if (problem) throw Error(problem);
     const report = formatActionableReport(result.output, payload);
+    report.report = reconcileCodeChangeUnits(report.report,payload);
     renderImprovementAssets(codexOutput, report);
     offerCodeAnalyzerReport(codexOutput, report.report);
     codexOutput.hidden = false;

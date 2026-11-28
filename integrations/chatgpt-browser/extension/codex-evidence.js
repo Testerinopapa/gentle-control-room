@@ -47,6 +47,20 @@ function conversationCommitRefs(message) {
     refs.add(match[1].toLowerCase() + "@" + match[2].toLowerCase());
   return refs;
 }
+// Agent Insight's evidence-index and chunking design keeps original identities
+// and distinguishes exposed text from omitted text. This bounded browser
+// adapter uses head/tail excerpts rather than running another model per chunk.
+// The marker is synthetic; neither it nor omitted text is a quotation.
+function boundedExcerpt(value, limit) {
+  const text=String(value||"").trim();
+  if(text.length<=limit)return {text,omitted:false};
+  const marker="\n[Middle omitted from captured excerpt]\n";
+  const room=limit-marker.length;
+  let head=Math.floor(room/2),tail=text.length-(room-head);
+  if(/[\uD800-\uDBFF]/.test(text[head-1]))head--;
+  if(/[\uDC00-\uDFFF]/.test(text[tail]))tail++;
+  return {text:text.slice(0,head)+marker+text.slice(tail),omitted:true};
+}
 function correlateConversation(snapshot, commits) {
   if (!snapshot || !Array.isArray(snapshot.messages))
     return { available: false, requests: [], matchedRequests: 0, unmatchedCommits: Object.keys(commits).length,
@@ -101,13 +115,20 @@ function correlateConversation(snapshot, commits) {
       Number(b.confidence === "explicit_reference_not_authorship") -
       Number(a.confidence === "explicit_reference_not_authorship") ||
       (b.score || 0) - (a.score || 0) || a.commit.localeCompare(b.commit));
+    const explicit=matches.some(m=>m.evidence==="commit_link_in_assistant_reply");
+    const requestExcerpt=boundedExcerpt(userText,700);
+    // Prefer the reply that actually contains a retrieved reference, not a
+    // later unrelated assistant message grouped into the same visible turn.
+    const linkedReplies=turn.replies.filter(r=>[...conversationCommitRefs(r)].some(key=>available.has(key)));
+    const replyText=(linkedReplies.length?linkedReplies:turn.replies).map(r=>String(r.text||"")).join("\n\n");
+    const replyExcerpt=boundedExcerpt(replyText,explicit?1200:450);
     requests.push({
-      turn: index + 1, request: userText.slice(0, 450),
-      assistantReported: turn.replies.length
-        ? String(turn.replies[turn.replies.length - 1].text || "").slice(0, 220)
-        : null,
-      candidateCommits: matches.slice(0, 3).map(({ score, ...match }) => match),
-      matchTruncated: matches.length > 3
+      turn: index + 1, request: requestExcerpt.text,
+      assistantReported: turn.replies.length ? replyExcerpt.text : null,
+      contextOmitted: requestExcerpt.omitted||replyExcerpt.omitted,
+      scope: explicit?"commit-linked":"context-only",
+      candidateCommits: matches.slice(0,8).map(({ score, ...match }) => match),
+      matchTruncated: matches.length > 8
     });
   }
   // Prefer the most recent requests, preserving transcript ordering.
@@ -186,6 +207,15 @@ globalThis.GcrCodexEvidence = Object.freeze({
       !snapshot ? "conversation_not_captured_for_tab" :
       !capturedRepos.size && !capturedLinks.size ? "no_repository_or_commit_link_in_captured_chat" :
       !refs.length ? "github_references_not_recorded" : "no_retrieved_patches";
+    // One stable observed code-change unit per retrieved, explicitly referenced
+    // commit, even when several commits share one request. These are NOT
+    // independent user goals, verified deliveries or authorship attributions.
+    const codeChangeUnits=[];
+    for(const [key,commit] of Object.entries(commits)){
+      const turns=conversationCorrelation.requests.filter(r=>r.candidateCommits.some(m=>m.commit===key&&m.evidence==="commit_link_in_assistant_reply")).map(r=>r.turn);
+      if(!turns.length||!commit.files.length)continue;
+      codeChangeUnits.push({commit:key,turns,title:commit.message||"Referenced code change",files:commit.files.map(file=>file.path)});
+    }
     const review = {
       source: "Gentle Control Room opt-in Edge evidence",
       analysis: {
@@ -196,6 +226,7 @@ globalThis.GcrCodexEvidence = Object.freeze({
       },
       commits,
       conversationCorrelation,
+      codeChangeUnits,
       evidenceCoverage: {
         retrievedPatchCommits: Object.keys(commits).length,
         capturedRepositoryIdentities: capturedRepos.size,

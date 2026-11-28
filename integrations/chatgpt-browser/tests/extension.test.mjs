@@ -2628,3 +2628,14 @@ test("fixed-origin report storage rejects other origins and exposes latest sessi
  await sync({type:"codeAnalyzerClearLatest"},panel);
  assert.equal((await sync({type:"codeAnalyzerReadLatest"},{tab:{},frameId:0,url:origin})).report,null);
 });
+
+test("reconcile separates three code changes, ignores unlinked setup task and preserves uncertainty",()=>{
+ const start=panel.indexOf("function reconcileCodeChangeUnits("),end=panel.indexOf("function buildCodeAnalyzerReport(",start);
+ const reconcile=new Function(panel.slice(start,end)+"\nreturn reconcileCodeChangeUnits;")();
+ const units=[1,2,3].map(i=>({commit:"repo/test@"+String(i).repeat(40),turns:[1],title:"Change "+i,files:["src/test.js"]}));
+ const report={limitations:[],tasks:[{id:"T1",title:"Combined changes",objective:"Three changes",implementation:"Combined",status:"reported-delivered",verification:"Unknown",practices:[],blocker:"None",evidence:[{turn:1},...units.map(u=>({commit:u.commit,path:u.files[0]}))]},{id:"T2",title:"PowerShell setup",objective:"Setup",implementation:"Proposed",status:"blocked",verification:"Unknown",practices:[],blocker:"Directory",evidence:[{turn:3}]}]};
+ const out=reconcile(report,{codeChangeUnits:units});
+ assert.equal(out.tasks.length,3);assert.ok(out.tasks.every((t,i)=>t.title===units[i].title&&t.status==="unknown"&&t.evidence[0].turn===1&&t.evidence[1].commit===units[i].commit));
+ assert.ok(out.limitations.some(s=>s.includes("not independent user goals")));
+ assert.equal(report.tasks.length,2);
+});

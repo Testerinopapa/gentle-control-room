@@ -248,3 +248,18 @@ test("failed GitHub lookups remain explicitly unverified in the review", () => {
   assert.equal(payload.evidenceCoverage.retrievedPatchCommits, 0);
   assert.equal(payload.conversationCorrelation.matchedRequests, 0);
 });
+
+test("keeps late completion context and separates three explicitly linked commits from setup troubleshooting",()=>{
+ const data=example(),keyA="example/repo@"+"a".repeat(40);
+ const keys=[keyA,"example/repo@"+"b".repeat(40),"example/repo@"+"c".repeat(40)];
+ for(const [i,key] of keys.entries()){data.commits[key]={...data.commits[keyA],status:"retrieved",message:"Change "+i,files:[{path:"src/change"+i+".js",patch:"+change"}]};}
+ data.analysis.tasks=[];data.events=keys.map(key=>({type:"github_commit_ref",discovery:"conversation_scan",repository:"example/repo",commitSha:key.split("@")[1]}));
+ const messages=[{role:"user",text:"Make three coding changes"},{role:"assistant",text:"Early context "+"explanation ".repeat(180)+" Final verification remains unconfirmed.",github:{commits:keys.map(key=>({repository:"example/repo",sha:key.split("@")[1]}))}},{role:"assistant",text:"Unrelated extra assistant message"},{role:"user",text:"PowerShell install error: cannot find path"},{role:"assistant",text:"Try another directory"}];
+ const result=JSON.parse(build(data,{messages}).json);
+ assert.equal(result.codeChangeUnits.length,3);
+ assert.ok(result.codeChangeUnits.every(u=>u.turns.length===1&&u.turns[0]===1));
+ assert.ok(result.conversationCorrelation.requests[0].assistantReported.includes("Final verification remains unconfirmed"));
+ assert.equal(result.conversationCorrelation.requests[0].contextOmitted,true);
+ assert.equal(result.conversationCorrelation.requests[1].scope,"context-only");
+ assert.ok(!result.conversationCorrelation.requests[0].assistantReported.includes("Unrelated extra assistant message"));
+});
