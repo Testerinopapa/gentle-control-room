@@ -2035,7 +2035,7 @@ test("side panel keeps only Start, Download, and Analyze visible by default", as
   assert.equal(advanced.open, false);
   const codingTools = doc.getElementById("coding-data-options");
   assert.equal(codingTools.open, false);
-  for (const id of ["import-commit", "export-evidence", "clear-evidence"])
+  for (const id of ["import-commit", "export-evidence", "clear-evidence", "clear-codeanalyzer-report"])
     assert.ok(codingTools.contains(doc.getElementById(id)), "advanced coding controls stay accessible");
   for (const id of ["capture-browser-conversation", "delete-browser-conversation",
     "download-history-summary", "import-commit", "export-evidence", "clear-evidence"])
