@@ -125,3 +125,13 @@ test("verification enforces the UTF-8 byte limit rather than character count",as
  });
  try{const r=await h.send();assert.equal(r.ok,true,r.error);assert.equal(r.data.githubVerification[0].actionsLookup,"unavailable");assert.equal(r.data.githubVerification[0].pullsLookup,"complete");}finally{h.close();}
 });
+
+test("inconsistent GitHub workflow totals are marked partial",async()=>{
+ const sha=shas[0];
+ const h=setup(turn("user","u1","Check workflow totals")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>{
+  if(address.includes("/actions/runs"))return new Response(JSON.stringify({total_count:0,workflow_runs:[{id:1,name:"Build",head_sha:sha,status:"completed",conclusion:"success"}]}));
+  if(address.includes("/pulls?"))return new Response("[]");
+  return new Response(JSON.stringify({sha,files:[{filename:"src/test.js",status:"modified",additions:1,deletions:0,patch:"@@ -1 +1 @@\n+x"}]}));
+ });
+ try{const r=await h.send();assert.equal(r.ok,true,r.error);assert.equal(r.data.githubVerification[0].actionsLookup,"partial");assert.equal(r.data.githubVerification[0].runs.length,1);}finally{h.close();}
+});

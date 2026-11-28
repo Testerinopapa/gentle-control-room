@@ -796,7 +796,7 @@ async function fetchCommitVerification(repository,sha) {
         const status=run.status==="completed"?"completed":pending.has(run.status)?"pending":"unknown";
         result.runs.push({id:run.id,name:clean(run.name,"Unnamed workflow"),status,conclusion:status==="completed"?(conclusions.has(run.conclusion)?run.conclusion:"unknown"):null});
       }
-      result.actionsLookup=more||body.total_count>result.runs.length||body.workflow_runs.length!==result.runs.length?"partial":"complete";
+      result.actionsLookup=more||body.total_count!==result.runs.length||body.workflow_runs.length!==result.runs.length?"partial":"complete";
     }catch{/* unavailable is different from no runs */}})(),
     (async()=>{try{
       const {body,more}=await fetchVerificationPage(base+"/commits/"+sha+"/pulls?per_page=10");
