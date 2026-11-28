@@ -135,3 +135,13 @@ test("inconsistent GitHub workflow totals are marked partial",async()=>{
  });
  try{const r=await h.send();assert.equal(r.ok,true,r.error);assert.equal(r.data.githubVerification[0].actionsLookup,"partial");assert.equal(r.data.githubVerification[0].runs.length,1);}finally{h.close();}
 });
+
+test("an open pull request is never labeled merged from contradictory metadata",async()=>{
+ const sha=shas[0];
+ const h=setup(turn("user","u1","Check PR states")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>{
+  if(address.includes("/actions/runs"))return new Response(JSON.stringify({total_count:0,workflow_runs:[]}));
+  if(address.includes("/pulls?"))return new Response(JSON.stringify([{number:1,state:"open",merged_at:"2026-11-28T00:00:00Z",base:{ref:"main"}}]));
+  return new Response(JSON.stringify({sha,files:[{filename:"src/test.js",status:"modified",additions:1,deletions:0,patch:"@@ -1 +1 @@\n+x"}]}));
+ });
+ try{const r=await h.send();assert.equal(r.ok,true,r.error);assert.equal(r.data.githubVerification[0].pulls[0].state,"open");}finally{h.close();}
+});

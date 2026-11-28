@@ -805,7 +805,7 @@ async function fetchCommitVerification(repository,sha) {
       for(const pr of body.slice(0,10)){
         if(!safeId(pr?.number)||seen.has(pr.number))continue;
         seen.add(pr.number);
-        const merged=typeof pr.merged_at==="string"&&Number.isFinite(Date.parse(pr.merged_at));
+        const merged=pr.state==="closed"&&typeof pr.merged_at==="string"&&Number.isFinite(Date.parse(pr.merged_at));
         const state=merged?"merged":pr.state==="open"?"open":pr.state==="closed"?"closed":"unknown";
         result.pulls.push({number:pr.number,state,base:clean(pr.base?.ref,"Unknown")});
       }
