@@ -156,3 +156,15 @@ test("public patch fallback preserves safe code while excluding sensitive paths"
   assert.ok(!h.build(r).json.includes("PLACEHOLDER="));
  }finally{h.close();}
 });
+
+test("public patch fallback rejects truncated unified hunks",async()=>{
+ const sha=shas[0];
+ const patch="From "+sha+" Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Incomplete diff\n\ndiff --git a/src/truncated.js b/src/truncated.js\n--- a/src/truncated.js\n+++ b/src/truncated.js\n@@ -1,2 +1,2 @@\n-old\n+new\n";
+ const h=setup(turn("user","u1","Reject incomplete code evidence")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>address.endsWith(".patch")?new Response(patch):new Response("",{status:429}));
+ try{
+  const r=await h.send();assert.equal(r.ok,true,r.error);
+  assert.equal(r.diagnostics.retrieved,0);
+  assert.equal(r.data.commits[repo+"@"+sha].files.length,0);
+  assert.equal(h.requests.length,2);
+ }finally{h.close();}
+});
