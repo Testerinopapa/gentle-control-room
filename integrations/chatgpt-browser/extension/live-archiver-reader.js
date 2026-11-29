@@ -8,7 +8,10 @@
 // injection into MAIN world, archive downloads, or external network access.
 // License/attribution: third_party/LiveArchiver-LICENSE and -NOTICE.
 (() => {
-  if (globalThis.GcrLiveArchiverReader) return;
+  // Reinject updated code into tabs that still contain an older reader.
+  // Keep the same-version instance to preserve active capture state.
+  const READER_REVISION = 2;
+  if (globalThis.GcrLiveArchiverReader?.revision === READER_REVISION) return;
   const MAX_MESSAGES = 160, MAX_CHARS = 350000, MAX_MESSAGE_CHARS = 8000;
   // Deliberately slower history scan: give lazy-loaded assistant replies time
   // to mount and stabilize before the next scroll.
@@ -581,10 +584,10 @@
         messages.unshift({ role: row.role, text: row.text, key: row.key, github: row.github });
       }
       return { ok: true, messages, capturedAt: new Date().toISOString(), truncated: true,
-        coverage: { verifiedComplete: false, observedWindows: windows, scanMethod: "isolated_test_dom" } };
+        coverage: { verifiedComplete: false, observedWindows: windows, scanMethod: "isolated_test_dom", readerRevision: READER_REVISION } };
     } finally {
       if (scrolling && location.pathname === path && oldTop !== undefined) scrolling.scrollTop = oldTop;
     }
   }
-  globalThis.GcrLiveArchiverReader = Object.freeze({ observe, collect, reset, testRead });
+  globalThis.GcrLiveArchiverReader = Object.freeze({ revision: READER_REVISION, observe, collect, reset, testRead });
 })();

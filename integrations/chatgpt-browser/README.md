@@ -1,3 +1,7 @@
+## Reader refresh (0.9.35)
+
+The previous speed change shared the normal scanner's 35% step and 1600/650ms settling, but already-open ChatGPT tabs could retain an older reader because injection returned whenever the global existed. Version-aware injection replaces outdated readers and preserves same-revision instances. Reload the unpacked extension and refresh the ChatGPT tab once to clear old injected contexts. The Analyze scan remains bounded and restores its starting scroll position at the end.
+
 ## Matched scan speed (0.9.34)
 
 Analyze coding activity now shares the normal conversation scanner's 35% viewport steps (minimum 120px), 1600ms initial settle delay and 650ms rechecks, including extra checks for missing replies. It remains a bounded backward scan rather than a full two-pass archive; no storage behavior changes.

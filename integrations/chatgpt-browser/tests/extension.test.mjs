@@ -2683,3 +2683,27 @@ test("Analyze uses the normal scanner's 35 percent viewport step and 1600/650ms 
   assert.equal(top, 700, "restore original position");
   dom.window.close();
 });
+
+
+test("Analyze reinjection replaces an outdated reader instead of retaining the fast scanner", async () => {
+  const dom = new JSDOM('<div data-message-author-role="assistant" data-message-id="a1">A rendered reply.</div>', {url:"https://chatgpt.com/c/updated-scan"});
+  const doc=dom.window.document,positions=[],waits=[];
+  let top=700,oldCalled=false;
+  const scrolling={clientHeight:1000,scrollHeight:3000,get scrollTop(){return top;},set scrollTop(v){top=v;positions.push(v);}};
+  Object.defineProperty(doc,"scrollingElement",{value:scrolling});
+  const oldReader=Object.freeze({testRead(){oldCalled=true;throw Error("obsolete fast scanner");}});
+  const ctx=vm.createContext({document:doc,location:{pathname:"/c/updated-scan"},Date,GcrLiveArchiverReader:oldReader,setTimeout:(fn,ms)=>{waits.push(ms);fn();}});
+  vm.runInContext(liveReader,ctx);
+  const current=ctx.GcrLiveArchiverReader;
+  assert.notEqual(current,oldReader);
+  assert.equal(current.revision,2);
+  vm.runInContext(liveReader,ctx);
+  assert.equal(ctx.GcrLiveArchiverReader,current,"same revision retains its instance");
+  const result=await current.testRead();
+  assert.equal(oldCalled,false);
+  assert.equal(result.ok,true);
+  assert.equal(result.coverage.readerRevision,2);
+  assert.deepEqual(waits,[1600,650,1600,650]);
+  assert.deepEqual(positions,[350,0,700]);
+  dom.window.close();
+});
