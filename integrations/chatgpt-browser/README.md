@@ -1,3 +1,7 @@
+## Recovery controls (0.9.37)
+
+Restore saved report resends the identical persisted JSON with a new receipt ID to the allowlisted standalone CodeAnalyzer dashboard, without repeating the AI analysis. Download saved report exports the retained copy for manual import. Only the extension side panel may initiate restore or export; the origin-limited top-frame receiver retains read-only access. Automatic delivery and the initial download now share the same serialized report and creation timestamp.
+
 ## Durable report delivery (0.9.36)
 
 The latest explicitly generated minimized CodeAnalyzer report is now stored in extension local storage instead of session storage. It survives browser and extension restarts and is replaced by the next report or removed using the extension's clear-latest/clear-evidence controls. The dashboard retains its separate history; clearing the collector's latest report does not delete dashboard history. No raw chats, patches or draft code are added to the persistent copy. Use both clear controls to remove both copies. Previously expired session reports cannot be recovered automatically; import a previously downloaded JSON if needed.

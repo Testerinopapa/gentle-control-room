@@ -1179,12 +1179,20 @@ async function deliverCodeAnalyzerReport(id) {
 }
 async function codeAnalyzerSync(message,sender) {
   if (message.type==="codeAnalyzerReadLatest") {
-    if (!codeAnalyzerSender(sender)) return {ok:false};
+    if (!codeAnalyzerSender(sender) && (sender.tab || sender.url!==chrome.runtime.getURL("sidepanel.html"))) return {ok:false};
     const data=await chrome.storage.local.get(CODEANALYZER_LATEST);
     // Only the minimized, explicitly generated report persists; raw chats and patches are excluded.
     return {ok:true,report:data[CODEANALYZER_LATEST]||null};
   }
   if (sender.tab || sender.url!==chrome.runtime.getURL("sidepanel.html")) return {ok:false};
+  if (message.type==="codeAnalyzerResendLatest") {
+    const data=await chrome.storage.local.get(CODEANALYZER_LATEST),saved=data[CODEANALYZER_LATEST];
+    if(!saved)return {ok:false,error:"No saved report in this extension. Import a downloaded JSON or analyze once."};
+    // A new receipt ID retries a prior rejection without changing the report itself.
+    const id=crypto.randomUUID();
+    await chrome.storage.local.set({[CODEANALYZER_LATEST]:{id,raw:saved.raw}});
+    return {ok:true,id,...await deliverCodeAnalyzerReport(id)};
+  }
   if (message.type==="codeAnalyzerClearLatest") {
     await chrome.storage.local.remove(CODEANALYZER_LATEST);
     await chrome.storage.session.remove(CODEANALYZER_LATEST);
@@ -1199,7 +1207,7 @@ async function codeAnalyzerSync(message,sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (["codeAnalyzerReadLatest","codeAnalyzerStoreLatest","codeAnalyzerClearLatest"].includes(message?.type)) {
+  if (["codeAnalyzerReadLatest","codeAnalyzerStoreLatest","codeAnalyzerClearLatest","codeAnalyzerResendLatest"].includes(message?.type)) {
     codeAnalyzerSync(message,sender).then(respond).catch(()=>respond({ok:false,error:"Local report sync failed"}));
     return true;
   }

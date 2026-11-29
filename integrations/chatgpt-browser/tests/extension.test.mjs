@@ -2713,3 +2713,20 @@ test("Analyze reinjection replaces an outdated reader instead of retaining the f
   assert.deepEqual(positions,[350,0,700]);
   dom.window.close();
 });
+
+test("manual restore retries delivery with a fresh receipt but identical saved report",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const local=new Map(),session=new Map(),area=map=>({get:async k=>({[k]:map.get(k)}),set:async obj=>{for(const [k,v] of Object.entries(obj))map.set(k,v)},remove:async k=>map.delete(k)});
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:area(local),session:area(session)}};
+ const sync=new Function("chrome","crypto","TextEncoder",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,{randomUUID},TextEncoder);
+ const panel={url:"chrome-extension://test/sidepanel.html"},dashboard={tab:{},frameId:0,url:"https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app/dashboard"};
+ assert.equal((await sync({type:"codeAnalyzerResendLatest"},panel)).ok,false);
+ const raw=JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",tasks:[],findings:[],recommendations:[]});
+ const saved=await sync({type:"codeAnalyzerStoreLatest",raw},panel);
+ assert.equal((await sync({type:"codeAnalyzerResendLatest"},dashboard)).ok,false);
+ const resent=await sync({type:"codeAnalyzerResendLatest"},panel);
+ assert.equal(resent.ok,true);assert.notEqual(saved.id,resent.id);
+ assert.equal((await sync({type:"codeAnalyzerReadLatest"},panel)).report.raw,raw);
+ assert.equal((await sync({type:"codeAnalyzerReadLatest"},dashboard)).report.id,resent.id);
+ assert.equal((await sync({type:"codeAnalyzerReadLatest"},{url:"chrome-extension://test/other.html"})).ok,false);
+});

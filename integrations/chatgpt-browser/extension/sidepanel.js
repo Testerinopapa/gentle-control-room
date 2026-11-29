@@ -776,13 +776,14 @@ function offerCodeAnalyzerReport(container, report) {
     try{a.click();status.textContent="Download requested.";}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   });
   section.append(title,hint,preview,download,status);container.prepend(section);
+  return raw;
 }
 
 // Save only the minimized report from the explicitly initiated analysis.
 // The fixed-origin dashboard reads the latest persistent minimized report.
-async function updateConnectedCodeAnalyzer(report) {
+async function updateConnectedCodeAnalyzer(report,raw) {
   try {
-    const result=await chrome.runtime.sendMessage({type:"codeAnalyzerStoreLatest",raw:buildCodeAnalyzerReport(report)});
+    const result=await chrome.runtime.sendMessage({type:"codeAnalyzerStoreLatest",raw:raw||buildCodeAnalyzerReport(report)});
     if(!result?.ok)throw Error(result?.error||"Local report storage unavailable");
     const status=result.delivery;
     liveStatus.textContent=status==="accepted"?"CodeAnalyzer confirmed receipt of this report.":
@@ -837,10 +838,10 @@ async function analyzeWithCodex() {
     const report = formatActionableReport(result.output, payload);
     report.report = attachGitHubVerification(reconcileCodeChangeUnits(report.report,payload),response.data.githubVerification);
     renderImprovementAssets(codexOutput, report);
-    offerCodeAnalyzerReport(codexOutput, report.report);
+    const reportRaw=offerCodeAnalyzerReport(codexOutput, report.report);
     codexOutput.hidden = false;
     codexStatus.textContent = "Codex analysis complete: " + counts + " · " + report.count + " reusable drafts. No changes applied; normal history unchanged.";
-    await updateConnectedCodeAnalyzer(report.report);
+    await updateConnectedCodeAnalyzer(report.report,reportRaw);
   } catch (error) {
     codexStatus.textContent = error?.message || "Codex analysis failed.";
   } finally {
@@ -850,6 +851,25 @@ async function analyzeWithCodex() {
   }
 }
 codexPrepare.addEventListener("click", () => void analyzeWithCodex());
+document.getElementById("restore-codeanalyzer-report").addEventListener("click",async()=>{
+ if(busy)return;
+ const button=document.getElementById("restore-codeanalyzer-report");button.disabled=true;
+ try{
+  const r=await chrome.runtime.sendMessage({type:"codeAnalyzerResendLatest"});
+  if(!r?.ok)throw Error(r?.error||"Could not read saved report.");
+  liveStatus.textContent=r.delivery==="accepted"?"CodeAnalyzer confirmed the saved report was received and saved.":r.delivery==="rejected"?"Dashboard rejected the saved report. Check its error or download the JSON and import manually.":r.delivery==="opened"?"Opened the standalone dashboard. The saved report will be transferred when the receiver is ready.":"Saved report remains available. Open CodeAnalyzer in its own tab; if it stays empty, download and import the JSON.";
+ }catch(e){liveStatus.textContent=e?.message||"Restore failed.";}finally{button.disabled=false;}
+});
+document.getElementById("download-saved-codeanalyzer-report").addEventListener("click",async()=>{
+ if(busy)return;
+ try{
+  const r=await chrome.runtime.sendMessage({type:"codeAnalyzerReadLatest"});
+  if(!r?.ok||typeof r.report?.raw!=="string")throw Error("No saved report available. Use a previous JSON export or analyze once.");
+  const url=URL.createObjectURL(new Blob([r.report.raw],{type:"application/json;charset=utf-8"}));
+  const a=document.createElement("a");a.href=url;a.download="codeanalyzer-work-report.json";document.body.append(a);
+  try{a.click();liveStatus.textContent="Saved report download requested. Import this JSON into CodeAnalyzer.";}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ }catch(e){liveStatus.textContent=e?.message||"Download failed.";}
+});
 document.getElementById("clear-codeanalyzer-report").addEventListener("click",async()=>{
   try{const r=await chrome.runtime.sendMessage({type:"codeAnalyzerClearLatest"});if(!r?.ok)throw Error("Clear failed");liveStatus.textContent="Latest CodeAnalyzer report cleared.";}catch(e){liveStatus.textContent=e.message;}
 });
