@@ -1,3 +1,7 @@
+## Compact side panel (0.9.43)
+
+The report card uses a short sync message; analysis summaries, draft groups and limitations remain accessible in collapsed details. Core scanning, report JSON, archive retention and automatic delivery are unchanged.
+
 ## Persistent report archive (0.9.42)
 
 The extension now retains up to 20 distinct minimized analysis reports, subject to a 2 MB serialized archive limit, newest first. The existing latest report is included on upgrade. Both authorized standalone dashboards automatically merge the archive into their local history when opened; older builds retain latest-only compatibility. No raw chats, patches or drafts are added to the archive. Reports previously stored only in a website are not read back into the extension. Clear saved CodeAnalyzer reports (or Delete stored evidence) clears the extension archive and latest copy; dashboard history must be cleared separately. No new permissions or server storage.

@@ -17,9 +17,9 @@
     .eyebrow { color: #64748b; font-weight: 600; margin: 0 0 5px; }
     h1 { margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -.025em; }
     .red { color: #cf3339; }
-    main { flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+    main { flex: 1; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
     section {
-      background: #fff; padding: 18px; border: 1px solid #e2e8f0;
+      background: #fff; padding: 14px; border: 1px solid #e2e8f0;
       border-radius: 12px; min-width: 0;
     }
     .section-heading { font-size: 17px; font-weight: 700; margin: 0 0 10px; }
@@ -74,6 +74,12 @@
     .asset-details ul { padding-left: 20px; }
     .asset-code { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 420px; padding: 10px; border-radius: 8px; background: #f1f5f9; font: 16px/1.5 monospace; user-select: text; }
     @media (max-width: 300px) { .asset-overview { grid-template-columns: 1fr; } }
+    .report-card { margin-top: 12px; }
+    .report-card h3 { margin: 0; font-size: 17px; }
+    .report-card button { margin-top: 12px; }
+    .report-card details { margin-top: 10px; }
+    .report-card summary, .improvement-section summary { cursor: pointer; }
+    .report-card p:empty { display: none; }
     footer { padding: 18px 20px 24px; color: #475569; border-top: 1px solid #e2e8f0; }
     footer p { margin: 0 0 8px; }
   </style>
@@ -102,7 +108,7 @@
 
     <section aria-label="Browser conversation">
       <h2 class="section-heading">Conversation from browser</h2>
-      <p class="hint">Captured automatically when you start. Re-scan older messages in Advanced options.</p>
+      <p class="hint">Captured when recording starts.</p>
       <p id="browser-conversation-status" class="hint" role="status">Start recording, then capture the browser conversation.</p>
       <textarea id="browser-conversation-preview" readonly spellcheck="false" rows="9" hidden
         aria-label="Captured browser conversation" style="width:100%;margin-top:10px;resize:vertical;white-space:pre-wrap;overflow:auto;font:14px/1.5 monospace;border:1px solid #cbd5e1;border-radius:8px;padding:12px;"></textarea>
@@ -113,13 +119,11 @@
 
     <section aria-label="Codex insights">
       <h2 class="section-heading">Coding insights</h2>
-      <p class="hint"><strong>Observed patterns</strong></p>
-      <ul id="code-patterns" class="hint" aria-label="Code patterns"></ul>
-      <p id="evidence-count" class="hint" role="status">No local evidence yet.</p>
-      <p class="hint">Clicking below scans this ChatGPT conversation, checks real GitHub diffs, and sends bounded request excerpts and patches to your signed-in Codex if the checks pass. Get evidence-backed findings and copyable improvement drafts. Nothing is applied automatically.</p>
+      <details class="asset-details"><summary>Observed patterns</summary><ul id="code-patterns" class="hint" aria-label="Code patterns"></ul><p id="evidence-count" class="hint" role="status">No local evidence yet.</p></details>
+      <p class="hint">Analyzes GitHub evidence and selected chat excerpts with your signed-in Codex. No changes applied.</p>
       <button id="prepare-codex" type="button" class="primary">Analyze coding activity with Codex</button>
       <p id="codex-status" class="hint" role="status" aria-live="polite">Requires the optional local Codex bridge.</p>
-      <p id="codeanalyzer-live-status" class="hint" role="status">After analysis, a minimized work summary is made available automatically to your CodeAnalyzer dashboard in this Edge profile. No raw conversations, patches or draft code are included.</p>
+      <p id="codeanalyzer-live-status" class="hint" role="status">Reports sync automatically.</p>
       <div class="buttons"><a href="https://codeanalyzerboto.lovable.app/dashboard" target="_blank" rel="noopener noreferrer">Open CodeAnalyzer</a></div>
 
       <div id="codex-output" hidden aria-label="Development improvement drafts"></div>
@@ -175,14 +179,11 @@
       </div>
     </details>
 
-    <p class="notice">
-      Conversation text is saved locally in Edge. The analysis button authorizes sending bounded conversation excerpts and GitHub patches to your signed-in Codex after validation. Drafts remain local unless you copy or download them.
-    </p>
+    <details class="asset-details"><summary>Data and privacy</summary><p class="notice">Conversation text is saved locally in Edge. Analyze sends bounded excerpts and GitHub patches to your signed-in Codex after validation. Drafts stay local unless copied or downloaded. Up to 20 minimized reports (2 MB) are retained; raw chats and patches are excluded from dashboard reports.</p></details>
   </main>
 
   <footer>
-    <p><strong>Stored in Edge.</strong> Starting recording also saves a local copy of visible chat messages. You can delete it in Advanced options.</p>
-    <p class="muted">Chat captures can contain sensitive information. No browser conversation content is sent to Codex automatically. All downloads stay on your device.</p>
+    <p>Local storage · manage in Advanced options.</p>
   </footer>
 </div>
 <script src="codex-evidence.js"></script>

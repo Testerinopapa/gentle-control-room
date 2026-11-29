@@ -629,15 +629,13 @@ function renderImprovementAssets(container, formatted, io = {}) {
     finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
   });
   container.replaceChildren();
-  container.append(make("h3", "Development improvements", "asset-heading"),
-    make("p", report.summary, "asset-summary"),
-    make("p", formatted.count + " reusable drafts · Review before applying. None have been executed or installed.", "hint"));
-  const overview = make("div", undefined, "asset-overview");
-  for (const group of categories) {
-    const count = report.actions.filter(a => group.kinds.includes(a.kind)).length;
-    overview.append(make("span", group.title + " · " + count, "asset-count"));
-  }
-  container.append(overview);
+  const improvements=make("details",undefined,"improvement-section");
+  improvements.append(make("summary","Development improvements ("+formatted.count+")","asset-heading"));
+  improvements.append(make("p","Drafts only · review before applying.","hint"));
+  const overview=make("details",undefined,"asset-details");
+  overview.append(make("summary","Analysis summary"),make("p",report.summary,"asset-summary"));
+  improvements.append(overview);
+  container.append(improvements);
   for (const group of categories) {
     const actions = report.actions.filter(a => group.kinds.includes(a.kind)).sort((a,b) => rank[a.priority] - rank[b.priority]);
     if (!actions.length) continue;
@@ -682,9 +680,9 @@ function renderImprovementAssets(container, formatted, io = {}) {
         refs.append(make("li", Object.hasOwn(ref, "turn") ? "Conversation turn " + ref.turn : ref.commit + " / " + ref.path));
       evidence.append(refs); card.append(evidence); groupNode.append(card);
     }
-    container.append(groupNode);
+    improvements.append(groupNode);
   }
-  if (!report.actions.length) container.append(make("p", "No justified reusable drafts from the captured evidence.", "hint"));
+  if (!report.actions.length) improvements.append(make("p", "No suggested improvements.", "hint"));
   const limits = make("details", undefined, "asset-details");
   limits.append(make("summary", "Evidence coverage and limitations"));
   for (const line of report.limitations) limits.append(make("p", line));
@@ -696,7 +694,7 @@ function renderImprovementAssets(container, formatted, io = {}) {
     for (const ref of f.evidence) refs.append(make("li", Object.hasOwn(ref, "turn") ? "Conversation turn " + ref.turn : ref.commit + " / " + ref.path));
     limits.append(refs);
   }
-  container.append(limits);
+  improvements.append(limits);
 }
 
 // Export a minimized, reviewable interchange document, not the original evidence.
@@ -762,9 +760,9 @@ function offerCodeAnalyzerReport(container, report) {
   const doc=container.ownerDocument;
   const section=doc.createElement("section");
   const title=doc.createElement("h3");title.textContent="CodeAnalyzer work report";
-  const hint=doc.createElement("p");hint.className="hint";hint.textContent="The minimized work summary updates CodeAnalyzer automatically and up to 20 minimized reports are retained in extension storage (2 MB total) until cleared or aged out. Raw chats, diffs and draft code are excluded. Review the summary below or download it for your own use. Employee identity is not independently verified.";
+  const hint=doc.createElement("p");hint.className="hint";hint.textContent="Syncs automatically · saved locally.";
   const preview=doc.createElement("details"),label=doc.createElement("summary"),body=doc.createElement("pre");
-  label.textContent="Review exact report";body.className="asset-code";
+  label.textContent="Report details";body.className="asset-code";
   let raw;try{raw=buildCodeAnalyzerReport(report);}catch(e){hint.textContent=e.message;section.append(title,hint);container.prepend(section);return;}
   body.textContent=raw;preview.append(label,body);
   const download=doc.createElement("button"),status=doc.createElement("p");
@@ -775,7 +773,7 @@ function offerCodeAnalyzerReport(container, report) {
     const a=doc.createElement("a");a.href=url;a.download="codeanalyzer-work-report.json";doc.body.append(a);
     try{a.click();status.textContent="Download requested.";}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   });
-  section.append(title,hint,preview,download,status);container.prepend(section);
+  section.className="report-card";section.append(title,hint,download,status,preview);container.prepend(section);
   return raw;
 }
 
@@ -786,11 +784,11 @@ async function updateConnectedCodeAnalyzer(report,raw) {
     const result=await chrome.runtime.sendMessage({type:"codeAnalyzerStoreLatest",raw:raw||buildCodeAnalyzerReport(report)});
     if(!result?.ok)throw Error(result?.error||"Local report storage unavailable");
     const status=result.delivery;
-    liveStatus.textContent=status==="accepted"?"CodeAnalyzer confirmed this report was received and saved.":
-      status==="rejected"?"CodeAnalyzer could not save or accept the report. Open the dashboard to see the error.":
-      status==="opened"?"Report saved locally. The standalone dashboard has been opened; automatic delivery is waiting for it to load.":
-      status==="permission-or-navigation"?"Report saved locally, but the dashboard could not be reached. Check the CodeAnalyzer site permission in Edge.":
-      "Report saved locally. Automatic transfer has not yet been acknowledged. The standalone dashboard will retry when ready.";
+    liveStatus.textContent=status==="accepted"?"Synced to CodeAnalyzer.":
+      status==="rejected"?"Sync rejected · check dashboard.":
+      status==="opened"?"Saved · waiting for dashboard.":
+      status==="permission-or-navigation"?"Saved · check Edge site permissions.":
+      "Saved · syncing automatically.";
   }catch(e){liveStatus.textContent="Analysis finished, but automatic report update failed: "+(e?.message||"Unknown error")+". JSON download remains available.";}
 }
 async function analyzeWithCodex() {
