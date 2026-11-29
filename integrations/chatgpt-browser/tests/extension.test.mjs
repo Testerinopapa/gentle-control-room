@@ -2799,3 +2799,30 @@ test("opening a dashboard replays the existing saved report without analysis, fo
  const result=await sync(msg,sender);assert.equal(result.status,"accepted");assert.equal(result.id,id);assert.deepEqual(calls,[42]);
  }finally{dom.window.close();}
 });
+
+function replayHarness(){
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const published="https://codeanalyzerboto.lovable.app/dashboard",preview="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app/dashboard";
+ const id="00000000-0000-4000-8000-000000000001";
+ const raw=JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",createdAt:"2026-11-29T00:00:00.000Z",summary:"Previously saved analysis",tasks:[],findings:[],recommendations:[],limitations:[]});
+ const state={saved:{id,raw},tabs:new Map([[42,published],[43,preview]]),calls:[]};
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:{get:async k=>({[k]:state.saved}),set:async()=>{throw Error("Replay cannot rewrite report");}}},tabs:{get:async id=>({id,url:state.tabs.get(id)})},scripting:{executeScript:async details=>{
+  state.calls.push({tabId:details.target.tabId,world:details.world,args:details.args});
+  return [{result:{status:"accepted",id:details.args[1]}}];
+ }}};
+ const sync=()=>new Function("chrome",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome);
+ return {state,sync,id,raw,published,preview,sender:(tabId,url,frameId=0)=>({tab:{id:tabId},url,frameId})};
+}
+test("both dashboard origins replay identical saved JSON after independent worker startup",async()=>{
+ const h=replayHarness();
+ for(const [tabId,url] of [[42,h.published],[43,h.preview]]){
+  const result=await h.sync()({type:"codeAnalyzerReplayLatest",requestId:h.id},h.sender(tabId,url));
+  assert.equal(result.status,"accepted");assert.equal(result.id,h.id);
+ }
+ assert.deepEqual(h.state.calls.map(c=>c.tabId),[42,43]);
+ for(const c of h.state.calls){
+  assert.equal(c.world,"MAIN");
+  assert.equal(c.args[2],h.raw);
+  assert.equal(c.args[0],new URL(h.state.tabs.get(c.tabId)).origin);
+ }
+});
