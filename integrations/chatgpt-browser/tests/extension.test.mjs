@@ -2730,3 +2730,27 @@ test("manual restore retries delivery with a fresh receipt but identical saved r
  assert.equal((await sync({type:"codeAnalyzerReadLatest"},dashboard)).report.id,resent.id);
  assert.equal((await sync({type:"codeAnalyzerReadLatest"},{url:"chrome-extension://test/other.html"})).ok,false);
 });
+
+test("automatic delivery opens the standalone dashboard, waits for readiness and confirms persistence",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const origin="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app",url=origin+"/dashboard",local=new Map(),created=[],calls=[],delays=[];
+ let ready=false;
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:{get:async k=>({[k]:local.get(k)}),set:async obj=>{for(const [k,v] of Object.entries(obj))local.set(k,v)}}},tabs:{query:async()=>[],create:async options=>{created.push(options);return {id:42,url};},get:async()=>({id:42,url})},scripting:{executeScript:async details=>{
+  calls.push(details);
+  if(details.files)return [];
+  if(details.world==="MAIN"){
+   assert.equal(details.args[0],origin);
+   assert.equal(JSON.parse(details.args[2]).summary,"Actual analysis");
+   return [{result:ready?{status:"accepted",id:details.args[1]}:{status:"not-ready"}}];
+  }
+  return [{result:{status:"not-ready"}}];
+ }}};
+ const sync=new Function("chrome","crypto","TextEncoder","setTimeout",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,{randomUUID},TextEncoder,(fn,ms)=>{delays.push(ms);ready=true;fn();});
+ const raw=JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",summary:"Actual analysis",tasks:[],findings:[],recommendations:[]});
+ const result=await sync({type:"codeAnalyzerStoreLatest",raw},{url:"chrome-extension://test/sidepanel.html"});
+ assert.equal(result.delivery,"accepted");
+ assert.deepEqual(created,[{url,active:true}]);
+ assert.deepEqual(delays,[750]);
+ assert.equal(calls.filter(c=>c.world==="MAIN").length,2);
+ assert.equal(local.get("gcrCodeAnalyzerLatestV1").raw,raw);
+});

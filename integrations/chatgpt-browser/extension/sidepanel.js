@@ -786,11 +786,11 @@ async function updateConnectedCodeAnalyzer(report,raw) {
     const result=await chrome.runtime.sendMessage({type:"codeAnalyzerStoreLatest",raw:raw||buildCodeAnalyzerReport(report)});
     if(!result?.ok)throw Error(result?.error||"Local report storage unavailable");
     const status=result.delivery;
-    liveStatus.textContent=status==="accepted"?"CodeAnalyzer confirmed receipt of this report.":
+    liveStatus.textContent=status==="accepted"?"CodeAnalyzer confirmed this report was received and saved.":
       status==="rejected"?"CodeAnalyzer could not save or accept the report. Open the dashboard to see the error.":
-      status==="opened"?"Report saved. Opened the CodeAnalyzer dashboard in a new tab; awaiting receipt.":
+      status==="opened"?"Report saved locally. The standalone dashboard has been opened; automatic delivery is waiting for it to load.":
       status==="permission-or-navigation"?"Report saved locally, but the dashboard could not be reached. Check the CodeAnalyzer site permission in Edge.":
-      "Report saved locally. Waiting for CodeAnalyzer to acknowledge receipt.";
+      "Report saved locally. Automatic transfer has not yet been acknowledged. The standalone dashboard will retry when ready.";
   }catch(e){liveStatus.textContent="Analysis finished, but automatic report update failed: "+(e?.message||"Unknown error")+". JSON download remains available.";}
 }
 async function analyzeWithCodex() {

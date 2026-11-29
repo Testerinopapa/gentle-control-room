@@ -1,3 +1,7 @@
+## Automatic standalone delivery (0.9.38)
+
+Analyze saves the minimized report and activates or opens the fixed-origin standalone dashboard, retries delivery during app startup, and uses a same-origin main-world receipt fallback when the isolated receiver is not ready. Both paths require the dashboard's persisted-report acknowledgement. Recovery controls remain under Advanced options, not part of the normal workflow. No new site permissions or server uploads.
+
 ## Recovery controls (0.9.37)
 
 Restore saved report resends the identical persisted JSON with a new receipt ID to the allowlisted standalone CodeAnalyzer dashboard, without repeating the AI analysis. Download saved report exports the retained copy for manual import. Only the extension side panel may initiate restore or export; the origin-limited top-frame receiver retains read-only access. Automatic delivery and the initial download now share the same serialized report and creation timestamp.

@@ -1155,26 +1155,66 @@ function codeAnalyzerSender(sender) {
 // report alone is not a delivery acknowledgement. Do not send raw report
 // data in the injection call; the content script pulls via its scoped sender.
 async function deliverCodeAnalyzerReport(id) {
+  const targetUrl=CODEANALYZER_ORIGIN+"/dashboard";
+  const dashboardTab=t=>Number.isInteger(t?.id)&&typeof t.url==="string"&&new URL(t.url).origin===CODEANALYZER_ORIGIN&&new URL(t.url).pathname==="/dashboard";
   try {
     if(typeof chrome.tabs.query!=="function")return {delivery:"waiting"};
     const tabs=await chrome.tabs.query({url:CODEANALYZER_ORIGIN+"/*"});
-    const eligibleTabs=tabs.filter(t=>Number.isInteger(t.id)&&typeof t.url==="string"&&new URL(t.url).origin===CODEANALYZER_ORIGIN&&new URL(t.url).pathname==="/dashboard");
+    let eligibleTabs=tabs.filter(dashboardTab);
     if(!eligibleTabs.length){
-      if(typeof chrome.tabs.create==="function"){
-        await chrome.tabs.create({url:CODEANALYZER_ORIGIN+"/dashboard",active:false});
-        return {delivery:"opened"};
-      }
-      return {delivery:"waiting"};
+      if(typeof chrome.tabs.create!=="function")return {delivery:"waiting"};
+      const tab=await chrome.tabs.create({url:targetUrl,active:true});
+      if(!Number.isInteger(tab?.id))return {delivery:"opened"};
+      eligibleTabs=[tab];
+    }else{
+      // The user sees the actual allowlisted standalone dashboard rather than
+      // an editor iframe, an outdated published domain or a background tab.
+      const selected=eligibleTabs.find(t=>t.active)||eligibleTabs[0];
+      eligibleTabs=[selected,...eligibleTabs.filter(t=>t.id!==selected.id)];
+      if(typeof chrome.tabs.update==="function")await chrome.tabs.update(selected.id,{active:true});
+      if(Number.isInteger(selected.windowId)&&typeof chrome.windows?.update==="function")await chrome.windows.update(selected.windowId,{focused:true});
     }
-    const results=await Promise.allSettled(eligibleTabs.slice(0,3).map(async tab=>{
-      await chrome.scripting.executeScript({target:{tabId:tab.id},files:["codeanalyzer-sync.js"]});
-      const reply=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>globalThis.GcrCodeAnalyzerSync?.sync()});
-      return reply?.[0]?.result;
-    }));
-    if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="accepted"&&r.value.id===id))return {delivery:"accepted"};
-    if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="rejected"&&r.value.id===id))return {delivery:"rejected"};
-    if(results.every(r=>r.status==="rejected"))return {delivery:"permission-or-navigation"};
-    return {delivery:"waiting"};
+    // Retry while the standalone app mounts. The content script also polls
+    // independently on later visits; don't require an additional user action.
+    let last="waiting";
+    for(let attempt=0;attempt<8;attempt++){
+      const saved=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+      if(!saved||saved.id!==id)return {delivery:"waiting"};
+      const results=await Promise.allSettled(eligibleTabs.slice(0,3).map(async tab=>{
+        // Re-check the current URL before every attempt; never inject a report
+        // into another page or frame even if the tab navigated during loading.
+        const current=typeof chrome.tabs.get==="function"?await chrome.tabs.get(tab.id):tab;
+        if(!dashboardTab(current))return {status:"not-ready"};
+        await chrome.scripting.executeScript({target:{tabId:tab.id},files:["codeanalyzer-sync.js"]});
+        const reply=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>globalThis.GcrCodeAnalyzerSync?.sync()});
+        const status=reply?.[0]?.result;
+        if(status?.id===id&&["accepted","rejected"].includes(status.status))return status;
+        // The isolated-world bridge can be stale after an extension reload.
+        // Deliver the same minimized report directly in the exact authorized
+        // page's main world, with the same app validation and receipt protocol.
+        const direct=await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",args:[CODEANALYZER_ORIGIN,id,saved.raw],func:async(origin,receipt,raw)=>{
+          if(location.origin!==origin||location.pathname!=="/dashboard"||window.top!==window)return {status:"not-ready"};
+          const marker=document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]');
+          if(!marker)return {status:"not-ready"};
+          if(marker.getAttribute("data-codeanalyzer-ack")===receipt)return {status:"accepted",id:receipt};
+          if(marker.getAttribute("data-codeanalyzer-rejected")===receipt)return {status:"rejected",id:receipt};
+          window.postMessage({type:"CODEANALYZER_REPORT_V1",mode:"extension-local",raw,requestId:receipt},origin);
+          for(let i=0;i<15;i++){
+            if(!marker.isConnected||location.origin!==origin||location.pathname!=="/dashboard")return {status:"not-ready"};
+            if(marker.getAttribute("data-codeanalyzer-ack")===receipt)return {status:"accepted",id:receipt};
+            if(marker.getAttribute("data-codeanalyzer-rejected")===receipt)return {status:"rejected",id:receipt};
+            await new Promise(resolve=>setTimeout(resolve,100));
+          }
+          return {status:"not-acknowledged"};
+        }});
+        return direct?.[0]?.result;
+      }));
+      if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="accepted"&&r.value.id===id))return {delivery:"accepted"};
+      if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="rejected"&&r.value.id===id))return {delivery:"rejected"};
+      last=results.every(r=>r.status==="rejected")?"permission-or-navigation":"waiting";
+      if(attempt<7)await new Promise(resolve=>setTimeout(resolve,750));
+    }
+    return {delivery:last};
   } catch {return {delivery:"permission-or-navigation"};}
 }
 async function codeAnalyzerSync(message,sender) {
