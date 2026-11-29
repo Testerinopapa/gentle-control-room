@@ -2826,3 +2826,15 @@ test("both dashboard origins replay identical saved JSON after independent worke
   assert.equal(c.args[0],new URL(h.state.tabs.get(c.tabId)).origin);
  }
 });
+
+test("stale replay receipts, iframe senders and navigated tabs cannot receive saved data",async()=>{
+ const h=replayHarness(),sync=h.sync(),msg={type:"codeAnalyzerReplayLatest",requestId:h.id};
+ assert.equal((await sync({...msg,requestId:"obsolete"},h.sender(42,h.published))).status,"superseded");
+ assert.equal((await sync(msg,h.sender(42,h.published,1))).ok,false);
+ h.state.tabs.set(42,"https://unrelated.example/dashboard");
+ assert.equal((await sync(msg,h.sender(42,h.published))).ok,false);
+ h.state.tabs.set(42,h.preview);
+ assert.equal((await sync(msg,h.sender(42,h.published))).ok,false);
+ assert.equal(h.state.calls.length,0);
+ assert.equal(h.state.saved.raw,h.raw);
+});
