@@ -143,12 +143,34 @@ internal static class CodexBridge
     Do not infer the employee's identity, effort, elapsed time or performance.
     Return an empty tasks array if the evidence is insufficient.
 
+    Step 4: assess the captured AI-assisted development approach using five
+    adapted RigorBench dimensions, not employee performance. Evaluate planning
+    (clear steps before changes), verification (actual checks vs claims),
+    recovery (diagnosis and correction of errors), uncertainty (explicitly
+    distinguishing unknowns and limitations), and change-integrity (bounded,
+    incremental changes that preserve intended behavior). Use strong only for
+    clear positive evidence, mixed for conflicting or incomplete observed
+    execution, weak only for affirmative evidence of a specific poor practice,
+    and unassessed when evidence is missing or too ambiguous. No error observed
+    does not demonstrate strong recovery. A test file alone does not show a
+    test ran. Do not infer planning from a completed change or safe changes
+    from commit count. Each assessed criterion must cite task or finding IDs
+    in this same report that actually support the explanation. Include a short
+    reason, without personal judgments, raw conversation or source code.
+    Include exactly one entry for each dimension, including unassessed ones.
+    Do not compute a score; the dashboard calculates it.
+
     Return ONLY one JSON object (no Markdown wrappers, comments or preamble).
     Schema:
     {
       "version": 1,
       "summary": "brief practical takeaway",
       "limitations": ["specific gaps including incomplete scan, omitted or failed commits and unverified execution"],
+      "approachAssessment":{"version":1,"criteria":[
+        {"dimension":"planning|verification|recovery|uncertainty|change-integrity",
+         "rating":"strong|mixed|weak|unassessed","reason":"short evidence-based reason",
+         "taskIds":["T1"],"findingIds":["F1"]}
+      ]},
       "tasks": [
         {"id":"T1","title":"short work item","objective":"work objective",
          "implementation":"observed change or reported implementation, or unknown",

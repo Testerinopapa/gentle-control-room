@@ -851,3 +851,6 @@ matching patch evidence, the list shows the pattern, task count and commit links
 Export JSON to inspect `basis: "captured_patch_changes"`, supporting paths and
 commit references. Run `node --test integrations/chatgpt-browser/tests/extension.test.mjs`
 for the regression suite. No additional permissions, dependencies or APIs are needed.
+
+### Approach quality
+The native host optionally assesses five RigorBench-inspired workflow dimensions in the existing Codex analysis. The extension validates cited task/finding IDs and transfers the optional assessment to CodeAnalyzer. Update the web app before updating the extension and reinstall the Windows native host to use the updated prompt. Legacy reports remain supported by the updated web app. The result is an adapted evidence-limited rubric, not an official benchmark or employee performance rating. No separate AI call is made.

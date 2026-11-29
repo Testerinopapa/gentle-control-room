@@ -565,6 +565,20 @@ function formatActionableReport(raw, payload) {
       taskIds.add(task.id);
     }
   }
+  // Optional assessment is validated against already accepted task/finding IDs.
+  // Drop invalid optional data rather than interrupting otherwise valid delivery.
+  if (report.approachAssessment !== undefined) {
+    const a=report.approachAssessment;
+    const dimensions=new Set(["planning","verification","recovery","uncertainty","change-integrity"]);
+    const taskIds=new Set((report.tasks||[]).map(t=>t.id));
+    const validIds=(values,allowed,max)=>Array.isArray(values)&&values.length<=max&&values.every(id=>typeof id==="string"&&allowed.has(id));
+    if(!a||a.version!==1||!Array.isArray(a.criteria)||a.criteria.length!==5||
+      new Set(a.criteria.map(c=>c?.dimension)).size!==5||a.criteria.some(c=>!c||!dimensions.has(c.dimension)||
+       !["strong","mixed","weak","unassessed"].includes(c.rating)||!str(c.reason,500)||
+       !validIds(c.taskIds,taskIds,12)||!validIds(c.findingIds,ids,5)||
+       (c.rating!=="unassessed"&&c.taskIds.length+c.findingIds.length===0))) delete report.approachAssessment;
+    else report.approachAssessment={version:1,criteria:a.criteria.map(c=>({dimension:c.dimension,rating:c.rating,reason:c.reason,taskIds:c.taskIds,findingIds:c.findingIds}))};
+  }
   const blocks = ["DEVELOPMENT IMPROVEMENTS", report.summary, "FINDINGS"];
   if (!report.findings.length) blocks.push("Not enough evidence for a reliable finding.");
   for (const f of report.findings) {
@@ -746,6 +760,8 @@ function buildCodeAnalyzerReport(report, now = new Date()) {
   const data = {
     schema:"codeanalyzer.work-report.v1", source:"gentle-control-room", createdAt:now.toISOString(),
     summary:report.summary,
+    // Reconciliation can remove or replace task IDs. Keep only still-valid references.
+    ...(report.approachAssessment?.criteria.every(c=>c.taskIds.every(id=>(report.tasks||[]).some(t=>t.id===id))&&c.findingIds.every(id=>report.findings.some(f=>f.id===id)))?{approachAssessment:report.approachAssessment}:{}),
     ...(Array.isArray(report.githubVerification)?{githubVerification:report.githubVerification}:{}),
     tasks:(report.tasks||[]).map(t=>({id:t.id,title:t.title,objective:t.objective,implementation:t.implementation,status:t.status,verification:t.verification,practices:[...t.practices],blocker:t.blocker,evidence:refs(t.evidence)})),
     findings:report.findings.map(f=>({id:f.id,kind:f.kind,title:f.title,observation:f.observation,hypothesis:f.hypothesis,impact:f.impact,evidence:refs(f.evidence)})),
