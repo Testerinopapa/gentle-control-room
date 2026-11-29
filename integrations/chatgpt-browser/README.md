@@ -1,3 +1,7 @@
+## Published dashboard support (0.9.40)
+
+The exact published CodeAnalyzer domain is now authorized alongside its standalone preview. Open CodeAnalyzer targets the published dashboard, and Analyze prefers a published tab when available. Both origins may receive the latest minimized report; local history remains separate by origin. No wildcard Lovable permissions are granted.
+
 ## Direct receiver delivery (0.9.39)
 
 The extension now prefers CodeAnalyzer's validated main-world receiver before attempting postMessage or reinjecting the isolated script. The existing exact origin/path and receipt restrictions remain. The persistent report is unchanged; no new permissions, accounts or remote storage are introduced.

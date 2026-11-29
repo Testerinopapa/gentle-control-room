@@ -1,8 +1,9 @@
 // Fixed-origin content script. Idempotent injection repairs already-open
 // dashboards after an extension reload. No report is sent over the network.
 (() => {
-  const ORIGIN="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app";
-  if(location.origin!==ORIGIN||window.top!==window||globalThis.GcrCodeAnalyzerSync)return;
+  const ORIGIN=location.origin;
+  const allowed=["https://codeanalyzerboto.lovable.app","https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"];
+  if(!allowed.includes(ORIGIN)||window.top!==window||globalThis.GcrCodeAnalyzerSync)return;
   const selector='[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]';
   let previous=null,receiver=null,inFlight=null,emptyNotified=false;
   async function deliver(){

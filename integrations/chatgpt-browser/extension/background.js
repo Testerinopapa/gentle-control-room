@@ -1145,22 +1145,23 @@ async function fromPage(message, sender) {
 }
 // The only web origin authorized to read the latest work summary is the
 // verified CodeAnalyzer Lovable project. No general website access.
-const CODEANALYZER_ORIGIN = "https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app";
+const CODEANALYZER_ORIGIN = "https://codeanalyzerboto.lovable.app";
+const CODEANALYZER_ORIGINS = [CODEANALYZER_ORIGIN, "https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"];
 const CODEANALYZER_LATEST = "gcrCodeAnalyzerLatestV1";
 function codeAnalyzerSender(sender) {
   try { return Boolean(sender.tab) && sender.frameId === 0 &&
-    new URL(sender.url).origin === CODEANALYZER_ORIGIN; } catch { return false; }
+    CODEANALYZER_ORIGINS.includes(new URL(sender.url).origin) && new URL(sender.url).pathname === "/dashboard"; } catch { return false; }
 }
 // Explicit Analyze also repairs an already-open exact-origin tab. A stored
 // report alone is not a delivery acknowledgement. Do not send raw report
 // data in the injection call; the content script pulls via its scoped sender.
 async function deliverCodeAnalyzerReport(id) {
   const targetUrl=CODEANALYZER_ORIGIN+"/dashboard";
-  const dashboardTab=t=>Number.isInteger(t?.id)&&typeof t.url==="string"&&new URL(t.url).origin===CODEANALYZER_ORIGIN&&new URL(t.url).pathname==="/dashboard";
+  const dashboardTab=t=>Number.isInteger(t?.id)&&typeof t.url==="string"&&CODEANALYZER_ORIGINS.includes(new URL(t.url).origin)&&new URL(t.url).pathname==="/dashboard";
   try {
     if(typeof chrome.tabs.query!=="function")return {delivery:"waiting"};
-    const tabs=await chrome.tabs.query({url:CODEANALYZER_ORIGIN+"/*"});
-    let eligibleTabs=tabs.filter(dashboardTab);
+    const tabs=await chrome.tabs.query({url:CODEANALYZER_ORIGINS.map(origin=>origin+"/*")});
+    let eligibleTabs=tabs.filter(dashboardTab).sort((a,b)=>Number(new URL(b.url).origin===CODEANALYZER_ORIGIN)-Number(new URL(a.url).origin===CODEANALYZER_ORIGIN));
     if(!eligibleTabs.length){
       if(typeof chrome.tabs.create!=="function")return {delivery:"waiting"};
       const tab=await chrome.tabs.create({url:targetUrl,active:true});
@@ -1169,7 +1170,7 @@ async function deliverCodeAnalyzerReport(id) {
     }else{
       // The user sees the actual allowlisted standalone dashboard rather than
       // an editor iframe, an outdated published domain or a background tab.
-      const selected=eligibleTabs.find(t=>t.active)||eligibleTabs[0];
+      const selected=eligibleTabs[0];
       eligibleTabs=[selected,...eligibleTabs.filter(t=>t.id!==selected.id)];
       if(typeof chrome.tabs.update==="function")await chrome.tabs.update(selected.id,{active:true});
       if(Number.isInteger(selected.windowId)&&typeof chrome.windows?.update==="function")await chrome.windows.update(selected.windowId,{focused:true});
@@ -1189,7 +1190,7 @@ async function deliverCodeAnalyzerReport(id) {
         // The isolated-world bridge can be stale after an extension reload.
         // Deliver the same minimized report directly in the exact authorized
         // page's main world, with the same app validation and receipt protocol.
-        const direct=await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",args:[CODEANALYZER_ORIGIN,id,saved.raw],func:async(origin,receipt,raw)=>{
+        const direct=await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",args:[new URL(current.url).origin,id,saved.raw],func:async(origin,receipt,raw)=>{
           if(location.origin!==origin||location.pathname!=="/dashboard"||window.top!==window)return {status:"not-ready"};
           const marker=document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]');
           if(!marker)return {status:"not-ready"};
