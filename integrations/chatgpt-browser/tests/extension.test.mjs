@@ -2616,7 +2616,8 @@ test("fixed-origin report storage rejects other origins and exposes latest sessi
  const start=background.indexOf("const CODEANALYZER_ORIGIN =");
  const end=background.indexOf("chrome.runtime.onMessage.addListener",start);
  const storage=new Map(),origin="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app";
- const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{session:{get:async k=>({[k]:storage.get(k)}),set:async obj=>{for(const [k,v] of Object.entries(obj))storage.set(k,v)},remove:async k=>storage.delete(k)}}};
+ const session=new Map();
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:{get:async k=>({[k]:storage.get(k)}),set:async obj=>{for(const [k,v] of Object.entries(obj))storage.set(k,v)},remove:async k=>storage.delete(k)},session:{remove:async k=>session.delete(k)}}};
  const sync=new Function("chrome","crypto","TextEncoder",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,{randomUUID},TextEncoder);
  const raw=JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",tasks:[],findings:[],recommendations:[]});
  const panel={url:"chrome-extension://test/sidepanel.html"};
@@ -2625,7 +2626,12 @@ test("fixed-origin report storage rejects other origins and exposes latest sessi
  assert.equal((await sync({type:"codeAnalyzerReadLatest"},{tab:{},frameId:1,url:origin})).ok,false);
  const read=await sync({type:"codeAnalyzerReadLatest"},{tab:{},frameId:0,url:origin+"/dashboard"});
  assert.equal(read.report.raw,raw);
+ assert.equal(storage.get("gcrCodeAnalyzerLatestV1").raw,raw);
+ assert.equal(session.size,0,"report must not rely on session storage");
+ const restarted=new Function("chrome","crypto","TextEncoder",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,{randomUUID},TextEncoder);
+ assert.equal((await restarted({type:"codeAnalyzerReadLatest"},{tab:{},frameId:0,url:origin})).report.raw,raw);
  await sync({type:"codeAnalyzerClearLatest"},panel);
+ assert.equal(storage.has("gcrCodeAnalyzerLatestV1"),false);
  assert.equal((await sync({type:"codeAnalyzerReadLatest"},{tab:{},frameId:0,url:origin})).report,null);
 });
 

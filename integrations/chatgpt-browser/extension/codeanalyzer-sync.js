@@ -4,17 +4,18 @@
   const ORIGIN="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app";
   if(location.origin!==ORIGIN||window.top!==window||globalThis.GcrCodeAnalyzerSync)return;
   const selector='[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]';
-  let previous=null,receiver=null,inFlight=null;
+  let previous=null,receiver=null,inFlight=null,emptyNotified=false;
   async function deliver(){
     const marker=document.querySelector(selector);
     if(!marker){receiver=null;previous=null;return {status:"not-ready"};}
-    if(receiver!==marker){receiver=marker;previous=null;}
+    if(receiver!==marker){receiver=marker;previous=null;emptyNotified=false;}
     try{
       const response=await chrome.runtime.sendMessage({type:"codeAnalyzerReadLatest"});
       if(!response?.ok)return {status:"read-failed"};
       if(!marker.isConnected||document.querySelector(selector)!==marker)return {status:"not-ready"};
       const report=response.report;
-      if(!report){if(previous!==null)window.postMessage({type:"CODEANALYZER_REPORT_CLEARED_V1"},ORIGIN);previous=null;return {status:"empty"};}
+      if(!report){if(!emptyNotified){window.postMessage({type:"CODEANALYZER_REPORT_CLEARED_V1"},ORIGIN);emptyNotified=true;}previous=null;return {status:"empty"};}
+      emptyNotified=false;
       if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(report.id)||typeof report.raw!=="string"||new TextEncoder().encode(report.raw).length>250000)return {status:"invalid"};
       if(previous===report.id&&marker.getAttribute("data-codeanalyzer-ack")===report.id)return {status:"accepted",id:report.id};
       if(marker.getAttribute("data-codeanalyzer-rejected")===report.id)return {status:"rejected",id:report.id};

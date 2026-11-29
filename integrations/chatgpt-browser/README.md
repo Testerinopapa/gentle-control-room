@@ -1,3 +1,7 @@
+## Durable report delivery (0.9.36)
+
+The latest explicitly generated minimized CodeAnalyzer report is now stored in extension local storage instead of session storage. It survives browser and extension restarts and is replaced by the next report or removed using the extension's clear-latest/clear-evidence controls. The dashboard retains its separate history; clearing the collector's latest report does not delete dashboard history. No raw chats, patches or draft code are added to the persistent copy. Use both clear controls to remove both copies. Previously expired session reports cannot be recovered automatically; import a previously downloaded JSON if needed.
+
 ## Reader refresh (0.9.35)
 
 The previous speed change shared the normal scanner's 35% step and 1600/650ms settling, but already-open ChatGPT tabs could retain an older reader because injection returned whenever the global existed. Version-aware injection replaces outdated readers and preserves same-revision instances. Reload the unpacked extension and refresh the ChatGPT tab once to clear old injected contexts. The Analyze scan remains bounded and restores its starting scroll position at the end.

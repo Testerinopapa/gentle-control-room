@@ -762,7 +762,7 @@ function offerCodeAnalyzerReport(container, report) {
   const doc=container.ownerDocument;
   const section=doc.createElement("section");
   const title=doc.createElement("h3");title.textContent="CodeAnalyzer work report";
-  const hint=doc.createElement("p");hint.className="hint";hint.textContent="The minimized work summary updates CodeAnalyzer automatically. Raw chats, diffs and draft code are excluded. Review the summary below or download it for your own use. Employee identity is not independently verified.";
+  const hint=doc.createElement("p");hint.className="hint";hint.textContent="The minimized work summary updates CodeAnalyzer automatically and the latest copy is retained in extension storage until replaced or cleared. Raw chats, diffs and draft code are excluded. Review the summary below or download it for your own use. Employee identity is not independently verified.";
   const preview=doc.createElement("details"),label=doc.createElement("summary"),body=doc.createElement("pre");
   label.textContent="Review exact report";body.className="asset-code";
   let raw;try{raw=buildCodeAnalyzerReport(report);}catch(e){hint.textContent=e.message;section.append(title,hint);container.prepend(section);return;}
@@ -779,14 +779,14 @@ function offerCodeAnalyzerReport(container, report) {
 }
 
 // Save only the minimized report from the explicitly initiated analysis.
-// The fixed-origin dashboard reads the current browser-session report.
+// The fixed-origin dashboard reads the latest persistent minimized report.
 async function updateConnectedCodeAnalyzer(report) {
   try {
     const result=await chrome.runtime.sendMessage({type:"codeAnalyzerStoreLatest",raw:buildCodeAnalyzerReport(report)});
     if(!result?.ok)throw Error(result?.error||"Local report storage unavailable");
     const status=result.delivery;
     liveStatus.textContent=status==="accepted"?"CodeAnalyzer confirmed receipt of this report.":
-      status==="rejected"?"CodeAnalyzer rejected the report. Open the dashboard to see the validation error.":
+      status==="rejected"?"CodeAnalyzer could not save or accept the report. Open the dashboard to see the error.":
       status==="opened"?"Report saved. Opened the CodeAnalyzer dashboard in a new tab; awaiting receipt.":
       status==="permission-or-navigation"?"Report saved locally, but the dashboard could not be reached. Check the CodeAnalyzer site permission in Edge.":
       "Report saved locally. Waiting for CodeAnalyzer to acknowledge receipt.";

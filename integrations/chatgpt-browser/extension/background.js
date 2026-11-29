@@ -1180,11 +1180,13 @@ async function deliverCodeAnalyzerReport(id) {
 async function codeAnalyzerSync(message,sender) {
   if (message.type==="codeAnalyzerReadLatest") {
     if (!codeAnalyzerSender(sender)) return {ok:false};
-    const data=await chrome.storage.session.get(CODEANALYZER_LATEST);
+    const data=await chrome.storage.local.get(CODEANALYZER_LATEST);
+    // Only the minimized, explicitly generated report persists; raw chats and patches are excluded.
     return {ok:true,report:data[CODEANALYZER_LATEST]||null};
   }
   if (sender.tab || sender.url!==chrome.runtime.getURL("sidepanel.html")) return {ok:false};
   if (message.type==="codeAnalyzerClearLatest") {
+    await chrome.storage.local.remove(CODEANALYZER_LATEST);
     await chrome.storage.session.remove(CODEANALYZER_LATEST);
     return {ok:true};
   }
@@ -1192,7 +1194,7 @@ async function codeAnalyzerSync(message,sender) {
   let report;try{report=JSON.parse(message.raw);}catch{return {ok:false,error:"Invalid report JSON"};}
   if(report.schema!=="codeanalyzer.work-report.v1"||report.source!=="gentle-control-room"||!Array.isArray(report.tasks)||!Array.isArray(report.findings)||!Array.isArray(report.recommendations))return {ok:false,error:"Invalid report format"};
   const id=crypto.randomUUID();
-  await chrome.storage.session.set({[CODEANALYZER_LATEST]:{id,raw:message.raw}});
+  await chrome.storage.local.set({[CODEANALYZER_LATEST]:{id,raw:message.raw}});
   return {ok:true,id,...await deliverCodeAnalyzerReport(id)};
 }
 
