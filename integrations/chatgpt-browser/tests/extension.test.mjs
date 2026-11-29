@@ -2713,3 +2713,28 @@ test("Analyze reinjection replaces an outdated reader instead of retaining the f
   assert.deepEqual(positions,[350,0,700]);
   dom.window.close();
 });
+
+function persistentReportHarness(){
+ const start=background.indexOf("const CODEANALYZER_ORIGIN =");
+ const end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const local=new Map(),session=new Map();
+ const origin="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app";
+ const area=map=>({get:async k=>({[k]:map.get(k)}),set:async values=>{for(const [k,v] of Object.entries(values))map.set(k,v);},remove:async k=>map.delete(k)});
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:area(local),session:area(session)}};
+ const makeSync=()=>new Function("chrome","crypto","TextEncoder",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,{randomUUID},TextEncoder);
+ const raw=summary=>JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",createdAt:"2026-11-29T00:00:00.000Z",summary,tasks:[],findings:[],recommendations:[],limitations:[]});
+ return {local,session,chrome,makeSync,raw,panel:{url:"chrome-extension://test/sidepanel.html"},dashboard:{tab:{},frameId:0,url:origin+"/dashboard"}};
+}
+test("persistent report replacement survives independent worker instances",async()=>{
+ const h=persistentReportHarness();
+ const first=await h.makeSync()({type:"codeAnalyzerStoreLatest",raw:h.raw("First analysis")},h.panel);
+ const second=await h.makeSync()({type:"codeAnalyzerStoreLatest",raw:h.raw("Second analysis")},h.panel);
+ assert.equal(first.ok,true);
+ assert.equal(second.ok,true);
+ assert.notEqual(first.id,second.id);
+ h.session.clear();
+ const read=await h.makeSync()({type:"codeAnalyzerReadLatest"},h.dashboard);
+ assert.equal(read.report.id,second.id);
+ assert.equal(read.report.raw,h.raw("Second analysis"));
+ assert.equal(h.local.size,1,"only the latest report is retained by the collector");
+});
