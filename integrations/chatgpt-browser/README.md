@@ -1,3 +1,7 @@
+## Persistent report archive (0.9.42)
+
+The extension now retains up to 20 distinct minimized analysis reports, subject to a 2 MB serialized archive limit, newest first. The existing latest report is included on upgrade. Both authorized standalone dashboards automatically merge the archive into their local history when opened; older builds retain latest-only compatibility. No raw chats, patches or drafts are added to the archive. Reports previously stored only in a website are not read back into the extension. Clear saved CodeAnalyzer reports (or Delete stored evidence) clears the extension archive and latest copy; dashboard history must be cleared separately. No new permissions or server storage.
+
 ## Passive saved-report replay (0.9.41)
 
 Opening or refreshing either authorized standalone dashboard replays the existing persistent latest report through the same direct validated receiver used after analysis. No new Codex run, focus change, storage rewrite or user action is needed. The older postMessage route remains a compatibility fallback. Only the exact authorized top-level dashboard can request replay into its own tab. The extension retains the latest report, not an archive; historical reports remain origin-local in the dashboard.

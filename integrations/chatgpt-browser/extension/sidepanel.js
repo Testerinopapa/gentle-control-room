@@ -762,7 +762,7 @@ function offerCodeAnalyzerReport(container, report) {
   const doc=container.ownerDocument;
   const section=doc.createElement("section");
   const title=doc.createElement("h3");title.textContent="CodeAnalyzer work report";
-  const hint=doc.createElement("p");hint.className="hint";hint.textContent="The minimized work summary updates CodeAnalyzer automatically and the latest copy is retained in extension storage until replaced or cleared. Raw chats, diffs and draft code are excluded. Review the summary below or download it for your own use. Employee identity is not independently verified.";
+  const hint=doc.createElement("p");hint.className="hint";hint.textContent="The minimized work summary updates CodeAnalyzer automatically and up to 20 minimized reports are retained in extension storage (2 MB total) until cleared or aged out. Raw chats, diffs and draft code are excluded. Review the summary below or download it for your own use. Employee identity is not independently verified.";
   const preview=doc.createElement("details"),label=doc.createElement("summary"),body=doc.createElement("pre");
   label.textContent="Review exact report";body.className="asset-code";
   let raw;try{raw=buildCodeAnalyzerReport(report);}catch(e){hint.textContent=e.message;section.append(title,hint);container.prepend(section);return;}
@@ -871,7 +871,7 @@ document.getElementById("download-saved-codeanalyzer-report").addEventListener("
  }catch(e){liveStatus.textContent=e?.message||"Download failed.";}
 });
 document.getElementById("clear-codeanalyzer-report").addEventListener("click",async()=>{
-  try{const r=await chrome.runtime.sendMessage({type:"codeAnalyzerClearLatest"});if(!r?.ok)throw Error("Clear failed");liveStatus.textContent="Latest CodeAnalyzer report cleared.";}catch(e){liveStatus.textContent=e.message;}
+  try{const r=await chrome.runtime.sendMessage({type:"codeAnalyzerClearLatest"});if(!r?.ok)throw Error("Clear failed");liveStatus.textContent="Saved CodeAnalyzer reports cleared. Dashboard copies must be cleared separately.";}catch(e){liveStatus.textContent=e.message;}
 });
 
 startButton.addEventListener("click", () => void command("start"));

@@ -18,6 +18,14 @@
       if(!report){if(!emptyNotified){window.postMessage({type:"CODEANALYZER_REPORT_CLEARED_V1"},ORIGIN);emptyNotified=true;}previous=null;return {status:"empty"};}
       emptyNotified=false;
       if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(report.id)||typeof report.raw!=="string"||new TextEncoder().encode(report.raw).length>250000)return {status:"invalid"};
+      // An archive-aware dashboard restores the bounded history in one
+      // validated transaction. Older builds continue to receive latest only.
+      if(marker.getAttribute("data-codeanalyzer-archive")==="v1"&&marker.getAttribute("data-codeanalyzer-archive-ack")!==report.id){
+        const archive=await chrome.runtime.sendMessage({type:"codeAnalyzerReplayArchive",requestId:report.id}).catch(()=>null);
+        if(!marker.isConnected||document.querySelector(selector)!==marker)return {status:"not-ready"};
+        if(archive?.status==="superseded")return {status:"not-ready"};
+        if(archive?.status==="accepted"&&archive.id===report.id&&marker.getAttribute("data-codeanalyzer-archive-ack")===report.id){previous=report.id;return {status:"accepted",id:report.id};}
+      }
       if(previous===report.id&&marker.getAttribute("data-codeanalyzer-ack")===report.id)return {status:"accepted",id:report.id};
       if(marker.getAttribute("data-codeanalyzer-rejected")===report.id)return {status:"rejected",id:report.id};
       // Use the same direct, validated receiver as a completed analysis.

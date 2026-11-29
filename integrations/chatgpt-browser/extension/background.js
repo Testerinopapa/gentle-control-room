@@ -1148,6 +1148,37 @@ async function fromPage(message, sender) {
 const CODEANALYZER_ORIGIN = "https://codeanalyzerboto.lovable.app";
 const CODEANALYZER_ORIGINS = [CODEANALYZER_ORIGIN, "https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"];
 const CODEANALYZER_LATEST = "gcrCodeAnalyzerLatestV1";
+const CODEANALYZER_ARCHIVE = "gcrCodeAnalyzerArchiveV1";
+const CODEANALYZER_HISTORY_LIMIT = 20;
+const CODEANALYZER_HISTORY_BYTES = 2000000;
+const codeAnalyzerBytes = value=>new TextEncoder().encode(value).length;
+function validCodeAnalyzerEntry(entry){
+  if(!entry||typeof entry.raw!=="string"||codeAnalyzerBytes(entry.raw)>250000||typeof entry.id!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(entry.id))return false;
+  try{const r=JSON.parse(entry.raw);return r?.schema==="codeanalyzer.work-report.v1"&&r.source==="gentle-control-room"&&Array.isArray(r.tasks)&&Array.isArray(r.findings)&&Array.isArray(r.recommendations);}catch{return false;}
+}
+function boundedCodeAnalyzerArchive(entries){
+  const seen=new Set(),out=[];
+  for(const entry of entries){
+    if(!validCodeAnalyzerEntry(entry)||seen.has(entry.raw))continue;
+    seen.add(entry.raw);
+    const next=[...out,{id:entry.id,raw:entry.raw}];
+    if(next.length>CODEANALYZER_HISTORY_LIMIT||codeAnalyzerBytes(JSON.stringify(next))>CODEANALYZER_HISTORY_BYTES)break;
+    out.push(next[next.length-1]);
+  }
+  return out;
+}
+async function readCodeAnalyzerArchive(latest){
+  const data=await chrome.storage.local.get(CODEANALYZER_ARCHIVE);
+  const archive=data[CODEANALYZER_ARCHIVE];
+  // Upgrade preserves the existing v0.9.41 latest report without reanalysis.
+  return boundedCodeAnalyzerArchive([latest,...(Array.isArray(archive)?archive:[])]);
+}
+let codeAnalyzerWrites=Promise.resolve();
+function queueCodeAnalyzerWrite(work){
+  const result=codeAnalyzerWrites.then(work);
+  codeAnalyzerWrites=result.catch(()=>{});
+  return result;
+}
 function codeAnalyzerSender(sender) {
   try { return Boolean(sender.tab) && sender.frameId === 0 &&
     CODEANALYZER_ORIGINS.includes(new URL(sender.url).origin) && new URL(sender.url).pathname === "/dashboard"; } catch { return false; }
@@ -1223,6 +1254,30 @@ async function deliverCodeAnalyzerReport(id) {
   } catch {return {delivery:"permission-or-navigation"};}
 }
 async function codeAnalyzerSync(message,sender) {
+  if(message.type==="codeAnalyzerReplayArchive"){
+    if(!codeAnalyzerSender(sender)||!Number.isInteger(sender.tab.id))return {ok:false};
+    const origin=new URL(sender.url).origin;
+    const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+    if(!latest)return {ok:true,status:"empty"};
+    if(message.requestId!==latest.id)return {ok:true,status:"superseded"};
+    if(typeof chrome.tabs.get!=="function"||typeof chrome.scripting.executeScript!=="function")return {ok:true,status:"not-ready"};
+    const entries=await readCodeAnalyzerArchive(latest);
+    if(!entries.length)return {ok:true,status:"not-ready"};
+    try{
+      const tab=await chrome.tabs.get(sender.tab.id);
+      if(!tab?.url||new URL(tab.url).origin!==origin||new URL(tab.url).pathname!=="/dashboard")return {ok:false};
+      // Guard against a new analysis or deletion while reading the archive.
+      const current=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+      if(current?.id!==latest.id)return {ok:true,status:"superseded"};
+      const response=await chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:"MAIN",args:[origin,latest.id,entries.map(e=>e.raw)],func:(origin,id,reports)=>{
+        if(location.origin!==origin||location.pathname!=="/dashboard"||window.top!==window)return {status:"not-ready"};
+        const marker=document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"][data-codeanalyzer-archive="v1"]');
+        if(!marker||typeof window.__codeAnalyzerAcceptArchiveV1!=="function")return {status:"not-ready"};
+        return window.__codeAnalyzerAcceptArchiveV1(reports,id);
+      }});
+      return {ok:true,...(response?.[0]?.result||{status:"not-ready"})};
+    }catch{return {ok:true,status:"not-ready"};}
+  }
   if(message.type==="codeAnalyzerReplayLatest"){
     // Passive restore never opens a tab, changes focus, creates an analysis,
     // or accepts raw data from a website. Only the authorized dashboard tab
@@ -1247,28 +1302,41 @@ async function codeAnalyzerSync(message,sender) {
   }
   if (sender.tab || sender.url!==chrome.runtime.getURL("sidepanel.html")) return {ok:false};
   if (message.type==="codeAnalyzerResendLatest") {
-    const data=await chrome.storage.local.get(CODEANALYZER_LATEST),saved=data[CODEANALYZER_LATEST];
-    if(!saved)return {ok:false,error:"No saved report in this extension. Import a downloaded JSON or analyze once."};
-    // A new receipt ID retries a prior rejection without changing the report itself.
-    const id=crypto.randomUUID();
-    await chrome.storage.local.set({[CODEANALYZER_LATEST]:{id,raw:saved.raw}});
-    return {ok:true,id,...await deliverCodeAnalyzerReport(id)};
+    const entry=await queueCodeAnalyzerWrite(async()=>{
+      const saved=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+      if(!validCodeAnalyzerEntry(saved))return null;
+      const entry={id:crypto.randomUUID(),raw:saved.raw};
+      const archive=boundedCodeAnalyzerArchive([entry,...await readCodeAnalyzerArchive(saved)]);
+      await chrome.storage.local.set({[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive});
+      return entry;
+    });
+    if(!entry)return {ok:false,error:"No saved report in this extension. Import a downloaded JSON or analyze once."};
+    return {ok:true,id:entry.id,...await deliverCodeAnalyzerReport(entry.id)};
   }
   if (message.type==="codeAnalyzerClearLatest") {
-    await chrome.storage.local.remove(CODEANALYZER_LATEST);
-    await chrome.storage.session.remove(CODEANALYZER_LATEST);
+    await queueCodeAnalyzerWrite(async()=>{
+      await chrome.storage.local.remove(CODEANALYZER_ARCHIVE);
+      await chrome.storage.local.remove(CODEANALYZER_LATEST);
+      await chrome.storage.session.remove(CODEANALYZER_LATEST);
+    });
     return {ok:true};
   }
   if (typeof message.raw!=="string"||new TextEncoder().encode(message.raw).length>250000) return {ok:false,error:"Invalid report size"};
   let report;try{report=JSON.parse(message.raw);}catch{return {ok:false,error:"Invalid report JSON"};}
   if(report.schema!=="codeanalyzer.work-report.v1"||report.source!=="gentle-control-room"||!Array.isArray(report.tasks)||!Array.isArray(report.findings)||!Array.isArray(report.recommendations))return {ok:false,error:"Invalid report format"};
   const id=crypto.randomUUID();
-  await chrome.storage.local.set({[CODEANALYZER_LATEST]:{id,raw:message.raw}});
+  await queueCodeAnalyzerWrite(async()=>{
+    const previous=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+    const entry={id,raw:message.raw};
+    const archive=boundedCodeAnalyzerArchive([entry,...await readCodeAnalyzerArchive(previous)]);
+    // Update both keys together; no report is acknowledged before storage.
+    await chrome.storage.local.set({[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive});
+  });
   return {ok:true,id,...await deliverCodeAnalyzerReport(id)};
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (["codeAnalyzerReadLatest","codeAnalyzerReplayLatest","codeAnalyzerStoreLatest","codeAnalyzerClearLatest","codeAnalyzerResendLatest"].includes(message?.type)) {
+  if (["codeAnalyzerReadLatest","codeAnalyzerReplayLatest","codeAnalyzerReplayArchive","codeAnalyzerStoreLatest","codeAnalyzerClearLatest","codeAnalyzerResendLatest"].includes(message?.type)) {
     codeAnalyzerSync(message,sender).then(respond).catch(()=>respond({ok:false,error:"Local report sync failed"}));
     return true;
   }

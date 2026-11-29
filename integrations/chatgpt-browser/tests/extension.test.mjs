@@ -2799,3 +2799,34 @@ test("opening a dashboard replays the existing saved report without analysis, fo
  const result=await sync(msg,sender);assert.equal(result.status,"accepted");assert.equal(result.id,id);assert.deepEqual(calls,[42]);
  }finally{dom.window.close();}
 });
+
+test("persistent archive upgrades the previous latest, deduplicates and clears explicitly",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const local=new Map(),session=new Map(),area=map=>({get:async k=>({[k]:map.get(k)}),set:async obj=>{for(const [k,v] of Object.entries(obj))map.set(k,v)},remove:async k=>map.delete(k)});
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:area(local),session:area(session)}};
+ const make=()=>new Function("chrome","crypto","TextEncoder",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,{randomUUID},TextEncoder);
+ const panel={url:"chrome-extension://test/sidepanel.html"};
+ const raw=n=>JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",summary:"Report "+n,tasks:[],findings:[],recommendations:[]});
+ local.set("gcrCodeAnalyzerLatestV1",{id:randomUUID(),raw:raw(0)});
+ for(const n of [1,2,2])assert.equal((await make()({type:"codeAnalyzerStoreLatest",raw:raw(n)},panel)).ok,true);
+ assert.deepEqual(local.get("gcrCodeAnalyzerArchiveV1").map(e=>e.raw),[raw(2),raw(1),raw(0)]);
+ for(let n=3;n<25;n++)await make()({type:"codeAnalyzerStoreLatest",raw:raw(n)},panel);
+ assert.equal(local.get("gcrCodeAnalyzerArchiveV1").length,20);
+ assert.equal(local.get("gcrCodeAnalyzerArchiveV1")[0].raw,raw(24));
+ await make()({type:"codeAnalyzerClearLatest"},panel);
+ assert.equal(local.has("gcrCodeAnalyzerArchiveV1"),false);assert.equal(local.has("gcrCodeAnalyzerLatestV1"),false);
+});
+test("archive replay targets only the requesting authorized tab and preserves newest-first JSON",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const url="https://codeanalyzerboto.lovable.app/dashboard",local=new Map(),calls=[];
+ const raw=n=>JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",summary:"Report "+n,tasks:[],findings:[],recommendations:[]});
+ const latest={id:randomUUID(),raw:raw(2)},older={id:randomUUID(),raw:raw(1)};
+ local.set("gcrCodeAnalyzerLatestV1",latest);local.set("gcrCodeAnalyzerArchiveV1",[latest,older]);
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:{get:async k=>({[k]:local.get(k)})}},tabs:{get:async()=>({id:42,url})},scripting:{executeScript:async details=>{calls.push(details);return [{result:{status:"accepted",id:latest.id}}]}}};
+ const sync=new Function("chrome","TextEncoder",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,TextEncoder);
+ const msg={type:"codeAnalyzerReplayArchive",requestId:latest.id},sender={tab:{id:42},frameId:0,url};
+ assert.equal((await sync(msg,{...sender,frameId:1})).ok,false);
+ assert.equal((await sync({...msg,requestId:"old"},sender)).status,"superseded");
+ assert.equal((await sync(msg,sender)).status,"accepted");
+ assert.equal(calls.length,1);assert.deepEqual(calls[0].args,[new URL(url).origin,latest.id,[latest.raw,older.raw]]);
+});
