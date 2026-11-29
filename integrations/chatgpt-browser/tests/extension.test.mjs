@@ -2838,3 +2838,15 @@ test("stale replay receipts, iframe senders and navigated tabs cannot receive sa
  assert.equal(h.state.calls.length,0);
  assert.equal(h.state.saved.raw,h.raw);
 });
+
+test("passive replay with no saved analysis remains empty without fabricating a report",async()=>{
+ const h=replayHarness();h.state.saved=undefined;
+ const msg={type:"codeAnalyzerReplayLatest",requestId:h.id};
+ for(const [tabId,url] of [[42,h.published],[43,h.preview]]){
+  const result=await h.sync()(msg,h.sender(tabId,url));
+  assert.equal(result.ok,true);
+  assert.equal(result.status,"empty");
+ }
+ assert.equal(h.state.calls.length,0);
+ assert.equal(h.state.saved,undefined);
+});
