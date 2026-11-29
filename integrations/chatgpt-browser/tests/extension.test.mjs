@@ -2780,3 +2780,22 @@ test("published and preview dashboard origins are authorized, unrelated domains 
  for(const origin of ["https://codeanalyzerboto.lovable.app","https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"]){assert.equal((await sync({type:"codeAnalyzerReadLatest"},{tab:{},frameId:0,url:origin+"/dashboard"})).ok,true);assert.equal((await sync({type:"codeAnalyzerReadLatest"},{tab:{},frameId:1,url:origin+"/dashboard"})).ok,false);}
  assert.equal((await sync({type:"codeAnalyzerReadLatest"},{tab:{},frameId:0,url:"https://unrelated.lovable.app/dashboard"})).ok,false);
 });
+
+test("opening a dashboard replays the existing saved report without analysis, focus changes or writes",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const origin="https://codeanalyzerboto.lovable.app",url=origin+"/dashboard",id="00000000-0000-4000-8000-000000000001",raw='{"summary":"Saved analysis"}',calls=[];
+ const dom=new JSDOM('<div data-codeanalyzer-import="v1" data-codeanalyzer-ready="v1"></div>',{url,runScripts:"outside-only"});
+ const marker=dom.window.document.querySelector("div");
+ dom.window.__codeAnalyzerAcceptReportV1=(value,receipt)=>{assert.equal(value,raw);marker.setAttribute("data-codeanalyzer-ack",receipt);return {status:"accepted",id:receipt};};
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:{get:async k=>({[k]:{id,raw}}),set:async()=>{throw Error("Replay must not write storage")}}},tabs:{get:async()=>({id:42,url}),create:async()=>{throw Error("Replay must not open tabs")},update:async()=>{throw Error("Replay must not activate tabs")}},scripting:{executeScript:async details=>{
+  calls.push(details.target.tabId);assert.equal(details.world,"MAIN");
+  return [{result:await dom.window.eval("("+details.func.toString()+")")(...details.args)}];
+ }}};
+ const sync=new Function("chrome",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome);
+ try{
+ const msg={type:"codeAnalyzerReplayLatest",requestId:id},sender={tab:{id:42},frameId:0,url};
+ assert.equal((await sync(msg,{...sender,url:"https://other.example/dashboard"})).ok,false);
+ assert.equal((await sync({...msg,requestId:"old"},sender)).status,"superseded");
+ const result=await sync(msg,sender);assert.equal(result.status,"accepted");assert.equal(result.id,id);assert.deepEqual(calls,[42]);
+ }finally{dom.window.close();}
+});

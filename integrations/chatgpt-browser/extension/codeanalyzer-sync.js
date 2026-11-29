@@ -20,6 +20,14 @@
       if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(report.id)||typeof report.raw!=="string"||new TextEncoder().encode(report.raw).length>250000)return {status:"invalid"};
       if(previous===report.id&&marker.getAttribute("data-codeanalyzer-ack")===report.id)return {status:"accepted",id:report.id};
       if(marker.getAttribute("data-codeanalyzer-rejected")===report.id)return {status:"rejected",id:report.id};
+      // Use the same direct, validated receiver as a completed analysis.
+      // A freshly opened or refreshed dashboard can restore without Codex.
+      const replay=await chrome.runtime.sendMessage({type:"codeAnalyzerReplayLatest",requestId:report.id}).catch(()=>null);
+      if(!marker.isConnected||document.querySelector(selector)!==marker)return {status:"not-ready"};
+      if(replay?.status==="superseded")return {status:"not-ready"};
+      if(replay?.id===report.id&&replay.status==="accepted"&&marker.getAttribute("data-codeanalyzer-ack")===report.id){previous=report.id;return {status:"accepted",id:report.id};}
+      if(replay?.id===report.id&&replay.status==="rejected")return {status:"rejected",id:report.id};
+      // Retain compatibility with an older worker or receiver.
       window.postMessage({type:"CODEANALYZER_REPORT_V1",mode:"extension-local",raw:report.raw,requestId:report.id},ORIGIN);
       for(let i=0;i<20;i++){
         if(!marker.isConnected||document.querySelector(selector)!==marker)return {status:"not-ready"};

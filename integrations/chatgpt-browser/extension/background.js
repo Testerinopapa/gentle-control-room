@@ -1155,6 +1155,24 @@ function codeAnalyzerSender(sender) {
 // Explicit Analyze also repairs an already-open exact-origin tab. A stored
 // report alone is not a delivery acknowledgement. Do not send raw report
 // data in the injection call; the content script pulls via its scoped sender.
+async function deliverCodeAnalyzerDirect(tabId,origin,id,raw) {
+  const direct=await chrome.scripting.executeScript({target:{tabId},world:"MAIN",args:[origin,id,raw],func:async(origin,receipt,raw)=>{
+          if(location.origin!==origin||location.pathname!=="/dashboard"||window.top!==window)return {status:"not-ready"};
+          const marker=document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]');
+          if(!marker)return {status:"not-ready"};
+          if(marker.getAttribute("data-codeanalyzer-ack")===receipt)return {status:"accepted",id:receipt};
+          if(typeof window.__codeAnalyzerAcceptReportV1==="function")return window.__codeAnalyzerAcceptReportV1(raw,receipt);
+          window.postMessage({type:"CODEANALYZER_REPORT_V1",mode:"extension-local",raw,requestId:receipt},origin);
+          for(let i=0;i<15;i++){
+            if(!marker.isConnected||location.origin!==origin||location.pathname!=="/dashboard")return {status:"not-ready"};
+            if(marker.getAttribute("data-codeanalyzer-ack")===receipt)return {status:"accepted",id:receipt};
+            if(marker.getAttribute("data-codeanalyzer-rejected")===receipt)return {status:"rejected",id:receipt};
+            await new Promise(resolve=>setTimeout(resolve,100));
+          }
+          return {status:"not-acknowledged"};
+        }});
+  return direct?.[0]?.result||{status:"not-ready"};
+}
 async function deliverCodeAnalyzerReport(id) {
   const targetUrl=CODEANALYZER_ORIGIN+"/dashboard";
   const dashboardTab=t=>Number.isInteger(t?.id)&&typeof t.url==="string"&&CODEANALYZER_ORIGINS.includes(new URL(t.url).origin)&&new URL(t.url).pathname==="/dashboard";
@@ -1190,22 +1208,7 @@ async function deliverCodeAnalyzerReport(id) {
         // The isolated-world bridge can be stale after an extension reload.
         // Deliver the same minimized report directly in the exact authorized
         // page's main world, with the same app validation and receipt protocol.
-        const direct=await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",args:[new URL(current.url).origin,id,saved.raw],func:async(origin,receipt,raw)=>{
-          if(location.origin!==origin||location.pathname!=="/dashboard"||window.top!==window)return {status:"not-ready"};
-          const marker=document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]');
-          if(!marker)return {status:"not-ready"};
-          if(marker.getAttribute("data-codeanalyzer-ack")===receipt)return {status:"accepted",id:receipt};
-          if(typeof window.__codeAnalyzerAcceptReportV1==="function")return window.__codeAnalyzerAcceptReportV1(raw,receipt);
-          window.postMessage({type:"CODEANALYZER_REPORT_V1",mode:"extension-local",raw,requestId:receipt},origin);
-          for(let i=0;i<15;i++){
-            if(!marker.isConnected||location.origin!==origin||location.pathname!=="/dashboard")return {status:"not-ready"};
-            if(marker.getAttribute("data-codeanalyzer-ack")===receipt)return {status:"accepted",id:receipt};
-            if(marker.getAttribute("data-codeanalyzer-rejected")===receipt)return {status:"rejected",id:receipt};
-            await new Promise(resolve=>setTimeout(resolve,100));
-          }
-          return {status:"not-acknowledged"};
-        }});
-        const result=direct?.[0]?.result;
+        const result=await deliverCodeAnalyzerDirect(tab.id,new URL(current.url).origin,id,saved.raw);
         if(result?.id===id&&["accepted","rejected"].includes(result.status))return result;
         await chrome.scripting.executeScript({target:{tabId:tab.id},files:["codeanalyzer-sync.js"]});
         const reply=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>globalThis.GcrCodeAnalyzerSync?.sync()});
@@ -1220,6 +1223,22 @@ async function deliverCodeAnalyzerReport(id) {
   } catch {return {delivery:"permission-or-navigation"};}
 }
 async function codeAnalyzerSync(message,sender) {
+  if(message.type==="codeAnalyzerReplayLatest"){
+    // Passive restore never opens a tab, changes focus, creates an analysis,
+    // or accepts raw data from a website. Only the authorized dashboard tab
+    // can request its own replay of the already-persisted latest report.
+    if(!codeAnalyzerSender(sender)||!Number.isInteger(sender.tab.id))return {ok:false};
+    const origin=new URL(sender.url).origin;
+    const saved=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+    if(!saved)return {ok:true,status:"empty"};
+    if(message.requestId!==saved.id)return {ok:true,status:"superseded"};
+    if(typeof chrome.tabs.get!=="function"||typeof chrome.scripting.executeScript!=="function")return {ok:true,status:"not-ready"};
+    try{
+      const tab=await chrome.tabs.get(sender.tab.id);
+      if(!tab?.url||new URL(tab.url).origin!==origin||new URL(tab.url).pathname!=="/dashboard")return {ok:false};
+      return {ok:true,...await deliverCodeAnalyzerDirect(sender.tab.id,origin,saved.id,saved.raw)};
+    }catch{return {ok:true,status:"not-ready"};}
+  }
   if (message.type==="codeAnalyzerReadLatest") {
     if (!codeAnalyzerSender(sender) && (sender.tab || sender.url!==chrome.runtime.getURL("sidepanel.html"))) return {ok:false};
     const data=await chrome.storage.local.get(CODEANALYZER_LATEST);
@@ -1249,7 +1268,7 @@ async function codeAnalyzerSync(message,sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (["codeAnalyzerReadLatest","codeAnalyzerStoreLatest","codeAnalyzerClearLatest","codeAnalyzerResendLatest"].includes(message?.type)) {
+  if (["codeAnalyzerReadLatest","codeAnalyzerReplayLatest","codeAnalyzerStoreLatest","codeAnalyzerClearLatest","codeAnalyzerResendLatest"].includes(message?.type)) {
     codeAnalyzerSync(message,sender).then(respond).catch(()=>respond({ok:false,error:"Local report sync failed"}));
     return true;
   }

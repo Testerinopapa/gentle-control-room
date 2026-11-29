@@ -1,3 +1,7 @@
+## Passive saved-report replay (0.9.41)
+
+Opening or refreshing either authorized standalone dashboard replays the existing persistent latest report through the same direct validated receiver used after analysis. No new Codex run, focus change, storage rewrite or user action is needed. The older postMessage route remains a compatibility fallback. Only the exact authorized top-level dashboard can request replay into its own tab. The extension retains the latest report, not an archive; historical reports remain origin-local in the dashboard.
+
 ## Published dashboard support (0.9.40)
 
 The exact published CodeAnalyzer domain is now authorized alongside its standalone preview. Open CodeAnalyzer targets the published dashboard, and Analyze prefers a published tab when available. Both origins may receive the latest minimized report; local history remains separate by origin. No wildcard Lovable permissions are granted.
