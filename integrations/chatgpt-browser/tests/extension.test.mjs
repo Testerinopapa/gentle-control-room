@@ -2738,3 +2738,16 @@ test("persistent report replacement survives independent worker instances",async
  assert.equal(read.report.raw,h.raw("Second analysis"));
  assert.equal(h.local.size,1,"only the latest report is retained by the collector");
 });
+
+test("invalid or unauthorized report writes cannot replace the durable recovery copy",async()=>{
+ const h=persistentReportHarness(),sync=h.makeSync();
+ const saved=await sync({type:"codeAnalyzerStoreLatest",raw:h.raw("Valid recovery copy")},h.panel);
+ assert.equal(saved.ok,true);
+ for(const raw of ["not JSON",JSON.stringify({schema:"wrong",tasks:[]}),"x".repeat(250001)]){
+  assert.equal((await sync({type:"codeAnalyzerStoreLatest",raw},h.panel)).ok,false);
+ }
+ assert.equal((await sync({type:"codeAnalyzerStoreLatest",raw:h.raw("Untrusted write")},h.dashboard)).ok,false);
+ const current=await h.makeSync()({type:"codeAnalyzerReadLatest"},h.dashboard);
+ assert.equal(current.report.id,saved.id);
+ assert.equal(current.report.raw,h.raw("Valid recovery copy"));
+});
