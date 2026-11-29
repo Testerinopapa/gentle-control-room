@@ -2751,3 +2751,21 @@ test("invalid or unauthorized report writes cannot replace the durable recovery 
  assert.equal(current.report.id,saved.id);
  assert.equal(current.report.raw,h.raw("Valid recovery copy"));
 });
+
+test("dashboard rejection retains the persistent report for recovery without reanalysis",async()=>{
+ const h=persistentReportHarness();
+ const attempted=[];
+ h.chrome.tabs={query:async()=>[{id:42,url:h.dashboard.url}]};
+ h.chrome.scripting={executeScript:async details=>{
+  attempted.push(details.target.tabId);
+  if(details.files)return [];
+  return [{result:{status:"rejected",id:h.local.get("gcrCodeAnalyzerLatestV1").id}}];
+ }};
+ const stored=await h.makeSync()({type:"codeAnalyzerStoreLatest",raw:h.raw("Undelivered report")},h.panel);
+ assert.equal(stored.ok,true);
+ assert.equal(stored.delivery,"rejected");
+ assert.deepEqual(attempted,[42,42]);
+ const read=await h.makeSync()({type:"codeAnalyzerReadLatest"},h.dashboard);
+ assert.equal(read.report.id,stored.id);
+ assert.equal(read.report.raw,h.raw("Undelivered report"));
+});
