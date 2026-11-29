@@ -141,3 +141,18 @@ test("REST 429 with Retry-After recovers public patch and pauses verification",a
   assert.ok(h.requests[1].endsWith(".patch"));
  }finally{h.close();}
 });
+
+test("public patch fallback preserves safe code while excluding sensitive paths",async()=>{
+ const sha=shas[0];
+ const diff=(path,oldLine,newLine)=>"diff --git a/"+path+" b/"+path+"\n--- a/"+path+"\n+++ b/"+path+"\n@@ -1 +1 @@\n-"+oldLine+"\n+"+newLine+"\n";
+ const patch="From "+sha+" Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Mixed files\n\n"+diff(".env.local","PLACEHOLDER=old","PLACEHOLDER=new")+diff("src/safe.js","old","new");
+ const h=setup(turn("user","u1","Filter sensitive file evidence")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>address.endsWith(".patch")?new Response(patch):new Response("",{status:403}));
+ try{
+  const r=await h.send();assert.equal(r.ok,true,r.error);
+  assert.equal(r.diagnostics.retrieved,1);
+  const c=r.data.commits[repo+"@"+sha];
+  assert.deepEqual(Array.from(c.files,f=>f.path),["src/safe.js"]);
+  assert.equal(c.changedFiles,2);
+  assert.ok(!h.build(r).json.includes("PLACEHOLDER="));
+ }finally{h.close();}
+});
