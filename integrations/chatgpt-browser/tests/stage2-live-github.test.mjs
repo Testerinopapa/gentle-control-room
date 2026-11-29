@@ -125,3 +125,19 @@ test("public patch fallback rejects an incorrect commit identity",async()=>{
  const sha=shas[0];const h=setup(turn("user","u1","Fix sample")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>address.endsWith(".patch")?new Response("From "+"b".repeat(40)+" Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Different change\n"):new Response("",{status:429}));
  try{const r=await h.send();assert.equal(r.diagnostics.retrieved,0);assert.match(r.diagnostics.failures[0].error,/SHA mismatch/);}finally{h.close();}
 });
+
+test("REST 429 with Retry-After recovers public patch and pauses verification",async()=>{
+ const sha=shas[0];
+ const patch="From "+sha+" Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Recovery\n\ndiff --git a/src/retry.js b/src/retry.js\n--- a/src/retry.js\n+++ b/src/retry.js\n@@ -1 +1 @@\n-old\n+new\n";
+ const h=setup(turn("user","u1","Recover after rate limiting")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>address.endsWith(".patch")?new Response(patch):new Response("",{status:429,headers:{"Retry-After":"120"}}));
+ try{
+  const r=await h.send();
+  assert.equal(r.ok,true,r.error);
+  assert.equal(r.diagnostics.retrieved,1);
+  assert.equal(r.data.commits[repo+"@"+sha].files[0].patch,"@@ -1 +1 @@\n-old\n+new");
+  assert.equal(r.data.githubVerification[0].actionsLookup,"unavailable");
+  assert.equal(r.data.githubVerification[0].pullsLookup,"unavailable");
+  assert.equal(h.requests.length,2);
+  assert.ok(h.requests[1].endsWith(".patch"));
+ }finally{h.close();}
+});
