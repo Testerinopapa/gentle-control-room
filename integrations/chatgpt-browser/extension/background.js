@@ -1185,10 +1185,7 @@ async function deliverCodeAnalyzerReport(id) {
         // into another page or frame even if the tab navigated during loading.
         const current=typeof chrome.tabs.get==="function"?await chrome.tabs.get(tab.id):tab;
         if(!dashboardTab(current))return {status:"not-ready"};
-        await chrome.scripting.executeScript({target:{tabId:tab.id},files:["codeanalyzer-sync.js"]});
-        const reply=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>globalThis.GcrCodeAnalyzerSync?.sync()});
-        const status=reply?.[0]?.result;
-        if(status?.id===id&&["accepted","rejected"].includes(status.status))return status;
+
         // The isolated-world bridge can be stale after an extension reload.
         // Deliver the same minimized report directly in the exact authorized
         // page's main world, with the same app validation and receipt protocol.
@@ -1197,7 +1194,7 @@ async function deliverCodeAnalyzerReport(id) {
           const marker=document.querySelector('[data-codeanalyzer-import="v1"][data-codeanalyzer-ready="v1"]');
           if(!marker)return {status:"not-ready"};
           if(marker.getAttribute("data-codeanalyzer-ack")===receipt)return {status:"accepted",id:receipt};
-          if(marker.getAttribute("data-codeanalyzer-rejected")===receipt)return {status:"rejected",id:receipt};
+          if(typeof window.__codeAnalyzerAcceptReportV1==="function")return window.__codeAnalyzerAcceptReportV1(raw,receipt);
           window.postMessage({type:"CODEANALYZER_REPORT_V1",mode:"extension-local",raw,requestId:receipt},origin);
           for(let i=0;i<15;i++){
             if(!marker.isConnected||location.origin!==origin||location.pathname!=="/dashboard")return {status:"not-ready"};
@@ -1207,7 +1204,11 @@ async function deliverCodeAnalyzerReport(id) {
           }
           return {status:"not-acknowledged"};
         }});
-        return direct?.[0]?.result;
+        const result=direct?.[0]?.result;
+        if(result?.id===id&&["accepted","rejected"].includes(result.status))return result;
+        await chrome.scripting.executeScript({target:{tabId:tab.id},files:["codeanalyzer-sync.js"]});
+        const reply=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>globalThis.GcrCodeAnalyzerSync?.sync()});
+        return reply?.[0]?.result||result;
       }));
       if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="accepted"&&r.value.id===id))return {delivery:"accepted"};
       if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="rejected"&&r.value.id===id))return {delivery:"rejected"};

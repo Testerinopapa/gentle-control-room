@@ -2754,3 +2754,21 @@ test("automatic delivery opens the standalone dashboard, waits for readiness and
  assert.equal(calls.filter(c=>c.world==="MAIN").length,2);
  assert.equal(local.get("gcrCodeAnalyzerLatestV1").raw,raw);
 });
+
+test("main-world delivery prefers the direct dashboard receiver",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const origin="https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app",url=origin+"/dashboard",local=new Map(),calls=[];
+ const dom=new JSDOM('<div data-codeanalyzer-import="v1" data-codeanalyzer-ready="v1"></div>',{url,runScripts:"outside-only"});
+ const marker=dom.window.document.querySelector("div");
+ const accepted=[];
+ dom.window.__codeAnalyzerAcceptReportV1=(raw,id)=>{accepted.push(raw);marker.setAttribute("data-codeanalyzer-ack",id);return {status:"accepted",id};};
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:{get:async k=>({[k]:local.get(k)}),set:async obj=>{for(const [k,v] of Object.entries(obj))local.set(k,v)}}},tabs:{query:async()=>[{id:42,url}],get:async()=>({id:42,url})},scripting:{executeScript:async details=>{
+  calls.push(details.world||"ISOLATED");
+  assert.equal(details.world,"MAIN");
+  const result=await dom.window.eval("("+details.func.toString()+")")(...details.args);
+  return [{result}];
+ }}};
+ const sync=new Function("chrome","crypto","TextEncoder",background.slice(start,end)+"\nreturn codeAnalyzerSync;")(chrome,{randomUUID},TextEncoder);
+ const raw=JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",summary:"Direct report",tasks:[],findings:[],recommendations:[]});
+ try{const result=await sync({type:"codeAnalyzerStoreLatest",raw},{url:"chrome-extension://test/sidepanel.html"});assert.equal(result.delivery,"accepted");assert.deepEqual(calls,["MAIN"]);assert.deepEqual(accepted,[raw]);}finally{dom.window.close();}
+});

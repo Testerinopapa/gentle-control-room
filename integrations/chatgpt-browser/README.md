@@ -1,3 +1,7 @@
+## Direct receiver delivery (0.9.39)
+
+The extension now prefers CodeAnalyzer's validated main-world receiver before attempting postMessage or reinjecting the isolated script. The existing exact origin/path and receipt restrictions remain. The persistent report is unchanged; no new permissions, accounts or remote storage are introduced.
+
 ## Automatic standalone delivery (0.9.38)
 
 Analyze saves the minimized report and activates or opens the fixed-origin standalone dashboard, retries delivery during app startup, and uses a same-origin main-world receipt fallback when the isolated receiver is not ready. Both paths require the dashboard's persisted-report acknowledgement. Recovery controls remain under Advanced options, not part of the normal workflow. No new site permissions or server uploads.
