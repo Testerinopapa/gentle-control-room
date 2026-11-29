@@ -2665,3 +2665,21 @@ test("dashboard content script pulls a stored report and acknowledges only accep
  assert.equal((await ctx.GcrCodeAnalyzerSync.sync()).status,"rejected");
  dom.window.close();
 });
+
+
+test("Analyze uses the normal scanner's 35 percent viewport step and 1600/650ms settling", async () => {
+  const dom = new JSDOM('<div data-message-author-role="assistant" data-message-id="a1">A rendered reply.</div>', { url: "https://chatgpt.com/c/scan-speed" });
+  const document = dom.window.document, positions = [], waits = [];
+  let top = 700;
+  const scrolling = { clientHeight: 1000, scrollHeight: 3000, get scrollTop() { return top; }, set scrollTop(value) { top = value; positions.push(value); } };
+  Object.defineProperty(document, "scrollingElement", { value: scrolling });
+  const ctx = vm.createContext({ document, location: { pathname: "/c/scan-speed" }, Date, setTimeout: (fn, ms) => { waits.push(ms); fn(); } });
+  vm.runInContext(liveReader, ctx);
+  const result = await ctx.GcrLiveArchiverReader.testRead();
+  assert.equal(result.ok, true);
+  assert.deepEqual(positions, [350, 0, 700]);
+  assert.deepEqual(waits, [1600, 650, 1600, 650]);
+  assert.equal(result.coverage.observedWindows, 5);
+  assert.equal(top, 700, "restore original position");
+  dom.window.close();
+});

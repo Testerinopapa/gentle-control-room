@@ -404,6 +404,23 @@
     return { recoveredUserTurns, recoveredReplies, uncertainPlacements, unanchoredReplies };
   }
 
+  async function settleScanWindow(allowed, captureWindow, direction, firstWait) {
+      let previous = null, rows = [];
+      for (let attempt = 0; attempt < 4 && allowed(); attempt++) {
+        await delay(attempt ? RECHECK_WAIT_MS : firstWait);
+        rows = captureWindow(direction);
+        const signature = rows.map(row => row.key + ":" + row.text.length).join("|");
+        // A stable user-only window may still be awaiting its assistant body.
+        // Recheck it a few times instead of moving on immediately.
+        const possibleMissingReply = rows.some((row, i) =>
+          row.role === "user" &&
+          (i === rows.length - 1 || rows[i + 1]?.role === "user"));
+        if (previous !== null && signature === previous && !possibleMissingReply) break;
+        previous = signature;
+      }
+      return rows;
+  }
+
   async function collect(allowed = () => true, onWindow = () => {}) {
     if (collecting) return { ok: false, error: "Conversation capture is already running." };
     collecting = true;
@@ -431,22 +448,7 @@
     // ChatGPT mounts assistant bodies asynchronously after scrolling. The
     // previous 90ms hop could leave a user prompt visible but move away before
     // its assistant reply rendered, creating artificial gaps in the export.
-    const settleWindow = async (direction, firstWait) => {
-      let previous = null, rows = [];
-      for (let attempt = 0; attempt < 4 && allowed(); attempt++) {
-        await delay(attempt ? RECHECK_WAIT_MS : firstWait);
-        rows = captureWindow(direction);
-        const signature = rows.map(row => row.key + ":" + row.text.length).join("|");
-        // A stable user-only window may still be awaiting its assistant body.
-        // Recheck it a few times instead of moving on immediately.
-        const possibleMissingReply = rows.some((row, i) =>
-          row.role === "user" &&
-          (i === rows.length - 1 || rows[i + 1]?.role === "user"));
-        if (previous !== null && signature === previous && !possibleMissingReply) break;
-        previous = signature;
-      }
-      return rows;
-    };
+    const settleWindow = (direction, firstWait) => settleScanWindow(allowed, captureWindow, direction, firstWait);
     const initialCount = captureWindow("down").length;
     const initialHeight = scrolling?.scrollHeight || 0;
     const oldTop = scrolling?.scrollTop || 0;
@@ -559,9 +561,15 @@
       for (let i = 0; scrolling && i < 16 && references().size < 3 && location.pathname === path; i++) {
         if (scrolling.scrollTop <= 1) break;
         const before = scrolling.scrollTop;
-        scrolling.scrollTop = Math.max(0, before - Math.max(160, scrolling.clientHeight * 0.8));
-        await delay(500);
-        merge(readRows(), true); windows++;
+        scrolling.scrollTop = Math.max(0, before - Math.max(120, scrolling.clientHeight * SCROLL_FRACTION));
+        // Match the normal scanner's viewport step and settling/recheck timing.
+        // Stay isolated: merge only into this diagnostic's temporary rows.
+        await settleScanWindow(() => location.pathname === path, () => {
+          if (location.pathname !== path) return [];
+          const observed = readRows();
+          merge(observed, true); windows++;
+          return observed;
+        }, "up", DOWN_WAIT_MS);
         if (scrolling.scrollTop === before) break;
       }
       if (location.pathname !== path) return { ok: false, error: "Conversation changed during test." };

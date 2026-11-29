@@ -1,3 +1,7 @@
+## Matched scan speed (0.9.34)
+
+Analyze coding activity now shares the normal conversation scanner's 35% viewport steps (minimum 120px), 1600ms initial settle delay and 650ms rechecks, including extra checks for missing replies. It remains a bounded backward scan rather than a full two-pass archive; no storage behavior changes.
+
 ## Public patch fallback (0.9.33)
 
 When an explicitly requested public commit lookup receives HTTP 403 or 429, the isolated Analyze action pauses REST requests according to rate-limit headers (or a conservative one-minute pause) and attempts GitHub's standard public commit .patch URL. Only exact-SHA mail-format patches with unambiguous safe paths and valid bounded unified hunks are accepted. Binary, unsupported, sensitive, and inaccessible patches are not invented. The fallback uses no cookies or tokens; it requires the additional github.com host permission and does not bypass private repository access. CI/PR data may remain unavailable until REST access resumes. No new native host installation is needed. The backoff is in service-worker memory and is not a guarantee across browser restarts.
