@@ -17,11 +17,11 @@ test("fixed instruction with exact order ID and optional proposed diff",()=>{
  assert.doesNotMatch(prompt,/Untrusted proposed diff/);
  assert.match(chatFixPrompt("owner/repo","abc",[],job,true),/Untrusted proposed diff/);
 });
-test("never edits a different conversation",()=>{
+test("never edits a different conversation",async()=>{
  ctx.location={origin:"https://chatgpt.com",pathname:"/c/other"};
- assert.equal(chatFixInPage("https://chatgpt.com/c/abc","test","insert","abc").ok,false);
+ assert.equal((await chatFixInPage("https://chatgpt.com/c/abc","test","insert","abc")).ok,false);
 });
-test("existing draft is protected and unique send is clicked once",()=>{
+test("existing draft is protected and unique send is clicked once",async()=>{
  ctx.location={origin:"https://chatgpt.com",pathname:"/c/abc"};
  let clicks=0;
  const rect=()=>({width:10,height:10});
@@ -29,20 +29,43 @@ test("existing draft is protected and unique send is clicked once",()=>{
  const button={getBoundingClientRect:rect,getAttribute:k=>k==="aria-label"?"Send":null,click:()=>clicks++};
  ctx.getComputedStyle=()=>({visibility:"visible"});
  ctx.document={querySelectorAll:s=>s.startsWith("[contenteditable")?[editor]:s==="button"?[button]:[],execCommand:(_a,_b,text)=>{editor.innerText=text;}};
- assert.equal(chatFixInPage("https://chatgpt.com/c/abc","test","insert","abc").ok,false);
+ assert.equal((await chatFixInPage("https://chatgpt.com/c/abc","test","insert","abc")).ok,false);
  assert.equal(editor.innerText,"existing");
  editor.innerText="";
- assert.equal(chatFixInPage("https://chatgpt.com/c/abc","test","insert","abc").ok,true);
- assert.equal(chatFixInPage("https://chatgpt.com/c/abc","test","send","abc").clicked,true);
+ assert.equal((await chatFixInPage("https://chatgpt.com/c/abc","test","insert","abc")).ok,true);
+ assert.equal((await chatFixInPage("https://chatgpt.com/c/abc","test","send","abc")).clicked,true);
  assert.equal(clicks,1);
 });
 
-test("delivery checks a unique marker in a user bubble, not the composer or an assistant response",()=>{
+test("delivery checks a unique marker in a user bubble, not the composer or an assistant response",async()=>{
  ctx.location={origin:"https://chatgpt.com",pathname:"/c/abc"};
  ctx.document={querySelectorAll:selector=>{
   assert.match(selector,/data-user-message-bubble/);
   return [{innerText:"CodeAnalyzer correction request abc Repository: https://github.com/owner/repo"}];
  }};
- assert.equal(chatFixInPage("https://chatgpt.com/c/abc","","verify","abc").delivered,true);
- assert.equal(chatFixInPage("https://chatgpt.com/c/abc","","verify","other").delivered,false);
+ assert.equal((await chatFixInPage("https://chatgpt.com/c/abc","","verify","abc")).delivered,true);
+ assert.equal((await chatFixInPage("https://chatgpt.com/c/abc","","verify","other")).delivered,false);
+});
+
+test("combined submission waits for delayed accessible Send and tolerates editor whitespace",async()=>{
+ ctx.location={origin:"https://chatgpt.com",pathname:"/c/abc"};
+ let clicks=0,attempts=0;
+ ctx.setTimeout=resolve=>resolve();
+ const rect=()=>({width:10,height:10});
+ const editor={innerText:"",textContent:"",getBoundingClientRect:rect,closest:()=>null,focus(){}};
+ const button={getBoundingClientRect:rect,getAttribute:k=>k==="aria-label"?"Send":null,click:()=>clicks++};
+ const extra={getBoundingClientRect:rect,getAttribute:k=>k==="data-testid"?"send-button":null,click:()=>{throw Error("Wrong send control");}};
+ ctx.getComputedStyle=()=>({visibility:"visible"});
+ ctx.document={querySelectorAll:s=>s.startsWith("[contenteditable")?[editor]:s==="button"?(++attempts>2?[button,extra]:[]):[],execCommand:(_a,_b,text)=>{editor.innerText=text.replaceAll(" ","\u00a0");editor.textContent=text;}};
+ const result=await chatFixInPage("https://chatgpt.com/c/abc","test order","submit","abc");
+ assert.equal(result.clicked,true);assert.equal(clicks,1);assert.equal(attempts,3);
+});
+test("combined submission refuses a modified draft and never clicks",async()=>{
+ ctx.location={origin:"https://chatgpt.com",pathname:"/c/abc"};ctx.setTimeout=resolve=>resolve();
+ const rect=()=>({width:10,height:10});
+ const editor={innerText:"",getBoundingClientRect:rect,closest:()=>null,focus(){}};
+ ctx.getComputedStyle=()=>({visibility:"visible"});
+ ctx.document={querySelectorAll:s=>s.startsWith("[contenteditable")?[editor]:s==="button"?(()=>{throw Error("Must not look for Send");})():[],execCommand:()=>{editor.innerText="changed draft";}};
+ const result=await chatFixInPage("https://chatgpt.com/c/abc","test order","submit","abc");
+ assert.equal(result.ok,false);assert.match(result.error,/did not match/);
 });

@@ -50,32 +50,49 @@ function chatFixReviewSender(sender,id){
  return typeof id==="string"&&FIX_UUID.test(id)&&sender.frameId===0&&typeof sender.url==="string"&&sender.url.split("#")[0]===chrome.runtime.getURL("chat-fix-review.html")&&(!sender.url.includes("#")||sender.url.endsWith("#"+id));
 }
 // Executed in the isolated world, only in the explicitly selected conversation.
-function chatFixInPage(path,message,phase,token){
- const canonical=location.origin+location.pathname.replace(/\/$/,"");
- if(canonical!==path)return {ok:false,error:"Target conversation changed."};
+async function chatFixInPage(path,message,phase,token){
+ const sameChat=()=>location.origin+location.pathname.replace(/\/$/,"")===path;
+ if(!sameChat())return {ok:false,error:"Target conversation changed."};
  const visible=el=>el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0&&getComputedStyle(el).visibility==="visible";
- const read=el=>(el.value??el.innerText??"").trim();
+ const read=el=>(el.value??el.innerText??el.textContent??"").trim();
+ const normalized=v=>String(v??"").replace(/\u00a0/g," ").replace(/\r\n/g,"\n").trim();
+ const matches=el=>[el.value,el.innerText,el.textContent].some(v=>typeof v==="string"&&normalized(v)===normalized(message));
  if(phase==="verify"){
   const turns=[...document.querySelectorAll('[data-message-author-role="user"],article[data-turn="user"],[data-content-search-unit-key$=":user"],[data-markdown-text-tone="user-message"],[data-user-message-bubble]')];
-  // Current UI variants may use different turn wrappers; require both the
-  // unique order marker and repository/request prefix in a user turn.
   return {ok:true,delivered:turns.some(el=>read(el).includes("CodeAnalyzer correction request "+token))};
  }
- if([...document.querySelectorAll('[data-testid="stop-button"],[data-testid="stop-generating-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"],[data-is-streaming="true"]')].some(visible))return {ok:false,error:"ChatGPT is still generating. No message sent."};
- const editors=[...document.querySelectorAll('[contenteditable="true"],textarea')].filter(el=>visible(el)&&!el.closest('article,pre,[data-message-author-role]')&&!el.disabled&&!el.readOnly);
- if(editors.length!==1)return {ok:false,error:"Could not uniquely identify ChatGPT composer."};
- const composer=editors[0];
- if(phase==="insert"){
+ const generating=()=>[...document.querySelectorAll('[data-testid="stop-button"],[data-testid="stop-generating-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"],[data-is-streaming="true"]')].some(visible);
+ const editors=()=>[...document.querySelectorAll('[contenteditable="true"],textarea')].filter(el=>visible(el)&&!el.closest('article,pre,[data-message-author-role]')&&!el.disabled&&!el.readOnly);
+ const buttons=()=>[...document.querySelectorAll("button")].filter(b=>visible(b)&&!b.disabled&&b.getAttribute("aria-disabled")!=="true");
+ const labeled=b=>/^(send|send message|send prompt|submit prompt)$/i.test(b.getAttribute("aria-label")||b.getAttribute("title")||"");
+ if(generating())return {ok:false,error:"ChatGPT is still generating. No message sent."};
+ const candidates=editors();
+ if(candidates.length!==1)return {ok:false,error:"Could not uniquely identify ChatGPT composer."};
+ const composer=candidates[0];
+ if(phase==="submit"||phase==="insert"){
   if(read(composer))return {ok:false,error:"ChatGPT has an existing draft. Nothing overwritten."};
   composer.focus();
   document.execCommand("insertText",false,message);
-  return read(composer)===message?{ok:true}:{ok:false,error:"Could not confirm draft insertion. Check the chat; no automatic retry."};
+  if(phase==="insert")return matches(composer)?{ok:true}:{ok:false,error:"Could not confirm draft insertion. Check the chat; no automatic retry."};
  }
- if(read(composer)!==message)return {ok:false,error:"Draft changed. Nothing submitted."};
- const buttons=[...document.querySelectorAll("button")].filter(b=>visible(b)&&!b.disabled&&b.getAttribute("aria-disabled")!=="true"&&(b.getAttribute("data-testid")==="send-button"||/^(send|send message|send prompt|submit prompt)$/i.test(b.getAttribute("aria-label")||b.getAttribute("title")||"")));
- if(buttons.length!==1)return {ok:false,error:"Could not uniquely identify Send. Draft left in chat."};
- buttons[0].click();
- return {ok:true,clicked:true};
+ // Keep insertion and clicking in one injection, as in the proven console
+ // test. Allow the editor transaction and Send control to settle.
+ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ let lastReason="Send button not ready.";
+ for(let attempt=0;attempt<25;attempt++){
+  if(phase==="submit")await pause(attempt===0?1000:250);
+  if(!sameChat())return {ok:false,error:"Target conversation changed. Nothing submitted."};
+  if(generating())return {ok:false,error:"ChatGPT started generating. Check the chat; nothing clicked."};
+  const current=editors();
+  if(current.length!==1){lastReason="Composer not uniquely identified after insertion.";continue;}
+  if(!matches(current[0])){lastReason="Inserted text did not match the approved request.";continue;}
+  const available=buttons(),named=available.filter(labeled);
+  const sends=named.length?named:available.filter(b=>b.getAttribute("data-testid")==="send-button");
+  if(sends.length!==1){lastReason=sends.length>1?"Multiple Send buttons detected.":"Send button not enabled yet.";continue;}
+  sends[0].click();
+  return {ok:true,clicked:true};
+ }
+ return {ok:false,error:lastReason+" Draft left in chat. Submit manually if it is correct; do not create a duplicate order."};
 }
 async function chatFixReview(message,sender){
  const id=message.id;
@@ -101,10 +118,7 @@ async function chatFixReview(message,sender){
    const result=await chrome.scripting.executeScript({target:{tabId:target.id},args:[target.url,record.prompt,phase,id],func:chatFixInPage});
    return result[0]?.result;
   }
-  const inserted=await inject("insert");
-  if(!inserted?.ok)throw Error(inserted?.error||"Draft insertion could not be confirmed. Check the target chat.");
-  await new Promise(r=>setTimeout(r,900));
-  const sent=await inject("send");
+  const sent=await inject("submit");
   if(!sent?.clicked)throw Error(sent?.error||"Submission unconfirmed. Check the target chat before retrying.");
   for(let i=0;i<8;i++){
    await new Promise(r=>setTimeout(r,750));
