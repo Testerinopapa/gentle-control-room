@@ -1348,7 +1348,11 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (["codeAnalyzerPrepareFix","codeAnalyzerPushMain","codeAnalyzerReadFix"].includes(message?.type)) {
+  if(message?.type==="sidepanelFixDiagnostics"){
+    if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html")){respond({ok:false});return false;}
+    fixDiagnostics().then(respond).catch(()=>respond({ok:false,error:"Connection test failed."}));return true;
+  }
+  if (["codeAnalyzerPrepareFix","codeAnalyzerPushMain","codeAnalyzerReadFix","codeAnalyzerFixDiagnostics"].includes(message?.type)) {
     handleRemediation(message,sender).then(respond).catch(()=>respond({ok:false,error:"Correction request failed."}));return true;
   }
   if (["getAutoAnalyze","runCodexAnalysis"].includes(message?.type)) {

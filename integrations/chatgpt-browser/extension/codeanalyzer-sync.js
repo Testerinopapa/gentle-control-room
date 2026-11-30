@@ -53,7 +53,7 @@
   globalThis.GcrCodeAnalyzerSync=Object.freeze({sync});
   // A page can request an archived observation only. Native confirmation is
   // the actual authorization; postMessage alone grants no write authority.
-  const fixTypes={prepare:"codeAnalyzerPrepareFix",pushMain:"codeAnalyzerPushMain",read:"codeAnalyzerReadFix"};
+  const fixTypes={prepare:"codeAnalyzerPrepareFix",pushMain:"codeAnalyzerPushMain",read:"codeAnalyzerReadFix",diagnose:"codeAnalyzerFixDiagnostics"};
   window.addEventListener("message",event=>{
     if(event.source!==window||event.origin!==ORIGIN||location.pathname!=="/dashboard"||event.data?.type!=="CODEANALYZER_FIX_REQUEST_V1")return;
     const data=event.data;
@@ -67,6 +67,7 @@
     Promise.resolve().then(()=>chrome.runtime.sendMessage(message)).then(result=>send({phase:"complete",result})).catch(()=>send({phase:"complete",result:{ok:false,error:"Extension disconnected. Reload it and refresh the dashboard."}}));
   });
   document.documentElement.setAttribute("data-codeanalyzer-remediation","v2");
+  document.documentElement.setAttribute("data-codeanalyzer-extension-version",chrome.runtime.getManifest?.()?.version||"unknown");
   function poll(){if(!document.hidden)void sync();}
   document.addEventListener("visibilitychange",poll);
   void sync();

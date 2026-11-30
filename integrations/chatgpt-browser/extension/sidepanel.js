@@ -1,6 +1,10 @@
 "use strict";
 const analyzeButton=document.getElementById("prepare-codex");
 const statusNode=document.getElementById("codex-status");
+const fixDetails=document.getElementById("fix-diagnostics");
+const fixButton=document.getElementById("check-fix-connection");
+const fixStatus=document.getElementById("fix-connection-status");
+function isDashboard(url){try{const u=new URL(url);return u.pathname==="/dashboard"&&["https://codeanalyzerboto.lovable.app","https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"].includes(u.origin);}catch{return false;}}
 let busy=false,refreshVersion=0,manualMessage=null;
 async function activeTab(){
   const current=await chrome.tabs.query({active:true,currentWindow:true});
@@ -11,6 +15,7 @@ async function refresh(){
   const version=++refreshVersion;
   try{
     const tab=await activeTab();
+    if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
     if(version!==refreshVersion||busy)return;
@@ -40,3 +45,10 @@ chrome.tabs.onActivated.addListener(()=>{manualMessage=null;void refresh();});
 chrome.tabs.onUpdated.addListener((_id,info)=>{if(info.url||info.status==="loading"){manualMessage=null;void refresh();}});
 setInterval(()=>void refresh(),2500);
 void refresh();
+
+fixButton?.addEventListener("click",async()=>{
+ fixButton.disabled=true;fixStatus.textContent="Checking local bridge…";
+ try{const r=await chrome.runtime.sendMessage({type:"sidepanelFixDiagnostics"});if(!r?.ok)throw Error(r?.error||"Connection test failed.");const d=r.diagnostic;fixStatus.textContent="Extension "+d.extensionVersion+" · "+d.nativeMessage+(d.analysisBusy?" · Codex busy.":"")+(d.last?" · Last request: "+d.last.status+" — "+d.last.message:" · No fix request received yet.");}
+ catch(e){fixStatus.textContent=e.message||"Connection test failed.";}
+ finally{fixButton.disabled=false;}
+});
