@@ -4,6 +4,7 @@
 const AUTO_PREFIX="gcrAutoAnalyze:";
 const AUTO_ALARM="gcr-auto-analyze-v1";
 const AUTO_HISTORY="gcrAutoProcessedV2";
+const AUTO_HISTORY_LIMIT=50,AUTO_SEEN_LIMIT=160;
 const autoChatUrl=url=>{try{const u=new URL(url);return eligible(url)&&/^\/(?:g\/[^/]+\/)?c\/[^/]+\/?$/.test(u.pathname)?u.origin+u.pathname.replace(/\/$/,""):null;}catch{return null;}};
 const AUTO_SETTLE=60_000, AUTO_RETRY=5*60_000, AUTO_MAX_ATTEMPTS=2;
 const AUTO_HOST="org.gentlecontrolroom.chatgpt";
@@ -18,15 +19,15 @@ async function autoDigest(value){
 }
 async function autoHistory(){
   const data=(await chrome.storage.local.get(AUTO_HISTORY))[AUTO_HISTORY];
-  return Array.isArray(data)?data.filter(e=>typeof e?.id==="string"&&Array.isArray(e.seen)).slice(-100):[];
+  return Array.isArray(data)?data.filter(e=>typeof e?.id==="string"&&Array.isArray(e.seen)).slice(-AUTO_HISTORY_LIMIT):[];
 }
 async function rememberAuto(state,patch){
   return autoMutate(async()=>{
     const records=await autoHistory();
     const previous=records.find(e=>e.id===state.historyId)||{id:state.historyId,seen:[]};
     const entry={...previous,...patch,id:state.historyId};
-    if(patch.seen)entry.seen=[...new Set([...previous.seen,...patch.seen])].slice(-500);
-    await chrome.storage.local.set({[AUTO_HISTORY]:[...records.filter(e=>e.id!==entry.id),entry].slice(-100)});
+    if(patch.seen)entry.seen=[...new Set([...previous.seen,...patch.seen])].slice(-AUTO_SEEN_LIMIT);
+    await chrome.storage.local.set({[AUTO_HISTORY]:[...records.filter(e=>e.id!==entry.id),entry].slice(-AUTO_HISTORY_LIMIT)});
     return entry;
   });
 }
@@ -34,12 +35,16 @@ async function ensureAutoTab(tab){
   const url=autoChatUrl(tab?.url);
   if(!url||!Number.isInteger(tab.id))return null;
   const existing=await autoGet(tab.id);
-  if(existing?.url===url&&existing.historyId)return existing;
-  const historyId=await autoDigest(url);
+  const historyId=existing?.url===url&&existing.historyId?existing.historyId:await autoDigest(url);
   return autoMutate(async()=>{
     const current=await autoGet(tab.id);
-    if(current?.url===url&&current.historyId)return current;
     const stored=(await autoHistory()).find(e=>e.id===historyId);
+    if(current?.url===url&&current.historyId){
+      const seen=[...new Set([...(current.seen||[]),...(stored?.seen||[])])].slice(-AUTO_SEEN_LIMIT);
+      const sameBatch=Boolean(stored?.batch&&stored.batch===current.batch);
+      const next={...current,seen,attempts:sameBatch?Math.max(current.attempts,stored.attempts||0):current.attempts,retryAt:sameBatch?Math.max(current.retryAt,stored.retryAt||0):current.retryAt};
+      await autoPut(tab.id,next);return next;
+    }
     const next={token:crypto.randomUUID(),url,historyId,seen:stored?.seen||[],batch:stored?.batch||null,attempts:stored?.attempts||0,retryAt:stored?.retryAt||0,candidate:null,since:0,status:"Automatic analysis on · waiting for coding activity."};
     await autoPut(tab.id,next);
     return next;
@@ -180,6 +185,7 @@ async function pollAutoAnalysis(){
         if(Date.now()-state.since<AUTO_SETTLE||Date.now()<state.retryAt)continue;
         if(state.attempts>=AUTO_MAX_ATTEMPTS){await autoPatchState(tabId,token,{status:"Automatic retries exhausted. Use Analyze to retry or wait for new commits."});continue;}
         if(analysisRunning)break;
+        if(!await approvedTab(tabId,state.url,token))continue;
         const retryAt=Date.now()+AUTO_RETRY;
         await rememberAuto(state,{batch,attempts:state.attempts+1,retryAt});
         if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt,status:"Analyzing in the background…"}))continue;
