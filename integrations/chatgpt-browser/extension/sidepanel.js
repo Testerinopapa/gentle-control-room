@@ -588,7 +588,7 @@ function formatActionableReport(raw, payload) {
   }
   if(report.codeAssessment!==undefined){
     const a=report.codeAssessment,dimensions=new Set(["correctness","maintainability","simplicity","security","compatibility","fit"]);
-    const validPatch=e=>e&&str(e.commit,200)&&/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9_.-]{1,100}@[a-fA-F0-9]{40}$/.test(e.commit)&&![".",".."].includes(e.commit.split("@")[0].split("/")[1])&&str(e.path,300)&&Object.hasOwn(payload.commits||{},e.commit)&&payload.commits[e.commit].files?.some(f=>f.path===e.path&&typeof f.patch==="string"&&f.patch.trim().length>0);
+    const validPatch=e=>e&&str(e.commit,200)&&/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}@[a-fA-F0-9]{40}$/.test(e.commit)&&![".",".."].includes(e.commit.split("@")[0].split("/")[1])&&str(e.path,300)&&Object.hasOwn(payload.commits||{},e.commit)&&payload.commits[e.commit].files?.some(f=>f.path===e.path&&typeof f.patch==="string"&&f.patch.trim().length>0);
     if(!a||a.version!==1||!Array.isArray(a.criteria)||a.criteria.length!==6||
       new Set(a.criteria.map(c=>c?.dimension)).size!==6||a.criteria.some(c=>!c||!dimensions.has(c.dimension)||
        !["strong","mixed","weak","unassessed"].includes(c.rating)||!str(c.reason,500)||!Array.isArray(c.evidence)||c.evidence.length>6||
