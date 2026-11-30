@@ -205,7 +205,7 @@ async function ensureAutoAlarm(){
   if(!await chrome.alarms.get(AUTO_ALARM))await chrome.alarms.create(AUTO_ALARM,{delayInMinutes:1,periodInMinutes:1});
 }
 if(chrome.alarms?.onAlarm){
-  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===AUTO_ALARM)void pollAutoAnalysis().catch(()=>{});});
+  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===AUTO_ALARM)void pollAutoAnalysis().catch(()=>{}).then(()=>typeof pollRepositoryReview==="function"?pollRepositoryReview():undefined).catch(()=>{});});
   chrome.runtime.onInstalled?.addListener(()=>void ensureAutoAlarm().catch(()=>{}));
   chrome.runtime.onStartup?.addListener(()=>void ensureAutoAlarm().catch(()=>{}));
   void ensureAutoAlarm().catch(()=>{});

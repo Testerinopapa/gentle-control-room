@@ -1,7 +1,7 @@
 "use strict";
 
 // Load deterministic evidence analysis locally in this classic MV3 worker.
-importScripts("analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js");
+importScripts("analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js");
 
 // Standalone Edge extension. No native host, Windows process, remote analysis
 // provider, or privileged filesystem access is required.
@@ -1161,14 +1161,17 @@ function validCodeAnalyzerEntry(entry){
 }
 function boundedCodeAnalyzerArchive(entries){
   const seen=new Set(),out=[];
-  for(const entry of entries){
+  const eligible=entries.filter(validCodeAnalyzerEntry);
+  const projects=new Set();
+  const reserved=eligible.filter(e=>{try{const repo=JSON.parse(e.raw).projectReview?.repository;if(!repo||projects.has(repo))return false;projects.add(repo);return true;}catch{return false;}}).slice(0,6);
+  for(const entry of [...reserved,...eligible]){
     if(!validCodeAnalyzerEntry(entry)||seen.has(entry.raw))continue;
     seen.add(entry.raw);
     const next=[...out,{id:entry.id,raw:entry.raw}];
     if(next.length>CODEANALYZER_HISTORY_LIMIT||codeAnalyzerBytes(JSON.stringify(next))>CODEANALYZER_HISTORY_BYTES)break;
     out.push(next[next.length-1]);
   }
-  return out;
+  return reserved.length?out.sort((a,b)=>Date.parse(JSON.parse(b.raw).createdAt)-Date.parse(JSON.parse(a.raw).createdAt)):out;
 }
 async function readCodeAnalyzerArchive(latest){
   const data=await chrome.storage.local.get(CODEANALYZER_ARCHIVE);
