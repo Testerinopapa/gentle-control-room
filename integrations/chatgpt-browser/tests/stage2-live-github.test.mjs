@@ -37,7 +37,6 @@ function setup(html, transport = fetch) {
     } });
   ctx.importScripts = (...names) => names.forEach(name=>vm.runInContext(source(name),ctx));
   vm.runInContext(source("background.js"), ctx);
-  vm.runInContext(source("codex-evidence.js"), ctx);
   return { requests, raw, storageAccesses: () => storageAccesses,
     send: () => new Promise(resolve => listener({ type: "testCodexGitHub", tabId: 9 },
       { url: "chrome-extension://diagnostic/sidepanel.html" }, resolve)),

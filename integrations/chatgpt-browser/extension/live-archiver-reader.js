@@ -598,7 +598,12 @@
     const scrolling=scroller();
     const nearEnd=!scrolling||scrolling.scrollHeight-scrolling.clientHeight-scrolling.scrollTop<100;
     if(running||!nearEnd||last?.role!=="assistant"||!last.text.trim())return {ok:false,waiting:true};
-    return {ok:true,messages:rows.slice(-MAX_MESSAGES),capturedAt:new Date().toISOString(),truncated:true,coverage:{verifiedComplete:false,observedWindows:1,scanMethod:"passive_auto_dom",readerRevision:READER_REVISION,tabWasHidden:document.hidden}};
+    let chars=0;const messages=[];
+    for(const row of rows.slice(-MAX_MESSAGES).reverse()){
+      if(chars+row.text.length>MAX_CHARS)break;
+      chars+=row.text.length;messages.unshift({role:row.role,text:row.text,key:row.key,github:row.github});
+    }
+    return {ok:true,messages,capturedAt:new Date().toISOString(),truncated:true,coverage:{verifiedComplete:false,observedWindows:1,scanMethod:"passive_auto_dom",readerRevision:READER_REVISION,tabWasHidden:document.hidden}};
   }
   globalThis.GcrLiveArchiverReader = Object.freeze({ revision: READER_REVISION, observe, collect, reset, testRead, autoRead });
 })();

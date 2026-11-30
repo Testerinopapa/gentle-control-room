@@ -22,7 +22,7 @@ function setup(){
 }
 test("opt-in, settle delay, deduplication including unavailable patches, and new commit trigger",async()=>{
  const h=setup();await h.poll();assert.equal(h.runs(),0);
- await h.send({type:"setAutoAnalyze",tabId:9,enabled:true});assert.equal(h.alarms.length,1);
+ await h.send({type:"setAutoAnalyze",tabId:9,enabled:true,url});assert.equal(h.alarms.length,1);
  await h.poll();h.advance(59_000);await h.poll();assert.equal(h.runs(),0);
  h.advance(1_000);await h.poll();assert.equal(h.runs(),1);
  h.advance(600_000);await h.poll();assert.equal(h.runs(),1);
@@ -30,7 +30,7 @@ test("opt-in, settle delay, deduplication including unavailable patches, and new
  await h.disable(9);h.commit("c".repeat(40));h.advance(600_000);await h.poll();assert.equal(h.runs(),2);
 });
 test("waits for streaming to end, bounds retries and stops on navigation",async()=>{
- const h=setup();await h.send({type:"setAutoAnalyze",tabId:9,enabled:true});
+ const h=setup();await h.send({type:"setAutoAnalyze",tabId:9,enabled:true,url});
  h.ready(false);await h.poll();h.advance(120_000);await h.poll();assert.equal(h.runs(),0);
  h.ready(true);h.fail(true);await h.poll();h.advance(60_000);await h.poll();assert.equal(h.runs(),1);
  h.advance(299_000);await h.poll();assert.equal(h.runs(),1);
@@ -38,3 +38,5 @@ test("waits for streaming to end, bounds retries and stops on navigation",async(
  h.advance(600_000);await h.poll();assert.equal(h.runs(),2);
  h.navigate("https://chatgpt.com/c/unapproved");await h.poll();assert.equal(h.values.size,0);
 });
+
+test("rejects a stale opt-in for a changed tab",async()=>{const h=setup();h.navigate("https://chatgpt.com/c/other");await assert.rejects(h.send({type:"setAutoAnalyze",tabId:9,enabled:true,url}),/changed/);assert.equal(h.values.size,0);});

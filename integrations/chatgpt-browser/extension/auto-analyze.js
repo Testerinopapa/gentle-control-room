@@ -51,7 +51,7 @@ function requestNativeCodex(message,job){
     // the sidebar has no effect. Revoking consent discards any late response.
     job.cancel=()=>finish(Error("Automatic analysis stopped."));
     port.onMessage.addListener(result=>finish(null,result));
-    port.onDisconnect.addListener(()=>finish(Error("Codex bridge disconnected. Check the native host and CLI login.")));
+    port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;finish(Error("Codex bridge disconnected. Check the native host and CLI login."));});
     timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),195_000);
     try{port.postMessage(message);}catch(e){finish(e);}
   });
@@ -110,7 +110,7 @@ async function handleAutoAnalysisMessage(message){
   if(message.type==="setAutoAnalyze"){
     if(typeof message.enabled!=="boolean")throw Error("Invalid setting.");
     if(!message.enabled){await disableAutoAnalysis(tabId);return {ok:true};}
-    if(!allowed)throw Error("Open a ChatGPT conversation.");
+    if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed. Enable automatic analysis on the intended chat.");
     // No recording, network retrieval or Codex call happens before this
     // explicitly labeled opt-in. Do not silently re-enable after navigation.
     await autoMutate(async()=>{const current=await autoGet(tabId);if(current?.url===tab.url)return;await autoPut(tabId,{token:crypto.randomUUID(),url:tab.url,status:"Waiting for a completed reply with new commit evidence.",seen:[],candidate:null,since:0,attempts:0,retryAt:0});});
@@ -153,7 +153,7 @@ async function pollAutoAnalysis(){
         if(analysisRunning)break;
         if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt:Date.now()+AUTO_RETRY,status:"Analyzing in the background…"}))continue;
         const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot);
-        await autoPatchState(tabId,token,{seen:[...new Set([...state.seen,...result.analyzed])].slice(-500),candidate:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
+        await autoPatchState(tabId,token,{seen:[...new Set([...state.seen,...keys])].slice(-500),candidate:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
         break;
       }catch(e){
         await autoPatchState(tabId,token,{status:"Automatic analysis: "+String(e?.message||"Failed").slice(0,200)});

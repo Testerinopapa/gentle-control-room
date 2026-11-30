@@ -35,7 +35,7 @@ const liveStatus = document.getElementById("codeanalyzer-live-status");
 const CODEX_INSIGHTS_KEY = "gcrCodexInsightsV1";
 let workflowEnabled = false;
 
-let selectedTab = null;
+let selectedTab = null, selectedUrl = null;
 let busy = false;
 let lastError = "";
 let currentHistorySummary = null;
@@ -176,6 +176,7 @@ async function refresh() {
   try {
     const tab = await activeTab();
     selectedTab = Number.isInteger(tab?.id) ? tab.id : null;
+    selectedUrl=tab?.url||null;
     if (selectedTab === null) {void refreshAuto(null);throw new Error("No active browser tab.");}
     void refreshAuto(selectedTab);
 
@@ -617,10 +618,10 @@ async function refreshAuto(tabId){
   }catch{autoToggle.disabled=true;}
 }
 autoToggle.addEventListener("change",async()=>{
- const enabled=autoToggle.checked,tabId=selectedTab;
+ const enabled=autoToggle.checked,tabId=selectedTab,url=selectedUrl;
  autoToggle.disabled=true;
  try{
-   const result=await chrome.runtime.sendMessage({type:"setAutoAnalyze",tabId,enabled});
+   const result=await chrome.runtime.sendMessage({type:"setAutoAnalyze",tabId,enabled,url});
    if(!result?.ok)throw Error(result?.error||"Could not change automatic analysis.");
  }catch(e){autoStatus.textContent=e.message;autoToggle.checked=!enabled;}
  finally{await refreshAuto(tabId);}
