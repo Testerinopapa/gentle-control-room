@@ -76,7 +76,7 @@ async function autoFingerprint(snapshot,keys){
   const raw=JSON.stringify([last.key,last.text,keys]);
   return autoDigest(raw);
 }
-function requestNativeCodex(message,job,timeoutMs=195_000){
+function requestNativeCodex(message,job,timeoutMs=195_000,onProgress=null){
   return new Promise((resolve,reject)=>{
     let port;
     try{port=chrome.runtime.connectNative(AUTO_HOST);}catch{reject(Error("Codex bridge unavailable. Check native host and Codex CLI login."));return;}
@@ -89,7 +89,10 @@ function requestNativeCodex(message,job,timeoutMs=195_000){
     // Native connection keeps the MV3 worker alive during analysis. Closing
     // the sidebar has no effect. Revoking consent discards any late response.
     job.cancel=()=>finish(Error("Automatic analysis stopped."));
-    port.onMessage.addListener(result=>finish(null,result));
+    port.onMessage.addListener(result=>{
+      if(result?.type==="remediation_progress"&&onProgress){if(!settled)onProgress(result.stage);return;}
+      finish(null,result);
+    });
     port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;finish(Error("Codex bridge disconnected. Check the native host and CLI login."));});
     timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),timeoutMs);
     try{port.postMessage(message);}catch(e){finish(e);}

@@ -9,7 +9,17 @@ const FIX_SHA=/^[a-f0-9]{40}$/;
 const FIX_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 let fixBusy=false,lastFix=0;
 const fixProgress=new Map();
-function setFixProgress(project,message){fixProgress.set(project,message);}
+const FIX_STEPS={
+ prepare:[["connect","Connecting to native bridge"],["evidence","Checking saved issue evidence"],["approve-prepare","Waiting for Windows approval"],["retrieve-source","Retrieving current source files"],["codex-review","Codex is generating a correction"],["validate-fix","Validating proposed changes"],["prepare-commit","Preparing local commit and diff"]],
+ pushMain:[["connect","Connecting to native bridge"],["check-main","Checking remote main and GitHub access"],["approve-push","Waiting for Windows approval"],["push-main","Pushing correction to main"],["verify-main","Verifying remote commit"]]
+};
+function setFixProgress(project,operation,stage){
+ const steps=FIX_STEPS[operation],index=steps?.findIndex(s=>s[0]===stage)??-1;
+ if(index<0)return;
+ const previous=fixProgress.get(project);
+ if(previous?.operation===operation&&previous.index>index)return;
+ fixProgress.set(project,{operation,stage,index,total:steps.length,message:steps[index][1],startedAt:previous?.startedAt??Date.now()});
+}
 
 function validFixRepo(v){return typeof v==="string"&&FIX_REPO.test(v)&&!v.split("/").some(p=>p==="."||p==="..");}
 function fixPath(p){
@@ -52,31 +62,33 @@ async function handleRemediation(message,sender){
  if(!codeAnalyzerSender(sender))return {ok:false,error:"Unauthorized dashboard."};
  const project=message.repository;
  if(!validFixRepo(project))return {ok:false,error:"Select a valid project."};
- if(message.type==="codeAnalyzerReadFix")return {ok:true,job:(await fixJobs()).find(j=>j.repository===project)||null,running:fixBusy,progress:fixProgress.get(project)||null};
+ if(message.type==="codeAnalyzerReadFix")return {ok:true,job:(await fixJobs()).find(j=>j.repository===project)||null,running:fixProgress.has(project),progress:fixProgress.get(project)||null};
  if(fixBusy||analysisRunning)return {ok:false,error:"Another Codex job is running. Try again when it completes."};
  if(Date.now()-lastFix<10000)return {ok:false,error:"Please wait before submitting another correction."};
  fixBusy=true;lastFix=Date.now();
- setFixProgress(project,"Checking local Codex bridge…");
+ const operation=message.type==="codeAnalyzerPushMain"?"pushMain":"prepare";
+ setFixProgress(project,operation,"connect");
+ const progress=stage=>setFixProgress(project,operation,stage);
  const job={tabId:null,automatic:false,cancelled:false,cancel:null};
  analysisRunning=job;
  try{
   const cap=await requestNativeCodex({type:"codex_capabilities",version:1},job);
-  if(cap?.remediationVersion!==2)return {ok:false,error:"Reinstall the updated Windows native host to enable direct main pushes."};
+  if(cap?.remediationVersion!==2||cap?.remediationProgressVersion!==1)return {ok:false,error:"Reinstall the updated Windows native host to enable live fix progress."};
   if(message.type==="codeAnalyzerPrepareFix"){
-   setFixProgress(project,"Checking saved issue evidence…");
+   progress("evidence");
    const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
    const reports=(await readCodeAnalyzerArchive(latest)).map(e=>JSON.parse(e.raw));
    const issues=selectFixIssues(project,message.criteria,reports);
-   setFixProgress(project,"Waiting for Windows approval / Codex correction. Check the Windows taskbar.");
-   const result=preparedFix(await requestNativeCodex({type:"codex_prepare_fix",version:1,repository:project,issues},job,600000),project);
+   progress("approve-prepare");
+   const result=preparedFix(await requestNativeCodex({type:"codex_prepare_fix",version:1,repository:project,issues},job,600000,progress),project);
    if(result.ok&&result.status==="prepared")await saveFix(result);
    return result;
   }
   if(message.type==="codeAnalyzerPushMain"){
    const existing=(await fixJobs()).find(j=>j.jobId===message.jobId&&j.repository===project);
    if(!existing||existing.status!=="prepared")return {ok:false,error:"No matching prepared correction."};
-   setFixProgress(project,"Waiting for Windows approval / push to main.");
-   const result=await requestNativeCodex({type:"codex_push_main",version:1,jobId:existing.jobId},job,600000);
+   progress("check-main");
+   const result=await requestNativeCodex({type:"codex_push_main",version:1,jobId:existing.jobId},job,600000,progress);
    if(result?.ok!==true)return {ok:false,error:String(result?.error||"Publishing failed.").slice(0,250)};
    if(result.status!=="pushed-main"||result.targetBranch!=="main"||result.repository!==project||result.branch!==existing.branch||result.commit!==existing.commit||typeof result.url!=="string")throw Error("Invalid main push receipt.");
    const u=new URL(result.url);

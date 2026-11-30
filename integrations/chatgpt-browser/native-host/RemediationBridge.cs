@@ -154,9 +154,10 @@ internal static class RemediationBridge
     Do not claim tests passed or that a fix was applied. Evidence JSON:
     """;
 
-  private static async Task<object> Prepare(Request request)
+  private static async Task<object> Prepare(Request request, Action<string> progress)
   {
     var paths=request.issues.SelectMany(i=>i.evidence).Select(e=>e.path).Distinct(StringComparer.Ordinal).ToArray();
+    progress("approve-prepare");
     if(!Confirm($"Prepare a local correction for {request.repository}?\n\nIssues: {string.Join(", ",request.issues.Select(i=>i.dimension))}\nFiles: {string.Join("\n",paths)}\n\nCurrent public file contents will be sent to your signed-in Codex. A separate local branch will be created if a correction is possible. No repository code will run, and nothing will be pushed."))
       return new {ok=false,error="Correction cancelled."};
     Directory.CreateDirectory(Root);
@@ -165,6 +166,7 @@ internal static class RemediationBridge
     var cwd=Path.Combine(folder,"repo");var keep=false;
     try
     {
+      progress("retrieve-source");
       await CheckedGit(folder,new[]{"clone","--no-checkout","--no-tags","--no-recurse-submodules","--depth=1","--template=","https://github.com/"+request.repository+".git",cwd});
       var head=(await CheckedGit(cwd,new[]{"rev-parse","HEAD"})).Trim();
       var remote=(await CheckedGit(cwd,new[]{"symbolic-ref","--short","refs/remotes/origin/HEAD"})).Trim();
@@ -185,8 +187,10 @@ internal static class RemediationBridge
         size+=bytes;sources.Add(new SourceFile(path,match.Groups[1].Value,content));
       }
       var evidence=JsonSerializer.Serialize(new{request.repository,head,request.issues,files=sources.Select(f=>new{f.path,f.content})});
+      progress("codex-review");
       var native=JsonSerializer.SerializeToElement(await CodexBridge.RunReadOnlyAsync(FixInstruction,evidence));
       if(!native.TryGetProperty("ok",out var ok)||ok.ValueKind!=JsonValueKind.True)return new{ok=false,error=Str(native,"error")??"Codex correction failed."};
+      progress("validate-fix");
       var raw=Str(native,"output")?.Trim()??"";
       using var answer=JsonDocument.Parse(raw);
       var result=answer.RootElement;
@@ -202,6 +206,7 @@ internal static class RemediationBridge
       }
       if(replacements.Count==0)return new{ok=true,status="no-change",summary};
       var branch="codeanalyzer/fix-"+id;
+      progress("prepare-commit");
       var prepared=await PrepareCommit(cwd,head,branch,sources,replacements);
       var commit=prepared.commit;var preview=prepared.preview;
       var receipt=new Receipt(id,request.repository,baseBranch,branch,head,commit,replacements.Select(x=>x.path).ToArray(),summary);
@@ -289,8 +294,9 @@ internal static class RemediationBridge
     ok=true,status="pushed-main",repository=receipt.repository,branch=receipt.branch,commit=receipt.commit,
     targetBranch="main",url="https://github.com/"+receipt.repository+"/commit/"+receipt.commit
   };
-  private static async Task<object> PushMain(string id)
+  private static async Task<object> PushMain(string id, Action<string> progress)
   {
+    progress("check-main");
     var folder=Path.Combine(Root,id);var cwd=Path.Combine(folder,"repo");
     var receipt=JsonSerializer.Deserialize<Receipt>(File.ReadAllText(Path.Combine(folder,"receipt.json")));
     if(receipt is null||receipt.jobId!=id||!SafeRepo(receipt.repository)||receipt.@base!="main"||receipt.branch!="codeanalyzer/fix-"+id||!ShaPattern.IsMatch(receipt.commit)||!ShaPattern.IsMatch(receipt.head)||receipt.commit==receipt.head)
@@ -306,25 +312,28 @@ internal static class RemediationBridge
     var current=await ReadMain(cwd,destination);
     if(current==receipt.commit)return Pushed(receipt); // Idempotent recovery after a lost response.
     if(current!=receipt.head)return new{ok=false,error="Remote main changed since this correction was prepared. Prepare a fresh fix; nothing was pushed."};
+    progress("approve-push");
     if(!Confirm($"Push the proposed correction directly to {receipt.repository}/main?\n\nBase: {receipt.head}\nCommit: {receipt.commit}\n\nThis updates main immediately and may trigger deployments or GitHub Actions. Runtime tests have not run locally. No pull request will be created. Continue only after reviewing the diff."))return new{ok=false,error="Push cancelled."};
     // Revalidate after the interactive dialog; the exact lease also closes
     // the race between this check and GitHub accepting the update.
+    progress("push-main");
     if(await ReadMain(cwd,destination)!=receipt.head)return new{ok=false,error="Remote main changed while awaiting approval. Prepare a fresh fix; nothing was pushed."};
     var pushed=await Git(cwd,MainPushArgs(destination,receipt.head,receipt.commit),publishing:true);
+    progress("verify-main");
     var observed=await ReadMain(cwd,destination);
     if(observed==receipt.commit)return Pushed(receipt);
     if(pushed.ExitCode!=0)return new{ok=false,error=observed!=receipt.head?"Remote main changed. Prepare a fresh fix.":"GitHub rejected the push. Check write access and main branch protection."};
     return new{ok=false,error="Git reported a push but the new main HEAD could not be confirmed. Inspect GitHub before retrying."};
   }
-  internal static async Task<object> HandleAsync(string raw)
+  internal static async Task<object> HandleAsync(string raw, Action<string> progress)
   {
     try{
       using var doc=JsonDocument.Parse(raw);
       if(Str(doc.RootElement,"type")=="codex_prepare_fix"){
-        var request=ParsePrepare(doc.RootElement);return request==null?new{ok=false,error="Invalid correction request."}:await Prepare(request);
+        var request=ParsePrepare(doc.RootElement);return request==null?new{ok=false,error="Invalid correction request."}:await Prepare(request,progress);
       }
       if(Str(doc.RootElement,"type")=="codex_publish_fix")return new{ok=false,error="Pull request publishing is retired. Update CodeAnalyzer and the extension."};
-      var id=ParsePushMain(doc.RootElement);return id==null?new{ok=false,error="Invalid main push request."}:await PushMain(id);
+      var id=ParsePushMain(doc.RootElement);return id==null?new{ok=false,error="Invalid main push request."}:await PushMain(id,progress);
     }
     catch(IOException e){return new{ok=false,error=e is FileNotFoundException or DirectoryNotFoundException?"Local correction workspace not found.":e.Message.Length<=200&&!e.Message.Contains(Root,StringComparison.OrdinalIgnoreCase)?e.Message:"Local correction failed."};}
     catch{return new{ok=false,error="Correction failed. Check Git, GitHub CLI (for publishing), and Codex availability."};}

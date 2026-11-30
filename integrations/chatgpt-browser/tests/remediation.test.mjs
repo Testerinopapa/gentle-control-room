@@ -39,3 +39,33 @@ test("dashboard bridge acknowledges request and exposes synchronous extension di
  assert.equal(messages[1].phase,"complete");assert.equal(messages[1].result.ok,false);
  assert.match(messages[1].result.error,/disconnected/);
 });
+
+test("progress reflects actual ordered native stages, not elapsed time",()=>{
+ const api=vm.runInContext("({setFixProgress,fixProgress})",ctx);
+ api.setFixProgress(repo,"prepare","connect");
+ api.setFixProgress(repo,"prepare","codex-review");
+ assert.equal(api.fixProgress.get(repo).index,4);
+ assert.equal(api.fixProgress.get(repo).total,7);
+ api.setFixProgress(repo,"prepare","retrieve-source");
+ api.setFixProgress(repo,"prepare","invented");
+ assert.equal(api.fixProgress.get(repo).stage,"codex-review");
+ api.setFixProgress(repo,"pushMain","connect");
+ api.setFixProgress(repo,"pushMain","verify-main");
+ assert.equal(api.fixProgress.get(repo).index,4);
+ assert.equal(api.fixProgress.get(repo).total,5);
+});
+test("native progress frames do not resolve the running correction",async()=>{
+ const auto=readFileSync(new URL("../extension/auto-analyze.js",import.meta.url),"utf8");
+ const start=auto.indexOf("function requestNativeCodex("),end=auto.indexOf("async function runBackgroundAnalysis",start);
+ let receive,disconnect,settled=false;
+ const port={onMessage:{addListener(fn){receive=fn;}},onDisconnect:{addListener(fn){disconnect=fn;}},postMessage(){},disconnect(){}};
+ const run=new Function("chrome","AUTO_HOST",auto.slice(start,end)+"\nreturn requestNativeCodex;")({runtime:{connectNative:()=>port}},"test");
+ const stages=[];
+ const result=run({type:"codex_prepare_fix"},{},5000,s=>stages.push(s)).then(v=>{settled=true;return v;});
+ receive({type:"remediation_progress",stage:"codex-review"});
+ await Promise.resolve();
+ assert.equal(settled,false);
+ assert.deepEqual(stages,["codex-review"]);
+ receive({ok:true,status:"prepared"});
+ assert.equal((await result).status,"prepared");
+});
