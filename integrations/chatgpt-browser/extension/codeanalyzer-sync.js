@@ -53,7 +53,7 @@
   globalThis.GcrCodeAnalyzerSync=Object.freeze({sync});
   // A page can request an archived observation only. Native confirmation is
   // the actual authorization; postMessage alone grants no write authority.
-  const fixTypes={prepare:"codeAnalyzerPrepareFix",pushMain:"codeAnalyzerPushMain",read:"codeAnalyzerReadFix",diagnose:"codeAnalyzerFixDiagnostics"};
+  const fixTypes={prepare:"codeAnalyzerPrepareFix",pushMain:"codeAnalyzerPushMain",read:"codeAnalyzerReadFix",diagnose:"codeAnalyzerFixDiagnostics",chat:"codeAnalyzerStageChatFix"};
   window.addEventListener("message",event=>{
     if(event.source!==window||event.origin!==ORIGIN||location.pathname!=="/dashboard"||event.data?.type!=="CODEANALYZER_FIX_REQUEST_V1")return;
     const data=event.data;
@@ -64,9 +64,11 @@
     const message={type:fixTypes[data.action],repository:data.repository};
     if(data.action==="prepare")message.criteria=data.criteria;
     if(data.action==="pushMain")message.jobId=data.jobId;
+    if(data.action==="chat"){message.criteria=data.criteria;message.jobId=data.jobId;message.includeDiff=data.includeDiff===true;}
     Promise.resolve().then(()=>chrome.runtime.sendMessage(message)).then(result=>send({phase:"complete",result})).catch(()=>send({phase:"complete",result:{ok:false,error:"Extension disconnected. Reload it and refresh the dashboard."}}));
   });
   document.documentElement.setAttribute("data-codeanalyzer-remediation","v2");
+  document.documentElement.setAttribute("data-codeanalyzer-chat-fix","v1");
   document.documentElement.setAttribute("data-codeanalyzer-extension-version",chrome.runtime.getManifest?.()?.version||"unknown");
   function poll(){if(!document.hidden)void sync();}
   document.addEventListener("visibilitychange",poll);

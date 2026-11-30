@@ -876,3 +876,6 @@ Dashboard and extension report retention can diverge. Fix requests first match n
 
 ### Large source correction support (0.9.57)
 Reinstall the native host and reload the extension. Preparation accepts up to 150 KB per source file and 200 KB combined (350 KB encoded context). Codex proposes up to 24 exact, unique, non-overlapping search-and-replace edits, at most 32 KB combined before/after text; the host applies them against the current source in memory and validates the resulting diff. Large files no longer need to be returned in full by Codex. The existing approval, scope, secret screening and direct-main protections remain unchanged. No local runtime tests are executed. If a request exceeds these limits, select individual issues.
+
+### ChatGPT correction handoff (0.9.58)
+From the dashboard's Send fix to ChatGPT dialog, open the extension review page. Choose an existing ChatGPT conversation and explicitly approve its exact prompt. The extension validates historical evidence or the saved local correction; it does not accept arbitrary dashboard messages. It uses the visible composer and Send button, preserves existing drafts, consumes each request once, and distinguishes a confirmed user message from an unconfirmed click. No native host is needed. ChatGPT executes any subsequent repository work separately. The manual copy option remains available.
