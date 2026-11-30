@@ -24,7 +24,7 @@ test("only repositories with actual full commit references are discovered",()=>{
 test("round-robin patch budget covers multiple commits and prioritizes cited files in historical tasks",()=>{
  const file=(path)=>({path,patch:"@@ -1 +1 @@\n-old\n+new"});
  const rows=[{sha:hashes[1],message:"First",changedFiles:2,files:[file("a.ts"),file("b.ts")]},{sha:hashes[2],message:"Next",changedFiles:1,files:[file("c.ts")]}];
- const selected=api.selectReviewPatches(rows,180);
+ const selected=api.selectReviewPatches(rows,110);
  assert.equal(selected.records.length,2);
  assert.equal(selected.partial,true);
  const commit="owner/a@"+hashes[1];
