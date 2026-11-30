@@ -1,7 +1,7 @@
 "use strict";
 
 // Load deterministic evidence analysis locally in this classic MV3 worker.
-importScripts("analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js");
+importScripts("analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js");
 
 // Standalone Edge extension. No native host, Windows process, remote analysis
 // provider, or privileged filesystem access is required.
@@ -1348,6 +1348,9 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (["codeAnalyzerPrepareFix","codeAnalyzerPublishFix","codeAnalyzerReadFix"].includes(message?.type)) {
+    handleRemediation(message,sender).then(respond).catch(()=>respond({ok:false,error:"Correction request failed."}));return true;
+  }
   if (["getAutoAnalyze","runCodexAnalysis"].includes(message?.type)) {
     if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html")){respond({ok:false});return false;}
     handleAutoAnalysisMessage(message).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"Analysis failed").slice(0,300)}));return true;

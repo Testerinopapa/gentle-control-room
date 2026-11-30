@@ -76,7 +76,7 @@ async function autoFingerprint(snapshot,keys){
   const raw=JSON.stringify([last.key,last.text,keys]);
   return autoDigest(raw);
 }
-function requestNativeCodex(message,job){
+function requestNativeCodex(message,job,timeoutMs=195_000){
   return new Promise((resolve,reject)=>{
     let port;
     try{port=chrome.runtime.connectNative(AUTO_HOST);}catch{reject(Error("Codex bridge unavailable. Check native host and Codex CLI login."));return;}
@@ -91,7 +91,7 @@ function requestNativeCodex(message,job){
     job.cancel=()=>finish(Error("Automatic analysis stopped."));
     port.onMessage.addListener(result=>finish(null,result));
     port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;finish(Error("Codex bridge disconnected. Check the native host and CLI login."));});
-    timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),195_000);
+    timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),timeoutMs);
     try{port.postMessage(message);}catch(e){finish(e);}
   });
 }

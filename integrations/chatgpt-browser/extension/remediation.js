@@ -1,0 +1,83 @@
+"use strict";
+// Dashboard requests can select only exact, retained review observations.
+// They never supply commands, filesystem locations, model prompts or patches.
+// The native host independently asks the person at the PC before each action.
+const FIX_STORAGE="gcrRemediationJobsV1";
+const FIX_DIMENSIONS=new Set(["correctness","maintainability","simplicity","security","compatibility","fit"]);
+const FIX_REPO=/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/;
+const FIX_SHA=/^[a-f0-9]{40}$/;
+const FIX_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+let fixBusy=false,lastFix=0;
+function validFixRepo(v){return typeof v==="string"&&FIX_REPO.test(v)&&!v.split("/").some(p=>p==="."||p==="..");}
+function fixPath(p){
+ if(typeof p!=="string"||p.length>240||!/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(p)||!/\.(?:js|mjs|cjs|jsx|ts|tsx|py|cs|rs|go|java|kt|rb|php|c|cpp|h|sql|css|html|xaml|ps1|sh|json|md)$/i.test(p))return false;
+ const parts=p.split("/");
+ return !parts.some(v=>v.startsWith(".")||v.endsWith(".")||/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(v)||/(?:secret|credential|token|password|private[-_]?key)/i.test(v))&&!/^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|composer\.json|tsconfig.*\.json|.*\.lock|AGENTS\.md)$/i.test(parts.at(-1));
+}
+function refKey(e){return JSON.stringify([e?.commit,e?.path]);}
+function sameEvidence(a,b){return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.map(refKey).sort().join("\n")===b.map(refKey).sort().join("\n");}
+function selectFixIssues(project,requested,reports){
+ if(!validFixRepo(project)||!Array.isArray(requested)||requested.length<1||requested.length>6||new Set(requested.map(c=>c?.dimension)).size!==requested.length)throw Error("Invalid correction request.");
+ const available=reports.flatMap(r=>r.codeAssessment?.criteria||[]);
+ const issues=requested.map(input=>{
+  if(!FIX_DIMENSIONS.has(input?.dimension)||typeof input.reason!=="string"||input.reason.length>500||!Array.isArray(input.evidence)||input.evidence.length<1||input.evidence.length>6)throw Error("Invalid review observation.");
+  const c=available.find(c=>c.dimension===input.dimension&&c.reason===input.reason&&["mixed","weak"].includes(c.rating)&&sameEvidence(c.evidence,input.evidence));
+  if(!c)throw Error("This observation is not in the extension's saved reports. Sync or analyze again.");
+  if(c.evidence.some(e=>{const parts=String(e.commit||"").split("@");return parts.length!==2||parts[0].toLowerCase()!==project||!FIX_SHA.test(parts[1]);}))throw Error("Select an observation belonging to one project.");
+  const evidence=c.evidence.filter(e=>fixPath(e.path)).map(e=>({commit:e.commit,path:e.path}));
+  if(!evidence.length)throw Error("This observation has no supported source file to edit.");
+  return {dimension:c.dimension,reason:c.reason,evidence};
+ });
+ if(new Set(issues.flatMap(c=>c.evidence.map(e=>e.path))).size>8)throw Error("Too many files for one correction. Fix individual observations instead.");
+ return issues;
+}
+async function fixJobs(){
+ const v=(await chrome.storage.local.get(FIX_STORAGE))[FIX_STORAGE];
+ return Array.isArray(v)?v.filter(j=>validFixRepo(j?.repository)&&FIX_UUID.test(j.jobId||"")).slice(0,8):[];
+}
+async function saveFix(job){
+ const old=await fixJobs();
+ await chrome.storage.local.set({[FIX_STORAGE]:[job,...old.filter(j=>j.jobId!==job.jobId)].slice(0,8)});
+}
+function preparedFix(result,project){
+ if(result?.ok!==true)return {ok:false,error:String(result?.error||"Local correction failed.").slice(0,250)};
+ if(result.status==="no-change")return {ok:true,status:"no-change",summary:String(result.summary||"No correction proposed.").slice(0,500)};
+ if(result.status!=="prepared"||result.repository!==project||!FIX_UUID.test(result.jobId||"")||result.branch!=="codeanalyzer/fix-"+result.jobId||!FIX_SHA.test(result.commit||"")||!FIX_SHA.test(result.head||"")||!Array.isArray(result.files)||result.files.length<1||result.files.length>8||!result.files.every(fixPath)||typeof result.preview!=="string"||!result.preview.length||result.preview.length>40000)throw Error("Invalid correction receipt.");
+ return {ok:true,status:"prepared",jobId:result.jobId,repository:project,branch:result.branch,commit:result.commit,head:result.head,files:result.files,summary:String(result.summary||"Proposed correction").slice(0,500),preview:result.preview,verification:"Git diff whitespace check passed. Runtime tests not run.",createdAt:new Date().toISOString()};
+}
+async function handleRemediation(message,sender){
+ if(!codeAnalyzerSender(sender))return {ok:false,error:"Unauthorized dashboard."};
+ const project=message.repository;
+ if(!validFixRepo(project))return {ok:false,error:"Select a valid project."};
+ if(message.type==="codeAnalyzerReadFix")return {ok:true,job:(await fixJobs()).find(j=>j.repository===project)||null,running:fixBusy};
+ if(fixBusy||analysisRunning)return {ok:false,error:"Another Codex job is running. Try again when it completes."};
+ if(Date.now()-lastFix<10000)return {ok:false,error:"Please wait before submitting another correction."};
+ fixBusy=true;lastFix=Date.now();
+ const job={tabId:null,automatic:false,cancelled:false,cancel:null};
+ analysisRunning=job;
+ try{
+  const cap=await requestNativeCodex({type:"codex_capabilities",version:1},job);
+  if(cap?.remediationVersion!==1)return {ok:false,error:"Update and reinstall the Windows native host to enable corrections."};
+  if(message.type==="codeAnalyzerPrepareFix"){
+   const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+   const reports=(await readCodeAnalyzerArchive(latest)).map(e=>JSON.parse(e.raw));
+   const issues=selectFixIssues(project,message.criteria,reports);
+   const result=preparedFix(await requestNativeCodex({type:"codex_prepare_fix",version:1,repository:project,issues},job,600000),project);
+   if(result.ok&&result.status==="prepared")await saveFix(result);
+   return result;
+  }
+  if(message.type==="codeAnalyzerPublishFix"){
+   const existing=(await fixJobs()).find(j=>j.jobId===message.jobId&&j.repository===project);
+   if(!existing||!["prepared","branch-pushed"].includes(existing.status))return {ok:false,error:"No matching prepared correction."};
+   const result=await requestNativeCodex({type:"codex_publish_fix",version:1,jobId:existing.jobId},job,600000);
+   if(result?.ok!==true)return {ok:false,error:String(result?.error||"Publishing failed.").slice(0,250)};
+   if(!["published","branch-pushed"].includes(result.status)||result.repository!==project||result.branch!==existing.branch||result.commit!==existing.commit||typeof result.url!=="string")throw Error("Invalid publishing receipt.");
+   const u=new URL(result.url);
+   if(u.origin!=="https://github.com"||!u.pathname.toLowerCase().startsWith("/"+project+"/")||u.username||u.password)throw Error("Invalid GitHub review link.");
+   const updated={...existing,status:result.status,url:u.href};
+   await saveFix(updated);return updated;
+  }
+  return {ok:false,error:"Unsupported correction request."};
+ }catch(e){return {ok:false,error:String(e?.message||"Correction failed.").slice(0,250)};}
+ finally{analysisRunning=null;fixBusy=false;}
+}
