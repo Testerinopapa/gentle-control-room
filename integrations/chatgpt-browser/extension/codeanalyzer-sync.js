@@ -63,7 +63,7 @@
     const message={type:fixTypes[data.action],repository:data.repository};
     if(data.action==="prepare")message.criteria=data.criteria;
     if(data.action==="publish")message.jobId=data.jobId;
-    chrome.runtime.sendMessage(message).then(result=>send({phase:"complete",result})).catch(()=>send({phase:"complete",result:{ok:false,error:"Extension disconnected. Reload it and refresh the dashboard."}}));
+    Promise.resolve().then(()=>chrome.runtime.sendMessage(message)).then(result=>send({phase:"complete",result})).catch(()=>send({phase:"complete",result:{ok:false,error:"Extension disconnected. Reload it and refresh the dashboard."}}));
   });
   document.documentElement.setAttribute("data-codeanalyzer-remediation","v1");
   function poll(){if(!document.hidden)void sync();}

@@ -2574,7 +2574,7 @@ test("dashboard content script pulls a stored report and acknowledges only accep
  const dom=new JSDOM('<div data-codeanalyzer-import="v1" data-codeanalyzer-ready="v1"></div>',{url:origin+"/dashboard"});
  const marker=dom.window.document.querySelector("div"),posts=[];
  let report={id,raw:JSON.stringify({schema:"codeanalyzer.work-report.v1"})},reject=false;
- const window={postMessage(message,destination){assert.equal(destination,origin);posts.push(message);marker.setAttribute(reject?"data-codeanalyzer-rejected":"data-codeanalyzer-ack",message.requestId);}};
+ const window={addEventListener(){},postMessage(message,destination){assert.equal(destination,origin);posts.push(message);marker.setAttribute(reject?"data-codeanalyzer-rejected":"data-codeanalyzer-ack",message.requestId);}};
  window.top=window;
  const ctx=vm.createContext({window,location:{origin},document:dom.window.document,chrome:{runtime:{sendMessage:async()=>({ok:true,report})}},TextEncoder,setTimeout,clearTimeout,setInterval:()=>1});
  vm.runInContext(source,ctx);

@@ -31,7 +31,7 @@ internal static class RemediationBridge
   private static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
 
   private static bool Confirm(string message) => OperatingSystem.IsWindows() &&
-    MessageBox(IntPtr.Zero, message, "CodeAnalyzer — repository correction", 0x4u | 0x20u | 0x100u | 0x10000u) == 6;
+    MessageBox(IntPtr.Zero, message, "CodeAnalyzer — repository correction", 0x4u | 0x20u | 0x100u | 0x10000u | 0x40000u) == 6;
 
   private static bool SafeRepo(string? repo) => repo is not null && RepoPattern.IsMatch(repo) && !repo.Split('/').Any(p => p is "." or "..");
   private static bool SafeBranch(string? branch) => branch is not null && BranchPattern.IsMatch(branch) &&

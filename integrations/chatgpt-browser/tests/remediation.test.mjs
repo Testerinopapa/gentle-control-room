@@ -24,3 +24,18 @@ test("rejects forged or oversized native receipts",()=>{
  assert.throws(()=>preparedFix({ok:true,status:"prepared",repository:"owner/other"},repo));
  assert.equal(preparedFix({ok:true,status:"no-change",summary:"Already fixed"},repo).status,"no-change");
 });
+
+test("dashboard bridge acknowledges request and exposes synchronous extension disconnect",async()=>{
+ const script=readFileSync(new URL("../extension/codeanalyzer-sync.js",import.meta.url),"utf8");
+ const origin="https://codeanalyzerboto.lovable.app",messages=[];
+ let receive;
+ const window={addEventListener(name,fn){if(name==="message")receive=fn;},postMessage(data){messages.push(data);}};
+ window.top=window;
+ const context=vm.createContext({window,location:{origin,pathname:"/dashboard"},document:{querySelector:()=>null,documentElement:{setAttribute(){}},addEventListener(){}},chrome:{runtime:{sendMessage(){throw Error("Invalidated context");}}},setInterval(){},TextEncoder});
+ vm.runInContext(script,context);
+ receive({source:window,origin,data:{type:"CODEANALYZER_FIX_REQUEST_V1",action:"prepare",id:"12345678-1234-1234-1234-123456789abc",repository:"owner/repo",criteria:[criterion]}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(messages[0].phase,"connected");
+ assert.equal(messages[1].phase,"complete");assert.equal(messages[1].result.ok,false);
+ assert.match(messages[1].result.error,/disconnected/);
+});

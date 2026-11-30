@@ -8,6 +8,9 @@ const FIX_REPO=/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/;
 const FIX_SHA=/^[a-f0-9]{40}$/;
 const FIX_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 let fixBusy=false,lastFix=0;
+const fixProgress=new Map();
+function setFixProgress(project,message){fixProgress.set(project,message);}
+
 function validFixRepo(v){return typeof v==="string"&&FIX_REPO.test(v)&&!v.split("/").some(p=>p==="."||p==="..");}
 function fixPath(p){
  if(typeof p!=="string"||p.length>240||!/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(p)||!/\.(?:js|mjs|cjs|jsx|ts|tsx|py|cs|rs|go|java|kt|rb|php|c|cpp|h|sql|css|html|xaml|ps1|sh|json|md)$/i.test(p))return false;
@@ -49,19 +52,22 @@ async function handleRemediation(message,sender){
  if(!codeAnalyzerSender(sender))return {ok:false,error:"Unauthorized dashboard."};
  const project=message.repository;
  if(!validFixRepo(project))return {ok:false,error:"Select a valid project."};
- if(message.type==="codeAnalyzerReadFix")return {ok:true,job:(await fixJobs()).find(j=>j.repository===project)||null,running:fixBusy};
+ if(message.type==="codeAnalyzerReadFix")return {ok:true,job:(await fixJobs()).find(j=>j.repository===project)||null,running:fixBusy,progress:fixProgress.get(project)||null};
  if(fixBusy||analysisRunning)return {ok:false,error:"Another Codex job is running. Try again when it completes."};
  if(Date.now()-lastFix<10000)return {ok:false,error:"Please wait before submitting another correction."};
  fixBusy=true;lastFix=Date.now();
+ setFixProgress(project,"Checking local Codex bridge…");
  const job={tabId:null,automatic:false,cancelled:false,cancel:null};
  analysisRunning=job;
  try{
   const cap=await requestNativeCodex({type:"codex_capabilities",version:1},job);
   if(cap?.remediationVersion!==1)return {ok:false,error:"Update and reinstall the Windows native host to enable corrections."};
   if(message.type==="codeAnalyzerPrepareFix"){
+   setFixProgress(project,"Checking saved issue evidence…");
    const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
    const reports=(await readCodeAnalyzerArchive(latest)).map(e=>JSON.parse(e.raw));
    const issues=selectFixIssues(project,message.criteria,reports);
+   setFixProgress(project,"Waiting for Windows approval / Codex correction. Check the Windows taskbar.");
    const result=preparedFix(await requestNativeCodex({type:"codex_prepare_fix",version:1,repository:project,issues},job,600000),project);
    if(result.ok&&result.status==="prepared")await saveFix(result);
    return result;
@@ -69,6 +75,7 @@ async function handleRemediation(message,sender){
   if(message.type==="codeAnalyzerPublishFix"){
    const existing=(await fixJobs()).find(j=>j.jobId===message.jobId&&j.repository===project);
    if(!existing||!["prepared","branch-pushed"].includes(existing.status))return {ok:false,error:"No matching prepared correction."};
+   setFixProgress(project,"Waiting for Windows approval / GitHub publication.");
    const result=await requestNativeCodex({type:"codex_publish_fix",version:1,jobId:existing.jobId},job,600000);
    if(result?.ok!==true)return {ok:false,error:String(result?.error||"Publishing failed.").slice(0,250)};
    if(!["published","branch-pushed"].includes(result.status)||result.repository!==project||result.branch!==existing.branch||result.commit!==existing.commit||typeof result.url!=="string")throw Error("Invalid publishing receipt.");
@@ -79,5 +86,5 @@ async function handleRemediation(message,sender){
   }
   return {ok:false,error:"Unsupported correction request."};
  }catch(e){return {ok:false,error:String(e?.message||"Correction failed.").slice(0,250)};}
- finally{analysisRunning=null;fixBusy=false;}
+ finally{analysisRunning=null;fixBusy=false;fixProgress.delete(project);}
 }
