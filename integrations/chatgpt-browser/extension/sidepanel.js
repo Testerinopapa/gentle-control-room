@@ -579,6 +579,13 @@ function formatActionableReport(raw, payload) {
        (c.rating!=="unassessed"&&c.taskIds.length+c.findingIds.length===0))) delete report.approachAssessment;
     else report.approachAssessment={version:1,criteria:a.criteria.map(c=>({dimension:c.dimension,rating:c.rating,reason:c.reason,taskIds:c.taskIds,findingIds:c.findingIds}))};
   }
+  if(report.clientCopy!==undefined){
+    const c=report.clientCopy,taskIds=new Set((report.tasks||[]).map(t=>t.id)),frictionIds=new Set(report.findings.filter(f=>f.kind==="friction").map(f=>f.id));
+    if(!c||c.version!==1||!str(c.summary,240)||!Array.isArray(c.tasks)||c.tasks.length>12||!Array.isArray(c.issues)||c.issues.length>5||
+      new Set(c.tasks.map(t=>t?.taskId)).size!==c.tasks.length||c.tasks.some(t=>!t||!taskIds.has(t.taskId)||!str(t.title,80)||!str(t.objective,150)||!str(t.changed,220))||
+      new Set(c.issues.map(f=>f?.findingId)).size!==c.issues.length||c.issues.some(f=>!f||!frictionIds.has(f.findingId)||!str(f.description,180)))delete report.clientCopy;
+    else report.clientCopy={version:1,summary:c.summary,tasks:c.tasks.map(t=>({taskId:t.taskId,title:t.title,objective:t.objective,changed:t.changed})),issues:c.issues.map(f=>({findingId:f.findingId,description:f.description}))};
+  }
   const blocks = ["DEVELOPMENT IMPROVEMENTS", report.summary, "FINDINGS"];
   if (!report.findings.length) blocks.push("Not enough evidence for a reliable finding.");
   for (const f of report.findings) {
@@ -718,11 +725,13 @@ function renderImprovementAssets(container, formatted, io = {}) {
 function reconcileCodeChangeUnits(report,payload) {
   const units=payload.codeChangeUnits;
   if(!Array.isArray(units)||!units.length)return report;
+  const matchedIds=new Map();
   const tasks=units.slice(0,12).map((unit,i)=>{
     const candidate=(report.tasks||[]).find(t=>{
       const commits=[...new Set(t.evidence.filter(r=>Object.hasOwn(r,"commit")).map(r=>r.commit))];
       return commits.length===1&&commits[0]===unit.commit&&t.evidence.some(r=>Object.hasOwn(r,"turn")&&unit.turns.includes(r.turn));
     });
+    if(candidate)matchedIds.set(candidate.id,"T"+(i+1));
     const refs=[{turn:unit.turns[0]},...unit.files.slice(0,11).map(path=>({commit:unit.commit,path}))];
     const title=String(unit.title||"Referenced code change").slice(0,1500);
     return {
@@ -745,7 +754,9 @@ function reconcileCodeChangeUnits(report,payload) {
   if(limits.length>10)limits.length=10;
   limits.push(note);
   if(tasks.some(t=>t.objective==="Observed commit-level change; exact user objective not independently established."))limits.push(fallbackNote);
-  return {...report,tasks,limitations:limits};
+  const clientCopy=report.clientCopy?{...report.clientCopy,tasks:report.clientCopy.tasks.filter(t=>matchedIds.has(t.taskId)).map(t=>({...t,taskId:matchedIds.get(t.taskId)}))}:undefined;
+  const approachAssessment=report.approachAssessment?{...report.approachAssessment,criteria:report.approachAssessment.criteria.map(c=>c.taskIds.some(id=>!matchedIds.has(id))?{...c,rating:"unassessed",reason:"Some original supporting work items could not be matched to retrieved changes.",taskIds:[],findingIds:[]}:{...c,taskIds:c.taskIds.map(id=>matchedIds.get(id))})}:undefined;
+  return {...report,tasks,limitations:limits,clientCopy,approachAssessment};
 }
 
 // Attach bounded GitHub metadata from the collector, not the model. Only
@@ -760,6 +771,7 @@ function buildCodeAnalyzerReport(report, now = new Date()) {
   const data = {
     schema:"codeanalyzer.work-report.v1", source:"gentle-control-room", createdAt:now.toISOString(),
     summary:report.summary,
+    ...(report.clientCopy?{clientCopy:report.clientCopy}:{}),
     // Reconciliation can remove or replace task IDs. Keep only still-valid references.
     ...(report.approachAssessment?.criteria.every(c=>c.taskIds.every(id=>(report.tasks||[]).some(t=>t.id===id))&&c.findingIds.every(id=>report.findings.some(f=>f.id===id)))?{approachAssessment:report.approachAssessment}:{}),
     ...(Array.isArray(report.githubVerification)?{githubVerification:report.githubVerification}:{}),

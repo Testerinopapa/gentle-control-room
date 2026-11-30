@@ -160,11 +160,25 @@ internal static class CodexBridge
     Include exactly one entry for each dimension, including unassessed ones.
     Do not compute a score; the dashboard calculates it.
 
+    Step 5: write a separate client-facing summary for a business owner with
+    no programming knowledge. Explain what the customer can do differently,
+    not which files, frameworks, functions, packages or commits were changed.
+    Use plain English, short sentences, no acronyms unless necessary to the
+    customer (such as CSV), no internal implementation names or test jargon.
+    The summary is at most 240 characters. Each task gets a title (80), objective
+    (150), and changed (220 characters), tied to its exact task ID. Each relevant
+    friction finding gets one description of the business consequence (180
+    characters), tied to its finding ID. For incomplete work, say what is
+    still pending or what was attempted; never turn an unverified claim into
+    a working feature. Do not invent business outcomes, savings or release
+    dates. Omit unsupported entries. Keep the original technical report intact.
+
     Return ONLY one JSON object (no Markdown wrappers, comments or preamble).
     Schema:
     {
       "version": 1,
       "summary": "brief practical takeaway",
+      "clientCopy":{"version":1,"summary":"short plain-English update","tasks":[{"taskId":"T1","title":"customer-facing feature","objective":"why it matters","changed":"what changed, with uncertainty when needed"}],"issues":[{"findingId":"F1","description":"practical consequence"}]},
       "limitations": ["specific gaps including incomplete scan, omitted or failed commits and unverified execution"],
       "approachAssessment":{"version":1,"criteria":[
         {"dimension":"planning|verification|recovery|uncertainty|change-integrity",
