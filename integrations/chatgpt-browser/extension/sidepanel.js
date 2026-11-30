@@ -32,7 +32,6 @@ const codexPrepare = document.getElementById("prepare-codex");
 const codexStatus = document.getElementById("codex-status");
 const codexOutput = document.getElementById("codex-output");
 const liveStatus = document.getElementById("codeanalyzer-live-status");
-const CODEX_HOST = "org.gentlecontrolroom.chatgpt";
 const CODEX_INSIGHTS_KEY = "gcrCodexInsightsV1";
 let workflowEnabled = false;
 
@@ -177,7 +176,8 @@ async function refresh() {
   try {
     const tab = await activeTab();
     selectedTab = Number.isInteger(tab?.id) ? tab.id : null;
-    if (selectedTab === null) throw new Error("No active browser tab.");
+    if (selectedTab === null) {void refreshAuto(null);throw new Error("No active browser tab.");}
+    void refreshAuto(selectedTab);
 
     const result = await chrome.runtime.sendMessage({
       type: "getState", tabId: selectedTab
@@ -465,157 +465,6 @@ async function clearEvidence() {
 }
 
 
-function runNativeCodex(message) {
-  return new Promise((resolve, reject) => {
-    chrome.runtime.sendNativeMessage(CODEX_HOST, message, result => {
-      const error = chrome.runtime.lastError;
-      if (error) reject(new Error(
-        "Codex bridge unavailable. Install/reinstall the native host with install-host.ps1 and check Codex CLI login."
-      ));
-      else resolve(result);
-    });
-  });
-}
-
-// An older installed Windows host can accept native messaging and reply
-// {ok:true} without actually implementing the Codex analysis response.
-// Keep this distinct from missing CLI login, invalid evidence, or timeouts.
-function codexResponseProblem(result) {
-  if (!result || typeof result !== "object")
-    return "The local Codex bridge returned no usable response. Reinstall the native host with install-host.ps1, then restart Edge.";
-  if (result.ok === false) {
-    if (typeof result.error === "string" && result.error.trim())
-      return result.error.trim().slice(0, 400);
-    return "The local Codex bridge rejected the request without details. Reinstall the native host with install-host.ps1, then retry.";
-  }
-  if (result.ok !== true)
-    return "The local Codex bridge returned an unrecognized response. Reinstall the native host with install-host.ps1, then restart Edge.";
-  if (typeof result.output !== "string")
-    return "The local Codex bridge connected but did not return an analysis. The installed Windows host may be outdated. Reinstall it with install-host.ps1 and restart Edge.";
-  if (!result.output.trim())
-    return "Codex returned an empty analysis. Check 'codex login status' in PowerShell and retry.";
-  return null;
-}
-
-// A native host installed before Codex support responds with a generic
-// {ok:false} to unknown message types. Probe without sending any evidence,
-// so the user sees a version-specific error instead of a misleading CLI error.
-function codexCapabilityProblem(result) {
-  if (result?.ok === true && result.codexAnalyze === true &&
-      result.protocolVersion === 1) return null;
-  if (result?.ok === false || result?.ok === true)
-    return "The installed Windows native host is outdated or does not support Codex analysis. Updating the Edge extension does not update the native host. From the repository folder, run .\\integrations\\chatgpt-browser\\install-host.ps1 and restart Edge.";
-  return "The Windows native host did not confirm Codex analysis support. From the repository folder, run .\\integrations\\chatgpt-browser\\install-host.ps1 and restart Edge.";
-}
-
-// The explicitly labeled click authorizes this one bounded submission.
-// Never send metadata-only or unlinked patches as a successful Stage 2 run.
-// Strictly validate model-produced suggestions against the actual outbound evidence.
-// Rendering is plain text; suggestions are never executed or written to project files.
-function formatActionableReport(raw, payload) {
-  let report;
-  try { report = JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1")); }
-  catch { throw Error("Codex did not return a structured improvement report. Retry analysis."); }
-  const fail = () => { throw Error("Codex improvement report failed validation. No drafts were applied; retry analysis."); };
-  const str = (v, max = 3000) => typeof v === "string" && !!v.trim() && v.length <= max;
-  const kinds = new Set(["project-rule", "prompt", "skill", "test", "script", "ci-check", "documentation"]);
-  const turnIds = new Set((payload.conversationCorrelation?.requests || []).map(request => request.turn));
-  const ids = new Set();
-  if (report?.version !== 1 || !str(report.summary) || !Array.isArray(report.limitations) ||
-      report.limitations.length > 12 || !report.limitations.every(v => str(v)) ||
-      !Array.isArray(report.findings) || report.findings.length > 5 ||
-      !Array.isArray(report.actions) || report.actions.length > 5) fail();
-  for (const f of report.findings) {
-    if (!f || !str(f.id, 30) || ids.has(f.id) || !["friction", "win"].includes(f.kind) ||
-        ![f.title, f.observation, f.hypothesis, f.impact].every(v => str(v)) ||
-        !Array.isArray(f.evidence) || !f.evidence.length || f.evidence.length > 12) fail();
-    for (const ref of f.evidence) {
-      if (!ref || typeof ref !== "object") fail();
-      const hasTurn = Object.hasOwn(ref, "turn"), hasCommit = Object.hasOwn(ref, "commit");
-      if (hasTurn === hasCommit) fail();
-      if (hasTurn && !turnIds.has(ref.turn)) fail();
-      if (hasCommit && (!str(ref.commit, 200) || !str(ref.path, 300) ||
-          !Object.hasOwn(payload.commits || {}, ref.commit) ||
-          !payload.commits[ref.commit].files?.some(file => file.path === ref.path))) fail();
-    }
-    ids.add(f.id);
-  }
-  for (const a of report.actions) {
-    if (!a || !ids.has(a.findingId) || !kinds.has(a.kind) ||
-        !["high", "medium", "low"].includes(a.priority) ||
-        ![a.title, a.destination, a.validation].every(v => str(v)) || !str(a.content, 12000)) fail();
-  }
-  // Legacy v1 reports have no task array; never manufacture tasks from findings.
-  if (report.tasks !== undefined) {
-    if (!Array.isArray(report.tasks) || report.tasks.length > 12) fail();
-    const taskIds = new Set();
-    for (const task of report.tasks) {
-      if (!task || !str(task.id,30) || taskIds.has(task.id) ||
-          ![task.title,task.objective,task.implementation,task.verification,task.blocker].every(v=>str(v,1500)) ||
-          !["reported-delivered","in-progress","blocked","unknown"].includes(task.status) ||
-          !Array.isArray(task.practices) || task.practices.length>10 || !task.practices.every(v=>str(v,150)) ||
-          !Array.isArray(task.evidence) || !task.evidence.length || task.evidence.length>12) fail();
-      for (const ref of task.evidence) {
-        if (!ref || typeof ref!=="object") fail();
-        const hasTurn=Object.hasOwn(ref,"turn"),hasCommit=Object.hasOwn(ref,"commit");
-        if(hasTurn===hasCommit || (hasTurn&&!turnIds.has(ref.turn)) ||
-          (hasCommit&&(!str(ref.commit,200)||!str(ref.path,300)||!Object.hasOwn(payload.commits||{},ref.commit)||
-          !payload.commits[ref.commit].files?.some(file=>file.path===ref.path)))) fail();
-      }
-      taskIds.add(task.id);
-    }
-  }
-  // Optional assessment is validated against already accepted task/finding IDs.
-  // Drop invalid optional data rather than interrupting otherwise valid delivery.
-  if (report.approachAssessment !== undefined) {
-    const a=report.approachAssessment;
-    const dimensions=new Set(["planning","verification","recovery","uncertainty","change-integrity"]);
-    const taskIds=new Set((report.tasks||[]).map(t=>t.id));
-    const validIds=(values,allowed,max)=>Array.isArray(values)&&values.length<=max&&values.every(id=>typeof id==="string"&&allowed.has(id));
-    if(!a||a.version!==1||!Array.isArray(a.criteria)||a.criteria.length!==5||
-      new Set(a.criteria.map(c=>c?.dimension)).size!==5||a.criteria.some(c=>!c||!dimensions.has(c.dimension)||
-       !["strong","mixed","weak","unassessed"].includes(c.rating)||!str(c.reason,500)||
-       !validIds(c.taskIds,taskIds,12)||!validIds(c.findingIds,ids,5)||
-       (c.rating!=="unassessed"&&c.taskIds.length+c.findingIds.length===0))) delete report.approachAssessment;
-    else report.approachAssessment={version:1,criteria:a.criteria.map(c=>({dimension:c.dimension,rating:c.rating,reason:c.reason,taskIds:c.taskIds,findingIds:c.findingIds}))};
-  }
-  if(report.clientCopy!==undefined){
-    const c=report.clientCopy,taskIds=new Set((report.tasks||[]).map(t=>t.id)),frictionIds=new Set(report.findings.filter(f=>f.kind==="friction").map(f=>f.id));
-    if(!c||c.version!==1||!str(c.summary,240)||!Array.isArray(c.tasks)||c.tasks.length>12||!Array.isArray(c.issues)||c.issues.length>5||
-      new Set(c.tasks.map(t=>t?.taskId)).size!==c.tasks.length||c.tasks.some(t=>!t||!taskIds.has(t.taskId)||!str(t.title,80)||!str(t.objective,150)||!str(t.changed,220))||
-      new Set(c.issues.map(f=>f?.findingId)).size!==c.issues.length||c.issues.some(f=>!f||!frictionIds.has(f.findingId)||!str(f.description,180)))delete report.clientCopy;
-    else report.clientCopy={version:1,summary:c.summary,tasks:c.tasks.map(t=>({taskId:t.taskId,title:t.title,objective:t.objective,changed:t.changed})),issues:c.issues.map(f=>({findingId:f.findingId,description:f.description}))};
-  }
-  if(report.codeAssessment!==undefined){
-    const a=report.codeAssessment,dimensions=new Set(["correctness","maintainability","simplicity","security","compatibility","fit"]);
-    const validPatch=e=>e&&str(e.commit,200)&&/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}@[a-fA-F0-9]{40}$/.test(e.commit)&&![".",".."].includes(e.commit.split("@")[0].split("/")[1])&&str(e.path,300)&&Object.hasOwn(payload.commits||{},e.commit)&&payload.commits[e.commit].files?.some(f=>f.path===e.path&&typeof f.patch==="string"&&f.patch.trim().length>0);
-    if(!a||a.version!==1||!Array.isArray(a.criteria)||a.criteria.length!==6||
-      new Set(a.criteria.map(c=>c?.dimension)).size!==6||a.criteria.some(c=>!c||!dimensions.has(c.dimension)||
-       !["strong","mixed","weak","unassessed"].includes(c.rating)||!str(c.reason,500)||!Array.isArray(c.evidence)||c.evidence.length>6||
-       (c.rating!=="unassessed"&&!c.evidence.length)||!c.evidence.every(validPatch)))delete report.codeAssessment;
-    else report.codeAssessment={version:1,criteria:a.criteria.map(c=>({dimension:c.dimension,rating:c.rating,reason:c.reason,evidence:c.evidence.map(e=>({commit:e.commit,path:e.path}))}))};
-  }
-  const blocks = ["DEVELOPMENT IMPROVEMENTS", report.summary, "FINDINGS"];
-  if (!report.findings.length) blocks.push("Not enough evidence for a reliable finding.");
-  for (const f of report.findings) {
-    const refs = f.evidence.map(ref => Object.hasOwn(ref, "turn") ? "Conversation turn " + ref.turn : ref.commit + " / " + ref.path);
-    blocks.push(f.id + " | " + f.kind.toUpperCase() + " | " + f.title +
-      "\nObserved: " + f.observation + "\nPossible cause: " + f.hypothesis + "\nImpact: " + f.impact +
-      "\nEvidence: " + refs.join("; "));
-  }
-  blocks.push("READY-TO-COPY PROPOSALS (not applied or tested)");
-  if (!report.actions.length) blocks.push("No justified improvement draft from this evidence.");
-  const rank = { high: 0, medium: 1, low: 2 };
-  for (const a of [...report.actions].sort((a, b) => rank[a.priority] - rank[b.priority])) {
-    blocks.push(a.priority.toUpperCase() + " | " + a.kind + " | " + a.title +
-      "\nAddresses: " + a.findingId + "\nSuggested destination: " + a.destination +
-      "\n\n" + a.content + "\n\nValidate: " + a.validation);
-  }
-  blocks.push("EVIDENCE LIMITS", ...(report.limitations.length ? report.limitations : ["No additional limits reported."]),
-    "Captured changes do not verify execution, authorship or outcomes. Conversation coverage may be incomplete.");
-  return { text: blocks.join("\n\n"), count: report.actions.length, report };
-}
-
 // Every draft is rendered and exported as inert text. No agent-generated
 // path is resolved on disk; downloads use a sanitized standalone draft name.
 function assetDownloadName(action) {
@@ -731,79 +580,14 @@ function renderImprovementAssets(container, formatted, io = {}) {
 // Normalize the Codex result against the fixed evidence inventory, rather
 // than allowing the model to omit or merge observed commit-level changes.
 // Context-only setup incidents remain in findings, not the delivery inventory.
-function reconcileCodeChangeUnits(report,payload) {
-  const units=payload.codeChangeUnits;
-  if(!Array.isArray(units)||!units.length)return report;
-  const matchedIds=new Map();
-  const tasks=units.slice(0,12).map((unit,i)=>{
-    const candidate=(report.tasks||[]).find(t=>{
-      const commits=[...new Set(t.evidence.filter(r=>Object.hasOwn(r,"commit")).map(r=>r.commit))];
-      return commits.length===1&&commits[0]===unit.commit&&t.evidence.some(r=>Object.hasOwn(r,"turn")&&unit.turns.includes(r.turn));
-    });
-    if(candidate)matchedIds.set(candidate.id,"T"+(i+1));
-    const refs=[{turn:unit.turns[0]},...unit.files.slice(0,11).map(path=>({commit:unit.commit,path}))];
-    const title=String(unit.title||"Referenced code change").slice(0,1500);
-    return {
-      id:"T"+(i+1),title,
-      objective:candidate?.objective||"Observed commit-level change; exact user objective not independently established.",
-      implementation:candidate?.implementation||"Retrieved patch evidence for "+unit.files.length+" file(s); inspect references for actual changes.",
-      // Retrieval is evidence of a change, not proof of completion. The
-      // existing report schema has no independent outcome attestation.
-      status:candidate?.status||"unknown",
-      verification:candidate?.verification||"Patch retrieved; runtime, tests and delivery unverified.",
-      practices:candidate?.practices||[],
-      blocker:candidate?.blocker||"None recorded for this change",
-      evidence:refs
-    };
-  });
-  const note="Work items represent distinct explicitly referenced commits, not independent user goals. Unlinked troubleshooting is context only; outcomes and authorship remain unverified.";
-  const fallbackNote="Some code-change units lacked an individually matched model analysis; their details are conservative patch-backed fallbacks.";
-  const limits=[...report.limitations];
-  // Preserve room for the existing export's two mandatory limitations.
-  if(limits.length>10)limits.length=10;
-  limits.push(note);
-  if(tasks.some(t=>t.objective==="Observed commit-level change; exact user objective not independently established."))limits.push(fallbackNote);
-  const clientCopy=report.clientCopy?{...report.clientCopy,tasks:report.clientCopy.tasks.filter(t=>matchedIds.has(t.taskId)).map(t=>({...t,taskId:matchedIds.get(t.taskId)}))}:undefined;
-  const approachAssessment=report.approachAssessment?{...report.approachAssessment,criteria:report.approachAssessment.criteria.map(c=>c.taskIds.some(id=>!matchedIds.has(id))?{...c,rating:"unassessed",reason:"Some original supporting work items could not be matched to retrieved changes.",taskIds:[],findingIds:[]}:{...c,taskIds:c.taskIds.map(id=>matchedIds.get(id))})}:undefined;
-  return {...report,tasks,limitations:limits,clientCopy,approachAssessment};
-}
-
-// Attach bounded GitHub metadata from the collector, not the model. Only
-// commits cited by accepted tasks/findings may be exported.
-function attachGitHubVerification(report, records) {
-  if(!Array.isArray(records))return report;
-  const cited=new Set([...(report.tasks||[]),...report.findings].flatMap(x=>x.evidence.filter(e=>Object.hasOwn(e,"commit")).map(e=>e.commit)));
-  return {...report,githubVerification:records.filter(r=>cited.has(r.commit)).slice(0,8)};
-}
-function buildCodeAnalyzerReport(report, now = new Date()) {
-  const refs = list => list.map(ref => Object.hasOwn(ref,"turn") ? {turn:ref.turn} : {commit:ref.commit,path:ref.path});
-  const observedFiles=new Set([...(report.tasks||[]),...report.findings].flatMap(t=>t.evidence.filter(e=>Object.hasOwn(e,"commit")).map(e=>JSON.stringify([e.commit,e.path]))));
-  const codeAssessment=report.codeAssessment?{version:1,criteria:report.codeAssessment.criteria.map(c=>c.evidence.some(e=>!observedFiles.has(JSON.stringify([e.commit,e.path])))?{dimension:c.dimension,rating:"unassessed",reason:"Supporting changes were not retained in the exported report.",evidence:[]}:c)}:undefined;
-  const data = {
-    schema:"codeanalyzer.work-report.v1", source:"gentle-control-room", createdAt:now.toISOString(),
-    summary:report.summary,
-    ...(codeAssessment?{codeAssessment}:{}),
-    ...(report.clientCopy?{clientCopy:report.clientCopy}:{}),
-    // Reconciliation can remove or replace task IDs. Keep only still-valid references.
-    ...(report.approachAssessment?.criteria.every(c=>c.taskIds.every(id=>(report.tasks||[]).some(t=>t.id===id))&&c.findingIds.every(id=>report.findings.some(f=>f.id===id)))?{approachAssessment:report.approachAssessment}:{}),
-    ...(Array.isArray(report.githubVerification)?{githubVerification:report.githubVerification}:{}),
-    tasks:(report.tasks||[]).map(t=>({id:t.id,title:t.title,objective:t.objective,implementation:t.implementation,status:t.status,verification:t.verification,practices:[...t.practices],blocker:t.blocker,evidence:refs(t.evidence)})),
-    findings:report.findings.map(f=>({id:f.id,kind:f.kind,title:f.title,observation:f.observation,hypothesis:f.hypothesis,impact:f.impact,evidence:refs(f.evidence)})),
-    recommendations:report.actions.map(a=>({findingId:a.findingId,kind:a.kind,priority:a.priority,title:a.title,destination:a.destination,validation:a.validation})),
-    limitations:[...report.limitations,"This is a model-generated summary, not independent proof of authorship, delivery or test execution.","Raw conversation, patches and draft code are excluded.",...(report.tasks===undefined?["Older native host returned no structured tasks; update the host."]:[])]
-  };
-  const raw=JSON.stringify(data,null,2);
-  if(new TextEncoder().encode(raw).length>250000)throw Error("Report too large to share.");
-  return raw;
-}
-function offerCodeAnalyzerReport(container, report) {
+function offerCodeAnalyzerReport(container, report, savedRaw) {
   const doc=container.ownerDocument;
   const section=doc.createElement("section");
   const title=doc.createElement("h3");title.textContent="CodeAnalyzer work report";
   const hint=doc.createElement("p");hint.className="hint";hint.textContent="Syncs automatically · saved locally.";
   const preview=doc.createElement("details"),label=doc.createElement("summary"),body=doc.createElement("pre");
   label.textContent="Report details";body.className="asset-code";
-  let raw;try{raw=buildCodeAnalyzerReport(report);}catch(e){hint.textContent=e.message;section.append(title,hint);container.prepend(section);return;}
+  let raw;try{raw=savedRaw||buildCodeAnalyzerReport(report);}catch(e){hint.textContent=e.message;section.append(title,hint);container.prepend(section);return;}
   body.textContent=raw;preview.append(label,body);
   const download=doc.createElement("button"),status=doc.createElement("p");
   download.type="button";download.textContent="Download CodeAnalyzer report (.json)";
@@ -819,74 +603,48 @@ function offerCodeAnalyzerReport(container, report) {
 
 // Save only the minimized report from the explicitly initiated analysis.
 // The fixed-origin dashboard reads the latest persistent minimized report.
-async function updateConnectedCodeAnalyzer(report,raw) {
-  try {
-    const result=await chrome.runtime.sendMessage({type:"codeAnalyzerStoreLatest",raw:raw||buildCodeAnalyzerReport(report)});
-    if(!result?.ok)throw Error(result?.error||"Local report storage unavailable");
-    const status=result.delivery;
-    liveStatus.textContent=status==="accepted"?"Synced to CodeAnalyzer.":
-      status==="rejected"?"Sync rejected · check dashboard.":
-      status==="opened"?"Saved · waiting for dashboard.":
-      status==="permission-or-navigation"?"Saved · check Edge site permissions.":
-      "Saved · syncing automatically.";
-  }catch(e){liveStatus.textContent="Analysis finished, but automatic report update failed: "+(e?.message||"Unknown error")+". JSON download remains available.";}
+const autoToggle=document.getElementById("auto-analyze");
+const autoStatus=document.getElementById("auto-analyze-status");
+async function refreshAuto(tabId){
+  if(!Number.isInteger(tabId)){autoToggle.disabled=true;autoToggle.checked=false;return;}
+  try{
+    const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId});
+    if(tabId!==selectedTab)return;
+    autoToggle.disabled=!result?.allowed;
+    autoToggle.checked=Boolean(result?.enabled);
+    autoStatus.textContent=result?.status||"Off · enable for this conversation.";
+    codexPrepare.disabled=busy||Boolean(result?.running);
+  }catch{autoToggle.disabled=true;}
 }
+autoToggle.addEventListener("change",async()=>{
+ const enabled=autoToggle.checked,tabId=selectedTab;
+ autoToggle.disabled=true;
+ try{
+   const result=await chrome.runtime.sendMessage({type:"setAutoAnalyze",tabId,enabled});
+   if(!result?.ok)throw Error(result?.error||"Could not change automatic analysis.");
+ }catch(e){autoStatus.textContent=e.message;autoToggle.checked=!enabled;}
+ finally{await refreshAuto(tabId);}
+});
 async function analyzeWithCodex() {
   if (busy) return;
-  busy = true;
-  codexPrepare.disabled = true;
-  codexPrepare.textContent = "Scanning conversation…";
-  codexOutput.hidden = true;
-  codexOutput.textContent = "";
-  codexStatus.textContent = "Checking GitHub patches, CI runs and pull requests…";
-  try {
-    const tab = await activeTab();
-    if (!Number.isInteger(tab?.id)) throw Error("Select the ChatGPT conversation.");
-    const response = await chrome.runtime.sendMessage({ type: "testCodexGitHub", tabId: tab.id });
-    if (!response?.ok || !response.data) throw Error(response?.error || "Conversation scan failed.");
-    const d = response.diagnostics || {};
-    if (!d.retrieved) throw Error("No real patches retrieved (" + (d.discovered || 0) + " links found). " +
-      (d.failures || []).map(f => f.error).join("; "));
-    const evidence = GcrCodexEvidence.build(response.data, response.snapshot);
-    const payload = JSON.parse(evidence.json);
-    const explicitSourceLink = payload.conversationCorrelation.requests.some(request =>
-      request.candidateCommits.some(ref => ref.evidence === "commit_link_in_assistant_reply" &&
-        payload.commits[ref.commit]?.files.some(file => (d.sourceFiles || []).includes(file.path))));
-    if (!evidence.commitCount || !d.sourceFiles?.length || !explicitSourceLink)
-      throw Error("Stage 2 check failed: no real source patch explicitly linked to a conversation request. Scroll to the request and implementation reply, then retry. Nothing sent to Codex.");
-    const counts = evidence.commitCount + " commits · " + d.sourceFiles.length + " source files · " +
-      evidence.matchedRequests + " candidate request matches · " + (d.unavailable || 0) + " unavailable · " +
-      (d.metadataOnly || 0) + " metadata only · " + (d.omitted || 0) + " omitted";
-    codexStatus.textContent = "Retrieval checks passed: " + counts + ". Checking Codex bridge…";
-    let capabilities;
-    try { capabilities = await runNativeCodex({ type: "codex_capabilities", version: 1 }); }
-    catch { throw Error("Cannot verify the Windows Codex bridge. Reinstall the native host if needed and restart Edge."); }
-    const mismatch = codexCapabilityProblem(capabilities);
-    if (mismatch) throw Error(mismatch);
-    if (capabilities.actionableReportVersion !== 1)
-      throw Error("Update the Windows native host using install-host.ps1 to enable actionable improvement reports. No evidence sent.");
-    const current = await activeTab();
-    if (current?.id !== tab.id || current?.url !== tab.url)
-      throw Error("Active conversation changed before submission. Nothing sent to Codex.");
-    codexPrepare.textContent = "Analyzing…";
-    codexStatus.textContent = counts + ". Codex is analyzing the retrieved evidence…";
-    const result = await runNativeCodex({ type: "codex_analyze", version: 1, approved: true, evidence: evidence.json });
-    const problem = codexResponseProblem(result);
-    if (problem) throw Error(problem);
-    const report = formatActionableReport(result.output, payload);
-    report.report = attachGitHubVerification(reconcileCodeChangeUnits(report.report,payload),response.data.githubVerification);
-    renderImprovementAssets(codexOutput, report);
-    const reportRaw=offerCodeAnalyzerReport(codexOutput, report.report);
-    codexOutput.hidden = false;
-    codexStatus.textContent = "Codex analysis complete: " + counts + " · " + report.count + " reusable drafts. No changes applied; normal history unchanged.";
-    await updateConnectedCodeAnalyzer(report.report,reportRaw);
-  } catch (error) {
-    codexStatus.textContent = error?.message || "Codex analysis failed.";
-  } finally {
-    busy = false;
-    codexPrepare.disabled = false;
-    codexPrepare.textContent = "Analyze coding activity with Codex";
-  }
+  busy=true;
+  codexPrepare.disabled=true;
+  codexPrepare.textContent="Analyzing…";
+  codexOutput.hidden=true;
+  codexOutput.textContent="";
+  codexStatus.textContent="Checking GitHub evidence and running the local Codex bridge…";
+  try{
+    const tab=await activeTab();
+    if(!Number.isInteger(tab?.id))throw Error("Select the ChatGPT conversation.");
+    const result=await chrome.runtime.sendMessage({type:"runCodexAnalysis",tabId:tab.id,url:tab.url});
+    if(!result?.ok)throw Error(result?.error||"Analysis failed.");
+    renderImprovementAssets(codexOutput,result.formatted);
+    offerCodeAnalyzerReport(codexOutput,result.formatted.report,result.raw);
+    codexOutput.hidden=false;
+    codexStatus.textContent="Analysis complete · "+result.counts+". No changes applied.";
+    liveStatus.textContent=result.delivery==="accepted"?"Synced to CodeAnalyzer.":result.delivery==="rejected"?"Saved locally · dashboard rejected the report.":"Saved locally · syncing automatically.";
+  }catch(error){codexStatus.textContent=error?.message||"Codex analysis failed.";}
+  finally{busy=false;codexPrepare.disabled=false;codexPrepare.textContent="Analyze coding activity with Codex";void refreshAuto(selectedTab);}
 }
 codexPrepare.addEventListener("click", () => void analyzeWithCodex());
 document.getElementById("restore-codeanalyzer-report").addEventListener("click",async()=>{

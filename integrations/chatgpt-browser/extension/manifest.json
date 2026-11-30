@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Gentle Control Room — ChatGPT Activity",
-  "version": "0.9.47",
+  "version": "0.9.48",
   "description": "Opt-in browser conversation capture, local coding patterns, and approved Codex analysis.",
   "permissions": [
     "activeTab",
     "scripting",
     "storage",
     "sidePanel",
-    "nativeMessaging"
+    "nativeMessaging",
+    "alarms"
   ],
   "action": {
     "default_title": "Open ChatGPT Activity sidebar"

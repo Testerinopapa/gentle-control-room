@@ -10,7 +10,7 @@
 (() => {
   // Reinject updated code into tabs that still contain an older reader.
   // Keep the same-version instance to preserve active capture state.
-  const READER_REVISION = 2;
+  const READER_REVISION = 3;
   if (globalThis.GcrLiveArchiverReader?.revision === READER_REVISION) return;
   const MAX_MESSAGES = 160, MAX_CHARS = 350000, MAX_MESSAGE_CHARS = 8000;
   // Deliberately slower history scan: give lazy-loaded assistant replies time
@@ -542,7 +542,7 @@
   }
   // Isolated, explicitly invoked diagnostic. Never reads the observer cache or
   // writes its transcript to storage. Scan mounted turns and nearby history.
-  async function testRead() {
+  async function testRead(passive = false) {
     const path = location.pathname, scrolling = scroller(), oldTop = scrolling?.scrollTop;
     let rows = [];
     const merge = (incoming, earlier = false) => {
@@ -561,7 +561,7 @@
       merge(readRows()); windows++;
       // Recent mounted messages are enough when several commit links are
       // present. Otherwise make a short, bounded backward scan for them.
-      for (let i = 0; scrolling && i < 16 && references().size < 3 && location.pathname === path; i++) {
+      for (let i = 0; !passive && scrolling && i < 16 && references().size < 3 && location.pathname === path; i++) {
         if (scrolling.scrollTop <= 1) break;
         const before = scrolling.scrollTop;
         scrolling.scrollTop = Math.max(0, before - Math.max(120, scrolling.clientHeight * SCROLL_FRACTION));
@@ -586,8 +586,19 @@
       return { ok: true, messages, capturedAt: new Date().toISOString(), truncated: true,
         coverage: { verifiedComplete: false, observedWindows: windows, scanMethod: "isolated_test_dom", readerRevision: READER_REVISION } };
     } finally {
-      if (scrolling && location.pathname === path && oldTop !== undefined) scrolling.scrollTop = oldTop;
+      if (!passive && scrolling && location.pathname === path && oldTop !== undefined) scrolling.scrollTop = oldTop;
     }
   }
-  globalThis.GcrLiveArchiverReader = Object.freeze({ revision: READER_REVISION, observe, collect, reset, testRead });
+  // A passive probe never scrolls or loads older chat history. The last mounted
+  // turn must be an assistant reply, with no visible generation control.
+  function autoRead() {
+    const rows = readRows();
+    const last = rows.at(-1);
+    const running = Array.from(document.querySelectorAll('[data-testid="stop-button"],[data-testid="stop-generating-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"],[data-is-streaming="true"]')).some(isVisible);
+    const scrolling=scroller();
+    const nearEnd=!scrolling||scrolling.scrollHeight-scrolling.clientHeight-scrolling.scrollTop<100;
+    if(running||!nearEnd||last?.role!=="assistant"||!last.text.trim())return {ok:false,waiting:true};
+    return {ok:true,messages:rows.slice(-MAX_MESSAGES),capturedAt:new Date().toISOString(),truncated:true,coverage:{verifiedComplete:false,observedWindows:1,scanMethod:"passive_auto_dom",readerRevision:READER_REVISION,tabWasHidden:document.hidden}};
+  }
+  globalThis.GcrLiveArchiverReader = Object.freeze({ revision: READER_REVISION, observe, collect, reset, testRead, autoRead });
 })();

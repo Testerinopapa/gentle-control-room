@@ -1,0 +1,167 @@
+"use strict";
+// One approved conversation at a time per tab. Session storage stores only
+// consent, fingerprints and status, not raw chat or patch text.
+const AUTO_PREFIX="gcrAutoAnalyze:";
+const AUTO_ALARM="gcr-auto-analyze-v1";
+const AUTO_SETTLE=60_000, AUTO_RETRY=5*60_000, AUTO_MAX_ATTEMPTS=2;
+const AUTO_HOST="org.gentlecontrolroom.chatgpt";
+let analysisRunning=null,autoPolling=false;
+const autoKey=tabId=>AUTO_PREFIX+tabId;
+const autoGet=async tabId=>(await chrome.storage.session.get(autoKey(tabId)))[autoKey(tabId)]||null;
+const autoPut=(tabId,state)=>chrome.storage.session.set({[autoKey(tabId)]:state});
+async function disableAutoAnalysis(tabId){
+  if(analysisRunning?.automatic&&analysisRunning.tabId===tabId){analysisRunning.cancelled=true;analysisRunning.cancel?.();}
+  await chrome.storage.session.remove(autoKey(tabId));
+}
+async function approvedTab(tabId,url,token){
+  const tab=await chrome.tabs.get(tabId).catch(()=>null);
+  if(!tab||!eligible(tab.url)||tab.url!==url)return false;
+  if(token){const state=await autoGet(tabId);return state?.token===token;}
+  return true;
+}
+async function autoPatchState(tabId,token,patch){
+  const current=await autoGet(tabId);
+  if(current?.token!==token)return false;
+  await autoPut(tabId,{...current,...patch});
+  return true;
+}
+function passiveCommitKeys(snapshot){
+  return [...new Set((snapshot?.messages||[]).filter(m=>m.role==="assistant").flatMap(m=>(m.github?.commits||[]).flatMap(r=>REPOSITORY.test(r.repository||"")&&COMMIT_SHA.test(r.sha||"")?[(r.repository+"@"+r.sha).toLowerCase()]:[])))].slice(-160);
+}
+async function probeAutoTab(tabId){
+  await chrome.scripting.executeScript({target:{tabId},files:["live-archiver-reader.js"]});
+  const result=await chrome.scripting.executeScript({target:{tabId},func:()=>globalThis.GcrLiveArchiverReader?.autoRead()});
+  return result?.[0]?.result;
+}
+async function autoFingerprint(snapshot,keys){
+  const last=snapshot.messages.at(-1);
+  const raw=JSON.stringify([last.key,last.text,keys]);
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
+  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
+}
+function requestNativeCodex(message,job){
+  return new Promise((resolve,reject)=>{
+    let port;
+    try{port=chrome.runtime.connectNative(AUTO_HOST);}catch{reject(Error("Codex bridge unavailable. Check native host and Codex CLI login."));return;}
+    let settled=false,timer;
+    const finish=(error,result)=>{
+      if(settled)return;settled=true;clearTimeout(timer);job.cancel=null;
+      try{port.disconnect();}catch{}
+      if(error)reject(error);else resolve(result);
+    };
+    // Native connection keeps the MV3 worker alive during analysis. Closing
+    // the sidebar has no effect. Revoking consent discards any late response.
+    job.cancel=()=>finish(Error("Automatic analysis stopped."));
+    port.onMessage.addListener(result=>finish(null,result));
+    port.onDisconnect.addListener(()=>finish(Error("Codex bridge disconnected. Check the native host and CLI login.")));
+    timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),180_000);
+    try{port.postMessage(message);}catch(e){finish(e);}
+  });
+}
+async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null){
+  if(analysisRunning)throw Error("Another analysis is already running.");
+  const job={tabId,automatic,cancelled:false,cancel:null};
+  analysisRunning=job;
+  const allowed=async()=>!job.cancelled&&await approvedTab(tabId,url,token);
+  const requireConsent=async()=>{if(!await allowed())throw Error("Conversation or analysis permission changed. Nothing further sent.");};
+  try{
+    await requireConsent();
+    const response=await testConversationGitHub(tabId,snapshot);
+    const d=response.diagnostics||{};
+    if(!d.retrieved)throw Error("No real patches retrieved. "+(d.failures||[]).map(f=>f.error).join("; "));
+    const evidence=GcrCodexEvidence.build(response.data,response.snapshot);
+    const payload=JSON.parse(evidence.json);
+    const explicitSourceLink=payload.conversationCorrelation.requests.some(request=>request.candidateCommits.some(ref=>ref.evidence==="commit_link_in_assistant_reply"&&payload.commits[ref.commit]?.files.some(file=>(d.sourceFiles||[]).includes(file.path))));
+    if(!evidence.commitCount||!d.sourceFiles?.length||!explicitSourceLink)throw Error("No real source patch explicitly linked to a conversation request. Nothing sent to Codex.");
+    await requireConsent();
+    const capabilities=await requestNativeCodex({type:"codex_capabilities",version:1},job);
+    const mismatch=codexCapabilityProblem(capabilities);
+    if(mismatch)throw Error(mismatch);
+    if(capabilities.actionableReportVersion!==1)throw Error("Update the native host to support improvement reports.");
+    await requireConsent();
+    if(automatic){
+      // Recheck the live, completed reply immediately before transmission.
+      const now=await probeAutoTab(tabId);
+      if(!now?.ok||await autoFingerprint(now,passiveCommitKeys(now))!==await autoFingerprint(snapshot,passiveCommitKeys(snapshot)))throw Error("Conversation changed before analysis; waiting for it to settle.");
+      await requireConsent();
+    }
+    const result=await requestNativeCodex({type:"codex_analyze",version:1,approved:true,evidence:evidence.json},job);
+    const problem=codexResponseProblem(result);
+    if(problem)throw Error(problem);
+    await requireConsent();
+    const formatted=formatActionableReport(result.output,payload);
+    formatted.report=attachGitHubVerification(reconcileCodeChangeUnits(formatted.report,payload),response.data.githubVerification);
+    const raw=buildCodeAnalyzerReport(formatted.report);
+    const saved=await storeAnalyzedReport(raw,automatic,allowed);
+    if(!saved.ok)throw Error(saved.error||"Could not save report.");
+    const counts=evidence.commitCount+" commits · "+d.sourceFiles.length+" source files · "+(d.unavailable||0)+" unavailable";
+    // Deduplicate only source-backed commit keys included in the submission.
+    const analyzed=Object.keys(payload.commits).filter(k=>payload.commits[k]?.files?.some(f=>typeof f.patch==="string"&&f.patch.trim()));
+    return {...saved,formatted,raw,counts,analyzed};
+  }finally{analysisRunning=null;}
+}
+async function handleAutoAnalysisMessage(message){
+  const tabId=message.tabId;
+  if(!Number.isInteger(tabId))throw Error("Select a ChatGPT conversation.");
+  const tab=await chrome.tabs.get(tabId);
+  const allowed=eligible(tab.url);
+  if(message.type==="getAutoAnalyze"){
+    const state=await autoGet(tabId);
+    return {ok:true,allowed,enabled:allowed&&state?.url===tab.url,running:Boolean(analysisRunning),status:state?.url===tab.url?state.status:"Off · enable for this conversation."};
+  }
+  if(message.type==="setAutoAnalyze"){
+    if(typeof message.enabled!=="boolean")throw Error("Invalid setting.");
+    if(!message.enabled){await disableAutoAnalysis(tabId);return {ok:true};}
+    if(!allowed)throw Error("Open a ChatGPT conversation.");
+    // No recording, network retrieval or Codex call happens before this
+    // explicitly labeled opt-in. Do not silently re-enable after navigation.
+    await autoPut(tabId,{token:crypto.randomUUID(),url:tab.url,status:"Waiting for a completed reply with new commit evidence.",seen:[],candidate:null,since:0,attempts:0,retryAt:0});
+    await chrome.alarms.create(AUTO_ALARM,{periodInMinutes:1});
+    return {ok:true};
+  }
+  if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed.");
+  const state=await autoGet(tabId);
+  const result=await runBackgroundAnalysis(tabId,tab.url);
+  if(state?.url===tab.url)await autoPatchState(tabId,state.token,{seen:[...new Set([...state.seen,...result.analyzed])].slice(-500),status:"Latest report saved.",candidate:null,attempts:0,retryAt:0});
+  return result;
+}
+async function pollAutoAnalysis(){
+  if(autoPolling||analysisRunning)return;
+  autoPolling=true;
+  try{
+    const all=await chrome.storage.session.get(null);
+    const entries=Object.entries(all).filter(([k])=>k.startsWith(AUTO_PREFIX));
+    if(!entries.length){await chrome.alarms.clear(AUTO_ALARM);return;}
+    for(const [key,state] of entries){
+      if(analysisRunning)break;
+      const tabId=Number(key.slice(AUTO_PREFIX.length)),token=state.token;
+      if(!Number.isInteger(tabId)||!await approvedTab(tabId,state.url,token)){await disableAutoAnalysis(tabId);continue;}
+      try{
+        const snapshot=await probeAutoTab(tabId);
+        if(!snapshot?.ok){
+          await autoPatchState(tabId,token,{candidate:null,since:0,status:"Waiting for the reply to finish at the end of the conversation."});continue;
+        }
+        const keys=passiveCommitKeys(snapshot),fresh=keys.filter(k=>!state.seen.includes(k));
+        if(!fresh.length){
+          await autoPatchState(tabId,token,{candidate:null,since:0,attempts:0,retryAt:0,status:keys.length?"Up to date · waiting for new commits.":"Waiting for new commit links."});continue;
+        }
+        const fingerprint=await autoFingerprint(snapshot,keys);
+        const batch=JSON.stringify(fresh.sort());
+        if(state.candidate!==fingerprint){
+          await autoPatchState(tabId,token,{candidate:fingerprint,since:Date.now(),batch,attempts:state.batch===batch?state.attempts:0,retryAt:state.batch===batch?state.retryAt:0,status:"New commits detected · waiting for the reply to settle."});continue;
+        }
+        if(Date.now()-state.since<AUTO_SETTLE||Date.now()<state.retryAt)continue;
+        if(state.attempts>=AUTO_MAX_ATTEMPTS){await autoPatchState(tabId,token,{status:"Automatic retries exhausted. Use Analyze to retry or wait for new commits."});continue;}
+        if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt:Date.now()+AUTO_RETRY,status:"Analyzing in the background…"}))continue;
+        const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot);
+        await autoPatchState(tabId,token,{seen:[...new Set([...state.seen,...result.analyzed])].slice(-500),candidate:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
+        break;
+      }catch(e){
+        await autoPatchState(tabId,token,{status:"Automatic analysis: "+String(e?.message||"Failed").slice(0,200)});
+      }
+    }
+  }finally{autoPolling=false;}
+}
+// Alarms survive worker suspension. A native connection keeps long analysis
+// alive; session storage deliberately does not restore consent on restart.
+if(chrome.alarms?.onAlarm)chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===AUTO_ALARM)void pollAutoAnalysis().catch(()=>{});});

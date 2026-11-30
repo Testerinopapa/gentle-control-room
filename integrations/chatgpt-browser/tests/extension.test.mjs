@@ -9,7 +9,7 @@ const background = readFileSync(new URL("../extension/background.js", import.met
 const analysisSource = readFileSync(new URL("../extension/analysis.js", import.meta.url), "utf8");
 const content = readFileSync(new URL("../extension/content.js", import.meta.url), "utf8");
 const liveReader = readFileSync(new URL("../extension/live-archiver-reader.js", import.meta.url), "utf8");
-const panel = readFileSync(new URL("../extension/sidepanel.js", import.meta.url), "utf8");
+const panel = readFileSync(new URL("../extension/codex-report.js", import.meta.url), "utf8")+"\n"+readFileSync(new URL("../extension/sidepanel.js", import.meta.url), "utf8");
 const codexEvidence = readFileSync(new URL("../extension/codex-evidence.js", import.meta.url), "utf8");
 const markup = readFileSync(new URL("../extension/sidepanel.html", import.meta.url), "utf8");
 const manifest = JSON.parse(readFileSync(new URL("../extension/manifest.json", import.meta.url), "utf8"));
@@ -74,9 +74,8 @@ function harness(url = "https://chatgpt.com/c/test-conversation", commitResponse
     chrome, URL, crypto: { randomUUID }, Date, JSON, fetch,
     setTimeout, clearTimeout, console, AbortController
   });
-  context.importScripts = filename => {
-    assert.equal(filename, "analysis.js");
-    vm.runInContext(analysisSource, context, { filename });
+  context.importScripts = (...filenames) => {
+    for(const filename of filenames)vm.runInContext(readFileSync(new URL("../extension/"+filename,import.meta.url),"utf8"),context,{filename});
   };
   vm.runInContext(background, context, { filename: "background.js" });
   async function send(message, sender = {}) {

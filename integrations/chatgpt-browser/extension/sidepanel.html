@@ -122,6 +122,9 @@
       <details class="asset-details"><summary>Observed patterns</summary><ul id="code-patterns" class="hint" aria-label="Code patterns"></ul><p id="evidence-count" class="hint" role="status">No local evidence yet.</p></details>
       <p class="hint">Analyzes GitHub evidence and selected chat excerpts with your signed-in Codex. No changes applied.</p>
       <button id="prepare-codex" type="button" class="primary">Analyze coding activity with Codex</button>
+      <label class="hint" style="display:flex;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="auto-analyze" disabled> Auto-analyze this conversation</label>
+      <p id="auto-analyze-status" class="hint" role="status" aria-live="polite">Off · enable for this conversation.</p>
+      <p class="hint">Runs after a completed reply with new commit evidence. Sends bounded evidence to your signed-in Codex while enabled. Stops on navigation, reload or browser restart.</p>
       <p id="codex-status" class="hint" role="status" aria-live="polite">Requires the optional local Codex bridge.</p>
       <p id="codeanalyzer-live-status" class="hint" role="status">Reports sync automatically.</p>
       <div class="buttons"><a href="https://codeanalyzerboto.lovable.app/dashboard" target="_blank" rel="noopener noreferrer">Open CodeAnalyzer</a></div>
@@ -187,6 +190,7 @@
   </footer>
 </div>
 <script src="codex-evidence.js"></script>
+<script src="codex-report.js"></script>
 <script src="sidepanel.js"></script>
 </body>
 </html>

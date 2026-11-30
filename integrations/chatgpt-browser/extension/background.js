@@ -1,7 +1,7 @@
 "use strict";
 
 // Load deterministic evidence analysis locally in this classic MV3 worker.
-importScripts("analysis.js");
+importScripts("analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js");
 
 // Standalone Edge extension. No native host, Windows process, remote analysis
 // provider, or privileged filesystem access is required.
@@ -912,15 +912,18 @@ async function fetchCommitVerification(repository,sha) {
   return result;
 }
 
-async function testConversationGitHub(tabId) {
+async function testConversationGitHub(tabId, passiveSnapshot = null) {
   if (!Number.isInteger(tabId)) throw Error("TEST: select a ChatGPT tab.");
   const tab = await chrome.tabs.get(tabId);
   if (!eligible(tab.url)) throw Error("TEST: open the ChatGPT conversation first.");
   const path = new URL(tab.url).pathname;
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["live-archiver-reader.js"] });
-  const results = await chrome.scripting.executeScript({ target: { tabId },
-    func: async () => globalThis.GcrLiveArchiverReader?.testRead() });
-  const rendered = results?.[0]?.result;
+  let rendered=passiveSnapshot;
+  if(!rendered){
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["live-archiver-reader.js"] });
+    const results = await chrome.scripting.executeScript({ target: { tabId },
+      func: async () => globalThis.GcrLiveArchiverReader?.testRead() });
+    rendered=results?.[0]?.result;
+  }
   if (!rendered?.ok || !Array.isArray(rendered.messages) || rendered.messages.length > 160)
     throw Error(rendered?.error || "TEST: could not scan the current ChatGPT tab. Reload it and retry.");
   const snapshot = { messages: rendered.messages.filter(row =>
@@ -1204,7 +1207,7 @@ async function deliverCodeAnalyzerDirect(tabId,origin,id,raw) {
         }});
   return direct?.[0]?.result||{status:"not-ready"};
 }
-async function deliverCodeAnalyzerReport(id) {
+async function deliverCodeAnalyzerReport(id, silent=false) {
   const targetUrl=CODEANALYZER_ORIGIN+"/dashboard";
   const dashboardTab=t=>Number.isInteger(t?.id)&&typeof t.url==="string"&&CODEANALYZER_ORIGINS.includes(new URL(t.url).origin)&&new URL(t.url).pathname==="/dashboard";
   try {
@@ -1212,11 +1215,12 @@ async function deliverCodeAnalyzerReport(id) {
     const tabs=await chrome.tabs.query({url:CODEANALYZER_ORIGINS.map(origin=>origin+"/*")});
     let eligibleTabs=tabs.filter(dashboardTab).sort((a,b)=>Number(new URL(b.url).origin===CODEANALYZER_ORIGIN)-Number(new URL(a.url).origin===CODEANALYZER_ORIGIN));
     if(!eligibleTabs.length){
+      if(silent)return {delivery:"waiting"};
       if(typeof chrome.tabs.create!=="function")return {delivery:"waiting"};
       const tab=await chrome.tabs.create({url:targetUrl,active:true});
       if(!Number.isInteger(tab?.id))return {delivery:"opened"};
       eligibleTabs=[tab];
-    }else{
+    }else if(!silent){
       // The user sees the actual allowlisted standalone dashboard rather than
       // an editor iframe, an outdated published domain or a background tab.
       const selected=eligibleTabs[0];
@@ -1227,7 +1231,7 @@ async function deliverCodeAnalyzerReport(id) {
     // Retry while the standalone app mounts. The content script also polls
     // independently on later visits; don't require an additional user action.
     let last="waiting";
-    for(let attempt=0;attempt<8;attempt++){
+    for(let attempt=0;attempt<(silent?1:8);attempt++){
       const saved=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
       if(!saved||saved.id!==id)return {delivery:"waiting"};
       const results=await Promise.allSettled(eligibleTabs.slice(0,3).map(async tab=>{
@@ -1248,7 +1252,7 @@ async function deliverCodeAnalyzerReport(id) {
       if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="accepted"&&r.value.id===id))return {delivery:"accepted"};
       if(results.some(r=>r.status==="fulfilled"&&r.value?.status==="rejected"&&r.value.id===id))return {delivery:"rejected"};
       last=results.every(r=>r.status==="rejected")?"permission-or-navigation":"waiting";
-      if(attempt<7)await new Promise(resolve=>setTimeout(resolve,750));
+      if(!silent&&attempt<7)await new Promise(resolve=>setTimeout(resolve,750));
     }
     return {delivery:last};
   } catch {return {delivery:"permission-or-navigation"};}
@@ -1321,21 +1325,30 @@ async function codeAnalyzerSync(message,sender) {
     });
     return {ok:true};
   }
-  if (typeof message.raw!=="string"||new TextEncoder().encode(message.raw).length>250000) return {ok:false,error:"Invalid report size"};
-  let report;try{report=JSON.parse(message.raw);}catch{return {ok:false,error:"Invalid report JSON"};}
+  return storeAnalyzedReport(message.raw);
+}
+async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
+  if (typeof raw!=="string"||new TextEncoder().encode(raw).length>250000) return {ok:false,error:"Invalid report size"};
+  let report;try{report=JSON.parse(raw);}catch{return {ok:false,error:"Invalid report JSON"};}
   if(report.schema!=="codeanalyzer.work-report.v1"||report.source!=="gentle-control-room"||!Array.isArray(report.tasks)||!Array.isArray(report.findings)||!Array.isArray(report.recommendations))return {ok:false,error:"Invalid report format"};
   const id=crypto.randomUUID();
   await queueCodeAnalyzerWrite(async()=>{
+    if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
     const previous=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
-    const entry={id,raw:message.raw};
+    const entry={id,raw:raw};
     const archive=boundedCodeAnalyzerArchive([entry,...await readCodeAnalyzerArchive(previous)]);
     // Update both keys together; no report is acknowledged before storage.
+    if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
     await chrome.storage.local.set({[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive});
   });
-  return {ok:true,id,...await deliverCodeAnalyzerReport(id)};
+  return {ok:true,id,...await deliverCodeAnalyzerReport(id,silent)};
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (["getAutoAnalyze","setAutoAnalyze","runCodexAnalysis"].includes(message?.type)) {
+    if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html")){respond({ok:false});return false;}
+    handleAutoAnalysisMessage(message).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"Analysis failed").slice(0,300)}));return true;
+  }
   if (["codeAnalyzerReadLatest","codeAnalyzerReplayLatest","codeAnalyzerReplayArchive","codeAnalyzerStoreLatest","codeAnalyzerClearLatest","codeAnalyzerResendLatest"].includes(message?.type)) {
     codeAnalyzerSync(message,sender).then(respond).catch(()=>respond({ok:false,error:"Local report sync failed"}));
     return true;
@@ -1570,7 +1583,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       };
     }
     if (message.type === "start") { await start(tabId); return { ok: true }; }
-    if (message.type === "stop") { await stop(tabId); return { ok: true }; }
+    if (message.type === "stop") { await disableAutoAnalysis(tabId); await stop(tabId); return { ok: true }; }
     if (message.type === "setWorkflowAnalysis") {
       if (typeof message.enabled !== "boolean") throw Error("Invalid workflow option.");
       const session = await getSession(tabId);
@@ -1615,6 +1628,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 function queueStop(tabId) {
+  void disableAutoAnalysis(tabId).catch(()=>{});
   operationQueue = operationQueue.then(() => stop(tabId)).catch(() => {});
 }
 chrome.tabs.onRemoved.addListener(queueStop);

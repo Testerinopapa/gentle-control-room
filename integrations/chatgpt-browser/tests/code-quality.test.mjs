@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-const panel=readFileSync(new URL("../extension/sidepanel.js",import.meta.url),"utf8");
+const panel=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8")+"\n"+readFileSync(new URL("../extension/sidepanel.js",import.meta.url),"utf8");
 const start=panel.indexOf("function formatActionableReport(raw, payload)"),end=panel.indexOf("async function analyzeWithCodex()",start);
 const {format,build}=new Function(panel.slice(start,end)+"\nreturn {format:formatActionableReport,build:buildCodeAnalyzerReport};")();
 const commit="owner/repo@"+"a".repeat(40),path="src/app.ts";

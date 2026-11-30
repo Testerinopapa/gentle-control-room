@@ -35,7 +35,7 @@ function setup(html, transport = fetch) {
       if (result.ok && !address.endsWith(".patch")) raw.set(address, await result.clone().json());
       return result;
     } });
-  ctx.importScripts = name => vm.runInContext(source(name), ctx);
+  ctx.importScripts = (...names) => names.forEach(name=>vm.runInContext(source(name),ctx));
   vm.runInContext(source("background.js"), ctx);
   vm.runInContext(source("codex-evidence.js"), ctx);
   return { requests, raw, storageAccesses: () => storageAccesses,
