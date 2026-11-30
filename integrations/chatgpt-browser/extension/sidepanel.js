@@ -586,6 +586,15 @@ function formatActionableReport(raw, payload) {
       new Set(c.issues.map(f=>f?.findingId)).size!==c.issues.length||c.issues.some(f=>!f||!frictionIds.has(f.findingId)||!str(f.description,180)))delete report.clientCopy;
     else report.clientCopy={version:1,summary:c.summary,tasks:c.tasks.map(t=>({taskId:t.taskId,title:t.title,objective:t.objective,changed:t.changed})),issues:c.issues.map(f=>({findingId:f.findingId,description:f.description}))};
   }
+  if(report.codeAssessment!==undefined){
+    const a=report.codeAssessment,dimensions=new Set(["correctness","maintainability","simplicity","security","compatibility","fit"]);
+    const validPatch=e=>e&&str(e.commit,200)&&/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/[A-Za-z0-9_.-]{1,100}@[a-fA-F0-9]{40}$/.test(e.commit)&&![".",".."].includes(e.commit.split("@")[0].split("/")[1])&&str(e.path,300)&&Object.hasOwn(payload.commits||{},e.commit)&&payload.commits[e.commit].files?.some(f=>f.path===e.path&&typeof f.patch==="string"&&f.patch.trim().length>0);
+    if(!a||a.version!==1||!Array.isArray(a.criteria)||a.criteria.length!==6||
+      new Set(a.criteria.map(c=>c?.dimension)).size!==6||a.criteria.some(c=>!c||!dimensions.has(c.dimension)||
+       !["strong","mixed","weak","unassessed"].includes(c.rating)||!str(c.reason,500)||!Array.isArray(c.evidence)||c.evidence.length>6||
+       (c.rating!=="unassessed"&&!c.evidence.length)||!c.evidence.every(validPatch)))delete report.codeAssessment;
+    else report.codeAssessment={version:1,criteria:a.criteria.map(c=>({dimension:c.dimension,rating:c.rating,reason:c.reason,evidence:c.evidence.map(e=>({commit:e.commit,path:e.path}))}))};
+  }
   const blocks = ["DEVELOPMENT IMPROVEMENTS", report.summary, "FINDINGS"];
   if (!report.findings.length) blocks.push("Not enough evidence for a reliable finding.");
   for (const f of report.findings) {
@@ -768,9 +777,12 @@ function attachGitHubVerification(report, records) {
 }
 function buildCodeAnalyzerReport(report, now = new Date()) {
   const refs = list => list.map(ref => Object.hasOwn(ref,"turn") ? {turn:ref.turn} : {commit:ref.commit,path:ref.path});
+  const observedFiles=new Set([...(report.tasks||[]),...report.findings].flatMap(t=>t.evidence.filter(e=>Object.hasOwn(e,"commit")).map(e=>JSON.stringify([e.commit,e.path]))));
+  const codeAssessment=report.codeAssessment?{version:1,criteria:report.codeAssessment.criteria.map(c=>c.evidence.some(e=>!observedFiles.has(JSON.stringify([e.commit,e.path])))?{dimension:c.dimension,rating:"unassessed",reason:"Supporting changes were not retained in the exported report.",evidence:[]}:c)}:undefined;
   const data = {
     schema:"codeanalyzer.work-report.v1", source:"gentle-control-room", createdAt:now.toISOString(),
     summary:report.summary,
+    ...(codeAssessment?{codeAssessment}:{}),
     ...(report.clientCopy?{clientCopy:report.clientCopy}:{}),
     // Reconciliation can remove or replace task IDs. Keep only still-valid references.
     ...(report.approachAssessment?.criteria.every(c=>c.taskIds.every(id=>(report.tasks||[]).some(t=>t.id===id))&&c.findingIds.every(id=>report.findings.some(f=>f.id===id)))?{approachAssessment:report.approachAssessment}:{}),
