@@ -2110,7 +2110,7 @@ test("single click validates real linked patches and calls Codex without separat
     assert.equal(p.messages[1].approved, true);
     assert.ok(p.messages[1].evidence.includes("src/feature.ts"));
     assert.match(p.doc.getElementById("codex-status").textContent,/Analysis complete/);
-    assert.deepEqual([...p.doc.querySelectorAll("button")].map(b=>b.id),["prepare-codex"]);
+    assert.deepEqual([...p.doc.querySelectorAll("button:not([hidden] *)")].map(b=>b.id),["prepare-codex"]);
   } finally { p.dom.window.close(); }
 });
 test("actionable report rejects fabricated evidence and malformed drafts", () => {

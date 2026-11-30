@@ -71,7 +71,7 @@ test("native progress frames do not resolve the running correction",async()=>{
 });
 
 test("diagnostics checks the installed native host without starting Codex or making changes",async()=>{
- const sent=[],ctx=vm.createContext({chrome:{runtime:{getManifest:()=>({version:"0.9.55"})},storage:{local:{get:async()=>({})}}},analysisRunning:null,requestNativeCodex:async(message)=>{sent.push(message.type);return {ok:true,remediationVersion:2,remediationProgressVersion:1};}});
+ const sent=[],ctx=vm.createContext({chrome:{runtime:{getManifest:()=>({version:"0.9.55"})},storage:{local:{get:async()=>({})}}},analysisRunning:null,requestNativeCodex:async(message)=>{sent.push(message.type);return {ok:true,remediationVersion:2,remediationProgressVersion:1,remediationPatchVersion:1};}});
  vm.runInContext(source,ctx);
  const result=await vm.runInContext("fixDiagnostics()",ctx);
  assert.equal(result.diagnostic.nativeReady,true);

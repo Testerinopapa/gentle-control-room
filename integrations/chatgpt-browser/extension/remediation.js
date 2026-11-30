@@ -16,7 +16,7 @@ async function fixDiagnostics(){
   const last=(await chrome.storage.local.get(FIX_LAST))[FIX_LAST]||null;
   try{
    const cap=await requestNativeCodex({type:"codex_capabilities",version:1},{},8000);
-   const ready=cap?.ok===true&&cap.remediationVersion===2&&cap.remediationProgressVersion===1;
+   const ready=cap?.ok===true&&cap.remediationVersion===2&&cap.remediationProgressVersion===1&&cap.remediationPatchVersion===1;
    return {ok:true,diagnostic:{extensionVersion:version,nativeReady:ready,nativeMessage:ready?"Native fix bridge connected.":"Native host is outdated. Reinstall it.",analysisBusy:Boolean(analysisRunning),last}};
   }catch(e){return {ok:true,diagnostic:{extensionVersion:version,nativeReady:false,nativeMessage:String(e?.message||"Native host unavailable.").slice(0,200),analysisBusy:Boolean(analysisRunning),last}};}
  })().finally(()=>{diagnosticRunning=null;});
@@ -126,7 +126,7 @@ async function runRemediation(message,sender){
  analysisRunning=job;
  try{
   const cap=await requestNativeCodex({type:"codex_capabilities",version:1},job,8000);
-  if(cap?.remediationVersion!==2||cap?.remediationProgressVersion!==1)return {ok:false,error:"Reinstall the updated Windows native host to enable live fix progress."};
+  if(cap?.remediationVersion!==2||cap?.remediationProgressVersion!==1||cap?.remediationPatchVersion!==1)return {ok:false,error:"Reinstall the updated Windows native host to enable large-file corrections."};
   if(message.type==="codeAnalyzerPrepareFix"){
    progress("evidence");
    const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
