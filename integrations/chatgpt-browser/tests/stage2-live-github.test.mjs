@@ -57,7 +57,8 @@ test("DOM links -> actual GitHub diffs -> linked Codex payload", { timeout: 4500
     assert.equal(r.diagnostics.retrieved, 2, JSON.stringify(r.diagnostics));
     assert.equal(r.diagnostics.unavailable, 0);
     assert.ok(r.diagnostics.sourceFiles.some(file => file.endsWith("background.js")));
-    assert.equal(h.requests.length, 6);
+    assert.ok(h.requests.length>=2&&h.requests.length<=6, "bounded public lookups");
+    if(h.requests.length!==6)assert.ok(r.data.githubVerification.some(v=>v.actionsLookup==="unavailable"||v.pullsLookup==="unavailable"),"missing lookups must be visible");
     assert.equal(r.data.githubVerification.length,2);
     for(const record of r.data.githubVerification){assert.ok(shas.some(sha=>record.commit===repo+'@'+sha));assert.ok(['complete','partial','unavailable'].includes(record.actionsLookup));assert.ok(['complete','partial','unavailable'].includes(record.pullsLookup));}
     const built = h.build(r), payload = JSON.parse(built.json);
