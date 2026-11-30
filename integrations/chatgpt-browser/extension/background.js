@@ -1348,7 +1348,7 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (["codeAnalyzerPrepareFix","codeAnalyzerPublishFix","codeAnalyzerReadFix"].includes(message?.type)) {
+  if (["codeAnalyzerPrepareFix","codeAnalyzerPushMain","codeAnalyzerReadFix"].includes(message?.type)) {
     handleRemediation(message,sender).then(respond).catch(()=>respond({ok:false,error:"Correction request failed."}));return true;
   }
   if (["getAutoAnalyze","runCodexAnalysis"].includes(message?.type)) {

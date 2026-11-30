@@ -53,19 +53,20 @@
   globalThis.GcrCodeAnalyzerSync=Object.freeze({sync});
   // A page can request an archived observation only. Native confirmation is
   // the actual authorization; postMessage alone grants no write authority.
-  const fixTypes={prepare:"codeAnalyzerPrepareFix",publish:"codeAnalyzerPublishFix",read:"codeAnalyzerReadFix"};
+  const fixTypes={prepare:"codeAnalyzerPrepareFix",pushMain:"codeAnalyzerPushMain",read:"codeAnalyzerReadFix"};
   window.addEventListener("message",event=>{
     if(event.source!==window||event.origin!==ORIGIN||location.pathname!=="/dashboard"||event.data?.type!=="CODEANALYZER_FIX_REQUEST_V1")return;
     const data=event.data;
+    if(data.action==="publish"){window.postMessage({type:"CODEANALYZER_FIX_RESULT_V1",id:data.id,phase:"complete",result:{ok:false,error:"Update CodeAnalyzer to use Push to main."}},ORIGIN);return;}
     if(!Object.hasOwn(fixTypes,data.action)||typeof data.id!=="string"||!/^[a-f0-9-]{36}$/i.test(data.id)||typeof data.repository!=="string"||data.repository.length>140)return;
     const send=result=>window.postMessage({type:"CODEANALYZER_FIX_RESULT_V1",id:data.id,...result},ORIGIN);
     send({phase:"connected"});
     const message={type:fixTypes[data.action],repository:data.repository};
     if(data.action==="prepare")message.criteria=data.criteria;
-    if(data.action==="publish")message.jobId=data.jobId;
+    if(data.action==="pushMain")message.jobId=data.jobId;
     Promise.resolve().then(()=>chrome.runtime.sendMessage(message)).then(result=>send({phase:"complete",result})).catch(()=>send({phase:"complete",result:{ok:false,error:"Extension disconnected. Reload it and refresh the dashboard."}}));
   });
-  document.documentElement.setAttribute("data-codeanalyzer-remediation","v1");
+  document.documentElement.setAttribute("data-codeanalyzer-remediation","v2");
   function poll(){if(!document.hidden)void sync();}
   document.addEventListener("visibilitychange",poll);
   void sync();

@@ -50,9 +50,9 @@
 
 - [x] Offer Fix issue and batch correction actions on evidenced weak or mixed project criteria.
 - [x] Validate requests against the saved extension archive and require local Windows authorization; prepare isolated local Git branches from bounded current public source.
-- [x] Show the actual proposed diff and support explicitly approved branch publication and draft pull request creation without merging.
-- [ ] Verify the real signed-in Codex correction, GitHub CLI authentication, draft pull request creation and CI on a test project.
-- [ ] Verify a merged correction is automatically reassessed and update the displayed project quality without hiding failures.
+- [x] Show the actual proposed diff and support explicitly approved direct fast-forward push to main, with stale-head protection.
+- [ ] Verify the real signed-in Codex correction, GitHub CLI authentication, direct main push and CI on a test project.
+- [ ] Verify a pushed correction is automatically reassessed and update the displayed project quality without hiding failures.
 
 ## Execution order
 
@@ -62,7 +62,7 @@
 4. **P1 — Release hardening.** Exercise worker lifecycle, rate limits, native disconnects, failed saves, schema upgrades and duplicate delivery; document recovery through the one-button interface and normal extension management.
 5. **P2 — v1 release.** Record acceptance results, publish versioned installation/update instructions and keep the interface minimal.
 
-6. **P2 — Remediation acceptance.** Verify the separately approved local correction, draft PR, GitHub CI and post-merge reassessment before treating remediation as release-ready.
+6. **P2 — Remediation acceptance.** Verify the separately approved local correction, direct main push, GitHub CI and post-push reassessment before treating remediation as release-ready.
 
 ## Future / outside v1
 

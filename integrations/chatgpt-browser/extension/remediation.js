@@ -61,7 +61,7 @@ async function handleRemediation(message,sender){
  analysisRunning=job;
  try{
   const cap=await requestNativeCodex({type:"codex_capabilities",version:1},job);
-  if(cap?.remediationVersion!==1)return {ok:false,error:"Update and reinstall the Windows native host to enable corrections."};
+  if(cap?.remediationVersion!==2)return {ok:false,error:"Reinstall the updated Windows native host to enable direct main pushes."};
   if(message.type==="codeAnalyzerPrepareFix"){
    setFixProgress(project,"Checking saved issue evidence…");
    const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
@@ -72,16 +72,16 @@ async function handleRemediation(message,sender){
    if(result.ok&&result.status==="prepared")await saveFix(result);
    return result;
   }
-  if(message.type==="codeAnalyzerPublishFix"){
+  if(message.type==="codeAnalyzerPushMain"){
    const existing=(await fixJobs()).find(j=>j.jobId===message.jobId&&j.repository===project);
-   if(!existing||!["prepared","branch-pushed"].includes(existing.status))return {ok:false,error:"No matching prepared correction."};
-   setFixProgress(project,"Waiting for Windows approval / GitHub publication.");
-   const result=await requestNativeCodex({type:"codex_publish_fix",version:1,jobId:existing.jobId},job,600000);
+   if(!existing||existing.status!=="prepared")return {ok:false,error:"No matching prepared correction."};
+   setFixProgress(project,"Waiting for Windows approval / push to main.");
+   const result=await requestNativeCodex({type:"codex_push_main",version:1,jobId:existing.jobId},job,600000);
    if(result?.ok!==true)return {ok:false,error:String(result?.error||"Publishing failed.").slice(0,250)};
-   if(!["published","branch-pushed"].includes(result.status)||result.repository!==project||result.branch!==existing.branch||result.commit!==existing.commit||typeof result.url!=="string")throw Error("Invalid publishing receipt.");
+   if(result.status!=="pushed-main"||result.targetBranch!=="main"||result.repository!==project||result.branch!==existing.branch||result.commit!==existing.commit||typeof result.url!=="string")throw Error("Invalid main push receipt.");
    const u=new URL(result.url);
-   if(u.origin!=="https://github.com"||!u.pathname.toLowerCase().startsWith("/"+project+"/")||u.username||u.password)throw Error("Invalid GitHub review link.");
-   const updated={...existing,status:result.status,url:u.href};
+   if(u.origin!=="https://github.com"||u.pathname.toLowerCase()!=="/"+project+"/commit/"+existing.commit||u.username||u.password)throw Error("Invalid GitHub review link.");
+   const updated={...existing,status:"pushed-main",targetBranch:"main",url:u.href};
    await saveFix(updated);return updated;
   }
   return {ok:false,error:"Unsupported correction request."};

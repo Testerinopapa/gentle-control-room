@@ -55,7 +55,7 @@ internal static class RemediationBridge
 
   internal static bool IsRequest(string raw)
   {
-    try { using var d=JsonDocument.Parse(raw); return Str(d.RootElement,"type") is "codex_prepare_fix" or "codex_publish_fix"; }
+    try { using var d=JsonDocument.Parse(raw); return Str(d.RootElement,"type") is "codex_prepare_fix" or "codex_publish_fix" or "codex_push_main"; }
     catch { return false; }
   }
   private static Request? ParsePrepare(JsonElement root)
@@ -86,9 +86,9 @@ internal static class RemediationBridge
        issues.SelectMany(x=>x.evidence).Select(x=>x.path).Distinct(StringComparer.Ordinal).Count()>MaxFiles)return null;
     return new Request(repo!.ToLowerInvariant(),issues.ToArray());
   }
-  private static string? ParsePublish(JsonElement root)
+  private static string? ParsePushMain(JsonElement root)
   {
-    if(!Exact(root,"type","version","jobId")||Str(root,"type")!="codex_publish_fix"||
+    if(!Exact(root,"type","version","jobId")||Str(root,"type")!="codex_push_main"||
        !root.GetProperty("version").TryGetInt32(out var v)||v!=1)return null;
     var id=Str(root,"jobId");
     return Guid.TryParseExact(id,"D",out var parsed)&&id==parsed.ToString("D")?id:null;
@@ -169,7 +169,7 @@ internal static class RemediationBridge
       var head=(await CheckedGit(cwd,new[]{"rev-parse","HEAD"})).Trim();
       var remote=(await CheckedGit(cwd,new[]{"symbolic-ref","--short","refs/remotes/origin/HEAD"})).Trim();
       var baseBranch=remote.StartsWith("origin/",StringComparison.Ordinal)?remote[7..]:"";
-      if(!ShaPattern.IsMatch(head)||!SafeBranch(baseBranch))throw new IOException("Default branch could not be verified.");
+      if(!ShaPattern.IsMatch(head)||baseBranch!="main")throw new IOException("Direct corrections require the repository default branch to be main.");
       var sources=new List<SourceFile>();int size=0;
       foreach(var path in paths)
       {
@@ -248,41 +248,73 @@ internal static class RemediationBridge
       var head=(await CheckedGit(folder,new[]{"-c","user.name=CodeAnalyzer","-c","user.email=codeanalyzer@users.noreply.github.com","commit-tree",tree,"-m","Fixture"})).Trim();
       await CheckedGit(folder,new[]{"update-ref","refs/heads/main",head});
       var result=await PrepareCommit(folder,head,"codeanalyzer/fix-test",new List<SourceFile>{new(path,"100644",before)},new List<Replacement>{new(path,after)});
-      return result.preview.Contains("+const retries = 3;") &&
+      var preparedOk=result.preview.Contains("+const retries = 3;") &&
         (await CheckedGit(folder,new[]{"rev-parse","HEAD"})).Trim()==head &&
         (await CheckedGit(folder,new[]{"rev-parse","refs/heads/codeanalyzer/fix-test"})).Trim()==result.commit &&
         (await CheckedGit(folder,new[]{"rev-parse",result.commit+"^"})).Trim()==head &&
         (await CheckedGit(folder,new[]{"show",result.commit+":"+path}))==after &&
         !Directory.Exists(Path.Combine(folder,"src"));
+      if(!preparedOk||!ExactParent(await CheckedGit(folder,new[]{"rev-list","--parents","-n","1",result.commit}),result.commit,head))return false;
+      // Exercise the same exact-lease refspec against a disposable local bare remote.
+      var bare=Path.Combine(folder,"remote.git");
+      await CheckedGit(folder,new[]{"init","--bare","--template=","-b","main",bare});
+      var seed=await Git(folder,new[]{"-c","protocol.file.allow=always","push",bare,head+":refs/heads/main"});
+      if(seed.ExitCode!=0)return false;
+      var first=await Git(folder,new[]{"-c","protocol.file.allow=always"}.Concat(MainPushArgs(bare,head,result.commit)).ToArray());
+      if(first.ExitCode!=0)return false;
+      var sibling=(await CheckedGit(folder,new[]{"-c","user.name=CodeAnalyzer","-c","user.email=codeanalyzer@users.noreply.github.com","commit-tree",tree,"-p",head,"-m","Stale proposal"})).Trim();
+      var stale=await Git(folder,new[]{"-c","protocol.file.allow=always"}.Concat(MainPushArgs(bare,head,sibling)).ToArray());
+      return stale.ExitCode!=0&&(await CheckedGit(bare,new[]{"rev-parse","refs/heads/main"})).Trim()==result.commit;
     }
     catch{return false;}
     finally{try{Directory.Delete(folder,true);}catch{}}
   }
 
-  private static async Task<object> Publish(string id)
+  // Use an exact lease as a compare-and-swap, not to rewrite history.
+  // The candidate must have exactly one parent, the leased main HEAD.
+  // Therefore any allowed update is a single-commit fast-forward.
+  private static bool ExactParent(string parents,string commit,string head) =>
+    parents.Trim()==commit+" "+head;
+  private static string[] MainPushArgs(string remote,string head,string commit) =>
+    new[]{"push","--no-verify","--force-with-lease=refs/heads/main:"+head,remote,commit+":refs/heads/main"};
+
+  private static async Task<string> ReadMain(string cwd,string remote)
+  {
+    var result=await Git(cwd,new[]{"ls-remote","--exit-code",remote,"refs/heads/main"},publishing:true);
+    var match=Regex.Match(result.Output.Trim(),@"^([a-f0-9]{40})\s+refs/heads/main$");
+    if(result.ExitCode!=0||!match.Success)throw new IOException("Could not verify remote main. Check GitHub access and branch existence.");
+    return match.Groups[1].Value;
+  }
+  private static object Pushed(Receipt receipt) => new {
+    ok=true,status="pushed-main",repository=receipt.repository,branch=receipt.branch,commit=receipt.commit,
+    targetBranch="main",url="https://github.com/"+receipt.repository+"/commit/"+receipt.commit
+  };
+  private static async Task<object> PushMain(string id)
   {
     var folder=Path.Combine(Root,id);var cwd=Path.Combine(folder,"repo");
     var receipt=JsonSerializer.Deserialize<Receipt>(File.ReadAllText(Path.Combine(folder,"receipt.json")));
-    if(receipt is null||receipt.jobId!=id||!SafeRepo(receipt.repository)||!SafeBranch(receipt.@base)||receipt.branch!="codeanalyzer/fix-"+id||!ShaPattern.IsMatch(receipt.commit)||!ShaPattern.IsMatch(receipt.head))throw new IOException("Local correction receipt invalid.");
-    if(!Confirm($"Publish the proposed correction to {receipt.repository}?\n\nBranch: {receipt.branch}\nCommit: {receipt.commit}\n\nThis will use your GitHub CLI authentication to push only the new branch and create a draft pull request. GitHub workflows may run. Main will not be changed or merged."))return new{ok=false,error="Publishing cancelled."};
+    if(receipt is null||receipt.jobId!=id||!SafeRepo(receipt.repository)||receipt.@base!="main"||receipt.branch!="codeanalyzer/fix-"+id||!ShaPattern.IsMatch(receipt.commit)||!ShaPattern.IsMatch(receipt.head)||receipt.commit==receipt.head)
+      throw new IOException("Local correction receipt invalid or not prepared against main. Prepare a fresh fix.");
+    var destination="https://github.com/"+receipt.repository+".git";
     var actual=(await CheckedGit(cwd,new[]{"rev-parse","refs/heads/"+receipt.branch})).Trim();
-    var parent=(await CheckedGit(cwd,new[]{"rev-parse",receipt.commit+"^"})).Trim();
+    var parents=await CheckedGit(cwd,new[]{"rev-list","--parents","-n","1",receipt.commit});
     var remote=(await CheckedGit(cwd,new[]{"remote","get-url","origin"})).Trim();
-    if(actual!=receipt.commit||parent!=receipt.head||remote!="https://github.com/"+receipt.repository+".git")throw new IOException("Prepared branch or remote has changed.");
+    if(actual!=receipt.commit||!ExactParent(parents,receipt.commit,receipt.head)||remote!=destination)
+      throw new IOException("Prepared branch, parent or remote has changed. Prepare a fresh fix.");
     var auth=await Run("gh.exe",new[]{"auth","status","--hostname","github.com"},folder);
-    if(auth.ExitCode!=0)return new{ok=false,error="Sign in with 'gh auth login' before publishing."};
-    await CheckedGit(cwd,new[]{"push","--no-verify","origin","refs/heads/"+receipt.branch+":refs/heads/"+receipt.branch},publishing:true);
-    var existing=await Run("gh.exe",new[]{"pr","list","--repo",receipt.repository,"--head",receipt.branch,"--state","open","--json","url","--limit","1"},folder);
-    string? url=null;
-    if(existing.ExitCode==0){using var list=JsonDocument.Parse(existing.Output);if(list.RootElement.ValueKind==JsonValueKind.Array&&list.RootElement.GetArrayLength()>0)url=Str(list.RootElement[0],"url");}
-    if(url is null){
-      var pr=await Run("gh.exe",new[]{"pr","create","--repo",receipt.repository,"--base",receipt.@base,"--head",receipt.branch,"--draft","--title","CodeAnalyzer: proposed correction","--body","Prepared from a code quality observation. Review the diff and GitHub checks before merging. Local runtime tests were not executed."},folder);
-      if(pr.ExitCode==0)url=pr.Output.Trim();
-    }
-    var prefix="https://github.com/"+receipt.repository+"/pull/";
-    if(url is not null&&url.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(url[prefix.Length..],@"^\d+$"))
-      return new{ok=true,status="published",url,repository=receipt.repository,branch=receipt.branch,commit=receipt.commit};
-    return new{ok=true,status="branch-pushed",repository=receipt.repository,branch=receipt.branch,commit=receipt.commit,url="https://github.com/"+receipt.repository+"/compare/"+receipt.@base+"..."+receipt.branch};
+    if(auth.ExitCode!=0)return new{ok=false,error="Sign in with 'gh auth login' before pushing."};
+    var current=await ReadMain(cwd,destination);
+    if(current==receipt.commit)return Pushed(receipt); // Idempotent recovery after a lost response.
+    if(current!=receipt.head)return new{ok=false,error="Remote main changed since this correction was prepared. Prepare a fresh fix; nothing was pushed."};
+    if(!Confirm($"Push the proposed correction directly to {receipt.repository}/main?\n\nBase: {receipt.head}\nCommit: {receipt.commit}\n\nThis updates main immediately and may trigger deployments or GitHub Actions. Runtime tests have not run locally. No pull request will be created. Continue only after reviewing the diff."))return new{ok=false,error="Push cancelled."};
+    // Revalidate after the interactive dialog; the exact lease also closes
+    // the race between this check and GitHub accepting the update.
+    if(await ReadMain(cwd,destination)!=receipt.head)return new{ok=false,error="Remote main changed while awaiting approval. Prepare a fresh fix; nothing was pushed."};
+    var pushed=await Git(cwd,MainPushArgs(destination,receipt.head,receipt.commit),publishing:true);
+    var observed=await ReadMain(cwd,destination);
+    if(observed==receipt.commit)return Pushed(receipt);
+    if(pushed.ExitCode!=0)return new{ok=false,error=observed!=receipt.head?"Remote main changed. Prepare a fresh fix.":"GitHub rejected the push. Check write access and main branch protection."};
+    return new{ok=false,error="Git reported a push but the new main HEAD could not be confirmed. Inspect GitHub before retrying."};
   }
   internal static async Task<object> HandleAsync(string raw)
   {
@@ -291,7 +323,8 @@ internal static class RemediationBridge
       if(Str(doc.RootElement,"type")=="codex_prepare_fix"){
         var request=ParsePrepare(doc.RootElement);return request==null?new{ok=false,error="Invalid correction request."}:await Prepare(request);
       }
-      var id=ParsePublish(doc.RootElement);return id==null?new{ok=false,error="Invalid publishing request."}:await Publish(id);
+      if(Str(doc.RootElement,"type")=="codex_publish_fix")return new{ok=false,error="Pull request publishing is retired. Update CodeAnalyzer and the extension."};
+      var id=ParsePushMain(doc.RootElement);return id==null?new{ok=false,error="Invalid main push request."}:await PushMain(id);
     }
     catch(IOException e){return new{ok=false,error=e is FileNotFoundException or DirectoryNotFoundException?"Local correction workspace not found.":e.Message.Length<=200&&!e.Message.Contains(Root,StringComparison.OrdinalIgnoreCase)?e.Message:"Local correction failed."};}
     catch{return new{ok=false,error="Correction failed. Check Git, GitHub CLI (for publishing), and Codex availability."};}
