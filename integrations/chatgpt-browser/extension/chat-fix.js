@@ -47,7 +47,7 @@ async function stageChatFix(message,sender){
  }finally{chatFixBusy=false;}
 }
 function chatFixReviewSender(sender,id){
- return typeof id==="string"&&FIX_UUID.test(id)&&sender.frameId===0&&sender.url===chrome.runtime.getURL("chat-fix-review.html")+"#"+id;
+ return typeof id==="string"&&FIX_UUID.test(id)&&sender.frameId===0&&typeof sender.url==="string"&&sender.url.split("#")[0]===chrome.runtime.getURL("chat-fix-review.html")&&(!sender.url.includes("#")||sender.url.endsWith("#"+id));
 }
 // Executed in the isolated world, only in the explicitly selected conversation.
 function chatFixInPage(path,message,phase,token){
@@ -56,7 +56,7 @@ function chatFixInPage(path,message,phase,token){
  const visible=el=>el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0&&getComputedStyle(el).visibility==="visible";
  const read=el=>(el.value??el.innerText??"").trim();
  if(phase==="verify"){
-  const turns=[...document.querySelectorAll('[data-message-author-role="user"],article[data-turn="user"],[data-content-search-unit-key$=":user"]')];
+  const turns=[...document.querySelectorAll('[data-message-author-role="user"],article[data-turn="user"],[data-content-search-unit-key$=":user"],[data-markdown-text-tone="user-message"],[data-user-message-bubble]')];
   // Current UI variants may use different turn wrappers; require both the
   // unique order marker and repository/request prefix in a user turn.
   return {ok:true,delivered:turns.some(el=>read(el).includes("CodeAnalyzer correction request "+token))};

@@ -36,3 +36,13 @@ test("existing draft is protected and unique send is clicked once",()=>{
  assert.equal(chatFixInPage("https://chatgpt.com/c/abc","test","send","abc").clicked,true);
  assert.equal(clicks,1);
 });
+
+test("delivery checks a unique marker in a user bubble, not the composer or an assistant response",()=>{
+ ctx.location={origin:"https://chatgpt.com",pathname:"/c/abc"};
+ ctx.document={querySelectorAll:selector=>{
+  assert.match(selector,/data-user-message-bubble/);
+  return [{innerText:"CodeAnalyzer correction request abc Repository: https://github.com/owner/repo"}];
+ }};
+ assert.equal(chatFixInPage("https://chatgpt.com/c/abc","","verify","abc").delivered,true);
+ assert.equal(chatFixInPage("https://chatgpt.com/c/abc","","verify","other").delivered,false);
+});
