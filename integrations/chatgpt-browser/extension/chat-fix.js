@@ -1,7 +1,6 @@
 "use strict";
-// The dashboard can stage structured issue selections, never arbitrary messages.
-// Only a separate extension-owned review page can authorize submission.
-const CHAT_FIX_KEY="gcrChatFixPendingV1";
+// Only an explicit trusted dashboard click can authorize direct delivery.
+// Requests contain structured evidence selections, never arbitrary messages.
 let chatFixBusy=false;
 function chatFixUrl(raw){
  try{const u=new URL(raw);return ["https://chatgpt.com","https://chat.openai.com"].includes(u.origin)&&/^\/(?:g\/[^/]+\/)?c\/[a-zA-Z0-9-]+\/?$/.test(u.pathname)&&!u.username&&!u.password?u.origin+u.pathname.replace(/\/$/,""):null;}catch{return null;}
@@ -21,13 +20,24 @@ function chatFixPrompt(project,id,issues,job,includeDiff){
  if(prompt.length>60000)throw Error("Correction request is too large. Omit the diff or select fewer issues.");
  return prompt;
 }
+function chooseChatFixTarget(tabs,requestedUrl){
+ if(requestedUrl){
+  const url=chatFixUrl(requestedUrl);
+  if(!url)throw Error("Enter the URL of an existing ChatGPT conversation.");
+  const matches=tabs.filter(t=>t.url===url);
+  if(matches.length!==1)throw Error("Open exactly one tab for the specified conversation.");
+  return matches[0];
+ }
+ if(tabs.length!==1)throw Error(tabs.length?"Multiple ChatGPT conversations are open. Enter the destination chat URL.":"Open a ChatGPT conversation first.");
+ return tabs[0];
+}
 async function stageChatFix(message,sender){
  if(!codeAnalyzerSender(sender)||!validFixRepo(message.repository))throw Error("Invalid dashboard correction request.");
+ if(message.direct!==true||!FIX_UUID.test(message.requestId||""))throw Error("Update CodeAnalyzer and use its direct Send button.");
  if(chatFixBusy)throw Error("A ChatGPT correction is being processed.");
  chatFixBusy=true;
  try{
-  const old=(await chrome.storage.session.get(CHAT_FIX_KEY))[CHAT_FIX_KEY];
-  if(old&&old.status==="pending"&&old.expires>Date.now())throw Error("A correction review is already open. Finish or cancel it first.");
+  const target=chooseChatFixTarget(await chatFixTabs(),message.targetUrl);
   const project=message.repository;
   let issues=[],job=null;
   if(message.jobId){
@@ -38,16 +48,29 @@ async function stageChatFix(message,sender){
    const reports=(await readCodeAnalyzerArchive(latest)).map(e=>JSON.parse(e.raw));
    issues=await resolveFixIssues(project,message.criteria,reports);
   }
-  const id=crypto.randomUUID(),prompt=chatFixPrompt(project,id,issues,job,message.includeDiff===true);
-  const record={id,project,prompt,status:"pending",expires:Date.now()+300000};
-  await chrome.storage.session.set({[CHAT_FIX_KEY]:record});
-  try{await chrome.tabs.create({url:chrome.runtime.getURL("chat-fix-review.html")+"#"+id});}
-  catch{await chrome.storage.session.remove(CHAT_FIX_KEY);throw Error("Could not open the extension review page.");}
-  return {ok:true,status:"review-open",id};
+  const id=message.requestId,prompt=chatFixPrompt(project,id,issues,job,message.includeDiff===true);
+  const ledgerKey="gcrChatFixDeliveryLedgerV1";
+  const ledger=(await chrome.storage.session.get(ledgerKey))[ledgerKey];
+  const entries=Array.isArray(ledger)?ledger.filter(e=>e&&typeof e.id==="string"&&typeof e.key==="string"&&e.at>Date.now()-86400000):[];
+  const key=JSON.stringify([target.url,project,issues,job?.jobId||"",message.includeDiff===true]);
+  if(entries.some(e=>e.id===id||(e.key===key&&Date.now()-e.at<300000)))throw Error("This correction was recently submitted or attempted. Check the conversation before retrying.");
+  // Consume once before submission, including on worker restart or lost response.
+  await chrome.storage.session.set({[ledgerKey]:[{id,key,at:Date.now()},...entries].slice(0,40)});
+  const current=await chrome.tabs.get(target.id);
+  if(chatFixUrl(current.url)!==target.url)throw Error("Target conversation changed. Nothing sent.");
+  await chrome.tabs.update(target.id,{active:true});
+  async function inject(phase){
+   const result=await chrome.scripting.executeScript({target:{tabId:target.id},args:[target.url,prompt,phase,id],func:chatFixInPage});
+   return result[0]?.result;
+  }
+  const sent=await inject("submit");
+  if(!sent?.clicked)throw Error(sent?.error||"Submission unconfirmed. Check the target chat before retrying.");
+  for(let i=0;i<8;i++){
+   await new Promise(r=>setTimeout(r,750));
+   try{if((await inject("verify"))?.delivered)return {ok:true,status:"delivered",id,url:target.url};}catch{break;}
+  }
+  return {ok:true,status:"clicked-unconfirmed",id,url:target.url};
  }finally{chatFixBusy=false;}
-}
-function chatFixReviewSender(sender,id){
- return typeof id==="string"&&FIX_UUID.test(id)&&sender.frameId===0&&typeof sender.url==="string"&&sender.url.split("#")[0]===chrome.runtime.getURL("chat-fix-review.html")&&(!sender.url.includes("#")||sender.url.endsWith("#"+id));
 }
 // Executed in the isolated world, only in the explicitly selected conversation.
 async function chatFixInPage(path,message,phase,token){
@@ -93,37 +116,4 @@ async function chatFixInPage(path,message,phase,token){
   return {ok:true,clicked:true};
  }
  return {ok:false,error:lastReason+" Draft left in chat. Submit manually if it is correct; do not create a duplicate order."};
-}
-async function chatFixReview(message,sender){
- const id=message.id;
- if(!chatFixReviewSender(sender,id))throw Error("Review must be authorized in the extension page.");
- if(message.type==="chatFixReviewRead"){
-  const record=(await chrome.storage.session.get(CHAT_FIX_KEY))[CHAT_FIX_KEY];
-  if(record?.id!==id||record.status!=="pending"||record.expires<=Date.now())throw Error("Correction review expired or already used.");
-  return {ok:true,prompt:record.prompt,project:record.project,tabs:await chatFixTabs()};
- }
- if(chatFixBusy)throw Error("Correction processing. Do not retry.");
- chatFixBusy=true;
- try{
-  const record=(await chrome.storage.session.get(CHAT_FIX_KEY))[CHAT_FIX_KEY];
-  if(record?.id!==id||record.status!=="pending"||record.expires<=Date.now())throw Error("Correction review expired or already used.");
-  if(message.type==="chatFixReviewCancel"){await chrome.storage.session.remove(CHAT_FIX_KEY);return {ok:true,status:"cancelled"};}
-  const target=(await chatFixTabs()).find(t=>t.id===message.tabId&&t.url===message.url);
-  if(!target)throw Error("Selected conversation is no longer open.");
-  // Consume the order before inserting or clicking, preventing duplicate sends
-  // on double click, replay, lost responses, or worker restart.
-  await chrome.storage.session.set({[CHAT_FIX_KEY]:{...record,status:"consumed"}});
-  await chrome.tabs.update(target.id,{active:true});
-  async function inject(phase){
-   const result=await chrome.scripting.executeScript({target:{tabId:target.id},args:[target.url,record.prompt,phase,id],func:chatFixInPage});
-   return result[0]?.result;
-  }
-  const sent=await inject("submit");
-  if(!sent?.clicked)throw Error(sent?.error||"Submission unconfirmed. Check the target chat before retrying.");
-  for(let i=0;i<8;i++){
-   await new Promise(r=>setTimeout(r,750));
-   try{if((await inject("verify"))?.delivered)return {ok:true,status:"delivered",url:target.url};}catch{break;}
-  }
-  return {ok:true,status:"clicked-unconfirmed",url:target.url};
- }finally{chatFixBusy=false;}
 }

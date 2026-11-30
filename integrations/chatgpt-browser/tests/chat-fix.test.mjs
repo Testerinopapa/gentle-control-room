@@ -69,3 +69,14 @@ test("combined submission refuses a modified draft and never clicks",async()=>{
  const result=await chatFixInPage("https://chatgpt.com/c/abc","test order","submit","abc");
  assert.equal(result.ok,false);assert.match(result.error,/did not match/);
 });
+
+test("direct delivery selects only one explicit or uniquely open conversation",()=>{
+ const choose=vm.runInContext("chooseChatFixTarget",ctx);
+ const a={id:1,url:"https://chatgpt.com/c/abc"},b={id:2,url:"https://chatgpt.com/c/def"};
+ assert.equal(choose([a],""),a);
+ assert.equal(choose([a,b],b.url),b);
+ assert.throws(()=>choose([a,b],""),/Multiple/);
+ assert.throws(()=>choose([],a.url),/exactly one/);
+ assert.throws(()=>choose([a],b.url),/exactly one/);
+ assert.throws(()=>choose([a,{...a,id:3}],a.url),/exactly one/);
+});

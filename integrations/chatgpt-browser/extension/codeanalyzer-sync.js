@@ -54,21 +54,40 @@
   // A page can request an archived observation only. Native confirmation is
   // the actual authorization; postMessage alone grants no write authority.
   const fixTypes={prepare:"codeAnalyzerPrepareFix",pushMain:"codeAnalyzerPushMain",read:"codeAnalyzerReadFix",diagnose:"codeAnalyzerFixDiagnostics",chat:"codeAnalyzerStageChatFix"};
+  // The click is observed in the isolated world. A synthetic click or
+  // standalone page postMessage cannot authorize a correction submission.
+  let directApproval=null;
+  document.addEventListener("click",event=>{
+    if(!event.isTrusted||location.pathname!=="/dashboard")return;
+    const button=event.target?.closest?.('button[data-codeanalyzer-direct-send]');
+    if(!button||button.disabled||button.getAttribute("aria-disabled")==="true")return;
+    try{
+      const raw=button.getAttribute("data-codeanalyzer-direct-send");
+      if(!raw||raw.length>32000)return;
+      const scope=JSON.parse(raw);
+      directApproval={scope:JSON.stringify(scope),until:Date.now()+2000};
+    }catch{}
+  },true);
   window.addEventListener("message",event=>{
     if(event.source!==window||event.origin!==ORIGIN||location.pathname!=="/dashboard"||event.data?.type!=="CODEANALYZER_FIX_REQUEST_V1")return;
     const data=event.data;
     if(data.action==="publish"){window.postMessage({type:"CODEANALYZER_FIX_RESULT_V1",id:data.id,phase:"complete",result:{ok:false,error:"Update CodeAnalyzer to use Push to main."}},ORIGIN);return;}
     if(!Object.hasOwn(fixTypes,data.action)||typeof data.id!=="string"||!/^[a-f0-9-]{36}$/i.test(data.id)||typeof data.repository!=="string"||data.repository.length>140)return;
     const send=result=>window.postMessage({type:"CODEANALYZER_FIX_RESULT_V1",id:data.id,...result},ORIGIN);
+    if(data.action==="chat"){
+      const approval=directApproval;directApproval=null;
+      const scope=JSON.stringify({repository:data.repository,criteria:data.criteria,jobId:data.jobId,includeDiff:data.includeDiff===true,targetUrl:data.targetUrl||""});
+      if(!approval||approval.until<Date.now()||approval.scope!==scope){send({phase:"complete",result:{ok:false,error:"Use the explicit Send directly to ChatGPT button to authorize delivery."}});return;}
+    }
     send({phase:"connected"});
     const message={type:fixTypes[data.action],repository:data.repository};
     if(data.action==="prepare")message.criteria=data.criteria;
     if(data.action==="pushMain")message.jobId=data.jobId;
-    if(data.action==="chat"){message.criteria=data.criteria;message.jobId=data.jobId;message.includeDiff=data.includeDiff===true;}
+    if(data.action==="chat"){message.criteria=data.criteria;message.jobId=data.jobId;message.includeDiff=data.includeDiff===true;message.targetUrl=data.targetUrl||"";message.direct=true;message.requestId=data.id;}
     Promise.resolve().then(()=>chrome.runtime.sendMessage(message)).then(result=>send({phase:"complete",result})).catch(()=>send({phase:"complete",result:{ok:false,error:"Extension disconnected. Reload it and refresh the dashboard."}}));
   });
   document.documentElement.setAttribute("data-codeanalyzer-remediation","v2");
-  document.documentElement.setAttribute("data-codeanalyzer-chat-fix","v1");
+  document.documentElement.setAttribute("data-codeanalyzer-chat-fix","v2");
   document.documentElement.setAttribute("data-codeanalyzer-extension-version",chrome.runtime.getManifest?.()?.version||"unknown");
   function poll(){if(!document.hidden)void sync();}
   document.addEventListener("visibilitychange",poll);

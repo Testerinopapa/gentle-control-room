@@ -1348,8 +1348,8 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if(message?.type==="codeAnalyzerStageChatFix"||["chatFixReviewRead","chatFixReviewSend","chatFixReviewCancel"].includes(message?.type)){
-    (message.type==="codeAnalyzerStageChatFix"?stageChatFix(message,sender):chatFixReview(message,sender)).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"ChatGPT handoff failed.").slice(0,300)}));return true;
+  if(message?.type==="codeAnalyzerStageChatFix"){
+    stageChatFix(message,sender).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"ChatGPT handoff failed.").slice(0,300)}));return true;
   }
   if(message?.type==="sidepanelFixDiagnostics"){
     if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html")){respond({ok:false});return false;}

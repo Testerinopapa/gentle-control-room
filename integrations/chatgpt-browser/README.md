@@ -879,3 +879,6 @@ Reinstall the native host and reload the extension. Preparation accepts up to 15
 
 ### ChatGPT correction handoff (0.9.58)
 From the dashboard's Send fix to ChatGPT dialog, open the extension review page. Choose an existing ChatGPT conversation and explicitly approve its exact prompt. The extension validates historical evidence or the saved local correction; it does not accept arbitrary dashboard messages. It uses the visible composer and Send button, preserves existing drafts, consumes each request once, and distinguishes a confirmed user message from an unconfirmed click. No native host is needed. ChatGPT executes any subsequent repository work separately. The manual copy option remains available.
+
+### Direct ChatGPT delivery (0.9.61)
+The dashboard's explicit Send directly to ChatGPT click now authorizes the structured correction without a separate review tab. The isolated content script requires a trusted click with the matching request scope. One open conversation is selected automatically; enter its exact URL if multiple chats are open. Existing drafts are preserved, and a session ledger suppresses replay and repeated identical submissions for five minutes. No native host changes.
