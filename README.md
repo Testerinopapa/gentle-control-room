@@ -30,3 +30,7 @@ Coding-work analysis (native Windows):
 ### Approved code-change tracking
 
 See [code-change tracking](docs/code-change-tracking.md) for repository consent, the local diff viewer, optional user-invoked result recording, and explicitly approved DeepSeek payloads. Tracking is off by default.
+
+## Gentle Control Room / CodeAnalyzer roadmap
+
+The current standalone browser coding-analysis release scope, priorities and acceptance checklist are tracked in [the v1 roadmap](.codeanalyzer/scope.md). The legacy alert application is outside this scope.
