@@ -120,10 +120,10 @@ test("recording remains standalone while approved Codex analysis has optional na
   assert.ok(manifest.host_permissions.includes("https://api.github.com/*"));
   assert.ok(manifest.host_permissions.includes("https://chatgpt.com/*"));
   assert.ok(!background.includes("sendNativeMessage"));
-  assert.ok(markup.includes('id="export-evidence"'));
-  assert.ok(markup.includes('id="clear-evidence"'));
+  assert.ok(markup.includes('id="prepare-codex"'));
+  assert.ok(!markup.includes('id="clear-evidence"'));
   assert.ok(!markup.includes("Windows connection"));
-  assert.ok(panel.includes('type: "exportEvidence"'));
+  assert.ok(!markup.includes('id="export-evidence"'));
   assert.ok(!markup.includes('id="coding-toggle"'));
   assert.ok(!markup.includes('id="workflow-toggle"'));
   assert.ok(!panel.includes("toggleCodingTag"));
@@ -1032,9 +1032,7 @@ test("plain-text and delayed href capture excludes user links and stops on navig
 });
 
 test("sidepanel manual commit fallback requires active workflow consent and strict GitHub URL", async () => {
-  assert.ok(markup.includes('id="commit-url"'));
-  assert.ok(markup.includes('id="import-commit"'));
-  assert.ok(panel.includes('type: "importCommitUrl"'));
+  assert.ok(!markup.includes('id="commit-url"'));
   const h = harness();
   const request = { type: "importCommitUrl", tabId: 9, url: COMMIT };
   assert.equal((await h.send(request)).ok, false);
@@ -2021,45 +2019,17 @@ test('test-file patterns require changed test source, not deletion or prompt lab
   assert.ok(!codePatterns(data).some(p => p.type === 'test_file_changes'));
 });
 
-test("side panel keeps only Start, Download, and Analyze visible by default", async () => {
-  const dom = new JSDOM(markup);
-  const doc = dom.window.document;
-  const visibleButtons = () => [...doc.querySelectorAll("main button")]
-    .filter(el => !el.hidden && !el.closest("[hidden]") &&
-      !el.closest("details:not([open])")).map(el => el.id);
-  assert.deepEqual(visibleButtons(), [
-    "start", "download-browser-conversation", "prepare-codex"
-  ]);
-  assert.equal(doc.querySelectorAll("button#analyze-codex").length, 0,
-    "only one coding analysis action exists");
-  assert.match(doc.getElementById("prepare-codex").textContent, /Analyze coding activity/);
-  const advanced = doc.getElementById("advanced-options");
-  assert.equal(advanced.open, false);
-  const codingTools = doc.getElementById("coding-data-options");
-  assert.equal(codingTools.open, false);
-  for (const id of ["import-commit", "export-evidence", "clear-evidence", "clear-codeanalyzer-report"])
-    assert.ok(codingTools.contains(doc.getElementById(id)), "advanced coding controls stay accessible");
-  for (const id of ["capture-browser-conversation", "delete-browser-conversation",
-    "download-history-summary", "import-commit", "export-evidence", "clear-evidence"])
-    assert.ok(advanced.contains(doc.getElementById(id)),
-      id + " must stay accessible under Advanced options");
-  const h = harness(); await enable(h);
-  let tabActivated;
-  vm.runInNewContext(panel, { document: doc, Option: dom.window.Option, Date,
-    setInterval() {}, chrome: { runtime: { sendMessage: h.send }, tabs: {
-      query: async () => [{ id: 9 }],
-      onActivated: { addListener(fn) { tabActivated = fn; } },
-      onUpdated: { addListener() {} }
-    } } });
-  for (let i = 0; i < 8; i++) await tick();
-  tabActivated();
-  for (let i = 0; i < 8; i++) await tick();
-  assert.equal(doc.getElementById("start").hidden, true);
-  assert.equal(doc.getElementById("stop").hidden, false);
-  assert.deepEqual(visibleButtons(), [
-    "stop", "download-browser-conversation", "prepare-codex"
-  ]);
-  dom.window.close();
+test("side panel exposes only Analyze, without toggles or hidden controls",async()=>{
+ const dom=new JSDOM(markup);
+ try{
+ const doc=dom.window.document;
+ assert.deepEqual([...doc.querySelectorAll("button")].map(el=>el.id),["prepare-codex"]);
+ assert.equal(doc.querySelectorAll("input,select,details,a").length,0);
+ assert.match(doc.body.textContent,/Automatic analysis on/);
+ vm.runInNewContext(panelSource,{document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:true,enabled:true,running:false,status:"Waiting for coding activity."})},tabs:{query:async()=>[{id:9,url:"https://chatgpt.com/c/test"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ await tick();assert.equal(doc.getElementById("prepare-codex").disabled,false);
+ assert.equal(doc.getElementById("codex-status").textContent,"Waiting for coding activity.");
+ }finally{dom.window.close();}
 });
 
 test("Codex bridge errors identify old host responses rather than generic failure", () => {
@@ -2138,15 +2108,8 @@ test("single click validates real linked patches and calls Codex without separat
     assert.equal(p.messages[1].type, "codex_analyze");
     assert.equal(p.messages[1].approved, true);
     assert.ok(p.messages[1].evidence.includes("src/feature.ts"));
-    assert.match(p.doc.getElementById("codex-output").textContent, /Run the relevant test before reporting success/);
-    assert.match(p.doc.getElementById("codex-output").textContent, /Preventative measures/);
-    assert.equal(p.doc.querySelectorAll("#codex-output .asset-card").length, 1);
-    assert.equal(p.doc.querySelector("#codex-output .asset-card details").open, false);
-    assert.equal(p.doc.querySelector("#codex-output .improvement-section").open,false);
-    assert.match(p.doc.getElementById("codex-status").textContent, /analysis complete/);
-    assert.equal([...p.doc.querySelectorAll("button")].some(b=>b.textContent==="Send to open CodeAnalyzer tab"),false);
-    assert.equal([...p.doc.querySelectorAll("button")].find(b=>b.textContent==="Download CodeAnalyzer report (.json)").disabled,false);
-    assert.equal(p.doc.querySelector("#codex-output input[type=checkbox]"),null);
+    assert.match(p.doc.getElementById("codex-status").textContent,/Analysis complete/);
+    assert.deepEqual([...p.doc.querySelectorAll("button")].map(b=>b.id),["prepare-codex"]);
   } finally { p.dom.window.close(); }
 });
 test("actionable report rejects fabricated evidence and malformed drafts", () => {
@@ -2166,43 +2129,6 @@ test("actionable report rejects fabricated evidence and malformed drafts", () =>
   good.findings[0].evidence = [{ turn: 1 }];
   good.actions[0].findingId = "missing";
   assert.throws(() => format(JSON.stringify(good), payload), /failed validation/);
-});
-test("improvement cards group assets and copy/download exact content only on click", async () => {
-  const start = panel.indexOf("function assetDownloadName(action) {");
-  const end = panel.indexOf("function offerCodeAnalyzerReport(",start);
-  const { render, filename } = new Function(panel.slice(start, end) +
-    "\nreturn { render: renderImprovementAssets, filename: assetDownloadName };")();
-  const dom = new JSDOM("<div id='out'></div>");
-  try {
-    const out = dom.window.document.getElementById("out");
-    const content = "<script>doNotExecute()</script>\nprint('draft')";
-    const actions = [
-      ["script", "tools/check.py"], ["skill", "skills/check/SKILL.md"],
-      ["test", "tests/check.test.mjs"], ["prompt", "Next prompt"]
-    ].map(([kind, destination]) => ({ findingId: "F1", kind, priority: "high",
-      title: kind, destination, content, validation: "Check manually" }));
-    const report = { summary: "Improve workflow", limitations: ["Limited evidence"], actions,
-      findings: [{ id: "F1", kind: "friction", title: "Gap", observation: "Repeated work",
-        hypothesis: "Unknown", impact: "Rework", evidence: [{ turn: 1 }] }] };
-    const copies = [], downloads = [];
-    render(out, { report, count: actions.length }, { copy: value => copies.push(value),
-      download: (name, value) => downloads.push({ name, value }) });
-    assert.deepEqual([...out.querySelectorAll("h4")].map(el => el.textContent),
-      ["Automations (1)", "Reusable skills (1)", "Preventative measures (1)", "Better prompts (1)"]);
-    assert.equal(out.querySelectorAll(".asset-card").length, 4);
-    assert.equal(out.querySelectorAll("script").length, 0);
-    assert.equal(out.querySelectorAll("details[open]").length, 0);
-    assert.equal(copies.length + downloads.length, 0);
-    out.querySelector('button[aria-label="Copy script"]').click();
-    out.querySelector('button[aria-label="Download script"]').click();
-    await tick();
-    assert.deepEqual(copies, [content]);
-    assert.deepEqual(downloads, [{ name: "check-draft.py", value: content }]);
-    assert.equal(filename({ kind: "skill", title: "Skill", destination: "skills/demo/SKILL.md" }), "SKILL-draft.md");
-    assert.equal(filename({ kind: "script", title: "Run", destination: "../CON.ps1" }), "improvement-draft.ps1");
-    assert.equal(filename({ kind: "script", title: "Run", destination: "page.html" }), "page-draft.html.txt");
-    assert.equal(filename({ kind: "script", title: "Run", destination: "bad.exe" }), "run-draft.txt");
-  } finally { dom.window.close(); }
 });
 test("actionable report rejects commit references and files in the wrong commit", () => {
   const start = panel.indexOf("function formatActionableReport(raw, payload) {");
@@ -2247,27 +2173,10 @@ test("legacy native host rejection never receives coding evidence", async () => 
   } finally { p.dom.window.close(); }
 });
 
-test('existing Evidence panel shows patch pattern task counts and supporting commit links', async () => {
-  const h = harness();
-  h.local.set('gcrEvidenceV1', patchEvidence());
-  const state = await h.send({ type: 'getState', tabId: 9 });
-  assert.ok(state.patterns.some(p => p.type === 'error_handling_additions'));
-  const dom = new JSDOM(markup);
-  vm.runInNewContext(panel, { document: dom.window.document, Option: dom.window.Option, Date,
-    setInterval() {}, chrome: { runtime: { sendMessage: h.send }, tabs: {
-      query: async () => [{ id: 9 }], onActivated: { addListener() {} }, onUpdated: { addListener() {} }
-    } } });
-  for (let i = 0; i < 5; i++) await tick();
-  const list = dom.window.document.getElementById('code-patterns');
-  const summaryNode = dom.window.document.getElementById('history-summary');
-  const summaryDownload = dom.window.document.getElementById('download-history-summary');
-  assert.ok(summaryNode.textContent.includes('coding-related request'));
-  assert.equal(summaryDownload.disabled, false);
-  assert.match(list.textContent, /Test files added or modified across tasks/);
-  assert.match(list.textContent, /2 tasks/);
-  assert.ok([...list.querySelectorAll('a')].every(a => /^https:\/\/github.com\/example\/project\/commit\/[12]{40}$/.test(a.href)));
-  assert.ok(list.querySelectorAll('a').length >= 6);
-  dom.window.close();
+test("backend evidence patterns remain available after sidebar simplification",async()=>{
+ const h=harness();h.local.set("gcrEvidenceV1",patchEvidence());
+ const state=await h.send({type:"getState",tabId:9});
+ assert.ok(state.patterns.some(p=>p.type==="error_handling_additions"));
 });
 
 test('patch patterns exclude unattributed evidence and the same SHA mirrored across repositories', () => {

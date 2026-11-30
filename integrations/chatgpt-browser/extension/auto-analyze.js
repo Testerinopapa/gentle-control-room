@@ -1,8 +1,10 @@
 "use strict";
-// One approved conversation at a time per tab. Session storage stores only
-// consent, fingerprints and status, not raw chat or patch text.
+// Automatic while the extension is enabled. Only named ChatGPT conversations
+// with explicit assistant commit links are eligible. No transcript is stored here.
 const AUTO_PREFIX="gcrAutoAnalyze:";
 const AUTO_ALARM="gcr-auto-analyze-v1";
+const AUTO_HISTORY="gcrAutoProcessedV2";
+const autoChatUrl=url=>{try{const u=new URL(url);return eligible(url)&&/^\/(?:g\/[^/]+\/)?c\/[^/]+\/?$/.test(u.pathname)?u.origin+u.pathname.replace(/\/$/,""):null;}catch{return null;}};
 const AUTO_SETTLE=60_000, AUTO_RETRY=5*60_000, AUTO_MAX_ATTEMPTS=2;
 const AUTO_HOST="org.gentlecontrolroom.chatgpt";
 let analysisRunning=null,autoPolling=false,autoStateQueue=Promise.resolve();
@@ -10,13 +12,46 @@ const autoMutate=work=>{const result=autoStateQueue.then(work);autoStateQueue=re
 const autoKey=tabId=>AUTO_PREFIX+tabId;
 const autoGet=async tabId=>(await chrome.storage.session.get(autoKey(tabId)))[autoKey(tabId)]||null;
 const autoPut=(tabId,state)=>chrome.storage.session.set({[autoKey(tabId)]:state});
+async function autoDigest(value){
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
+}
+async function autoHistory(){
+  const data=(await chrome.storage.local.get(AUTO_HISTORY))[AUTO_HISTORY];
+  return Array.isArray(data)?data.filter(e=>typeof e?.id==="string"&&Array.isArray(e.seen)).slice(-100):[];
+}
+async function rememberAuto(state,patch){
+  return autoMutate(async()=>{
+    const records=await autoHistory();
+    const previous=records.find(e=>e.id===state.historyId)||{id:state.historyId,seen:[]};
+    const entry={...previous,...patch,id:state.historyId};
+    if(patch.seen)entry.seen=[...new Set([...previous.seen,...patch.seen])].slice(-500);
+    await chrome.storage.local.set({[AUTO_HISTORY]:[...records.filter(e=>e.id!==entry.id),entry].slice(-100)});
+    return entry;
+  });
+}
+async function ensureAutoTab(tab){
+  const url=autoChatUrl(tab?.url);
+  if(!url||!Number.isInteger(tab.id))return null;
+  const existing=await autoGet(tab.id);
+  if(existing?.url===url&&existing.historyId)return existing;
+  const historyId=await autoDigest(url);
+  return autoMutate(async()=>{
+    const current=await autoGet(tab.id);
+    if(current?.url===url&&current.historyId)return current;
+    const stored=(await autoHistory()).find(e=>e.id===historyId);
+    const next={token:crypto.randomUUID(),url,historyId,seen:stored?.seen||[],batch:stored?.batch||null,attempts:stored?.attempts||0,retryAt:stored?.retryAt||0,candidate:null,since:0,status:"Automatic analysis on · waiting for coding activity."};
+    await autoPut(tab.id,next);
+    return next;
+  });
+}
 async function disableAutoAnalysis(tabId){
   if(analysisRunning?.automatic&&analysisRunning.tabId===tabId){analysisRunning.cancelled=true;analysisRunning.cancel?.();}
   await autoMutate(()=>chrome.storage.session.remove(autoKey(tabId)));
 }
 async function approvedTab(tabId,url,token){
   const tab=await chrome.tabs.get(tabId).catch(()=>null);
-  if(!tab||!eligible(tab.url)||tab.url!==url)return false;
+  if(!tab||!eligible(tab.url)||(token?autoChatUrl(tab.url)!==url:tab.url!==url))return false;
   if(token){const state=await autoGet(tabId);return state?.token===token;}
   return true;
 }
@@ -34,8 +69,7 @@ async function probeAutoTab(tabId){
 async function autoFingerprint(snapshot,keys){
   const last=snapshot.messages.at(-1);
   const raw=JSON.stringify([last.key,last.text,keys]);
-  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
-  return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
+  return autoDigest(raw);
 }
 function requestNativeCodex(message,job){
   return new Promise((resolve,reject)=>{
@@ -102,34 +136,29 @@ async function handleAutoAnalysisMessage(message){
   const tabId=message.tabId;
   if(!Number.isInteger(tabId))throw Error("Select a ChatGPT conversation.");
   const tab=await chrome.tabs.get(tabId);
-  const allowed=eligible(tab.url);
+  const allowed=eligible(tab.url),url=autoChatUrl(tab.url);
   if(message.type==="getAutoAnalyze"){
     const state=await autoGet(tabId);
-    return {ok:true,allowed,enabled:allowed&&state?.url===tab.url,running:Boolean(analysisRunning),status:state?.url===tab.url?state.status:"Off · enable for this conversation."};
-  }
-  if(message.type==="setAutoAnalyze"){
-    if(typeof message.enabled!=="boolean")throw Error("Invalid setting.");
-    if(!message.enabled){await disableAutoAnalysis(tabId);return {ok:true};}
-    if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed. Enable automatic analysis on the intended chat.");
-    // No recording, network retrieval or Codex call happens before this
-    // explicitly labeled opt-in. Do not silently re-enable after navigation.
-    await autoMutate(async()=>{const current=await autoGet(tabId);if(current?.url===tab.url)return;await autoPut(tabId,{token:crypto.randomUUID(),url:tab.url,status:"Waiting for a completed reply with new commit evidence.",seen:[],candidate:null,since:0,attempts:0,retryAt:0});});
-    await chrome.alarms.create(AUTO_ALARM,{periodInMinutes:1});
-    return {ok:true};
+    return {ok:true,allowed,enabled:Boolean(url),running:Boolean(analysisRunning),status:state?.url===url?state.status:url?"Automatic analysis on · waiting for coding activity.":"Open a ChatGPT conversation."};
   }
   if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed.");
-  const state=await autoGet(tabId);
+  const state=await ensureAutoTab(tab);
   const result=await runBackgroundAnalysis(tabId,tab.url);
-  if(state?.url===tab.url)await autoPatchState(tabId,state.token,{seen:[...new Set([...state.seen,...result.analyzed,...result.observed])].slice(-500),status:"Latest report saved.",candidate:null,attempts:0,retryAt:0});
+  if(state){
+    const saved=await rememberAuto(state,{seen:[...result.analyzed,...result.observed],batch:null,attempts:0,retryAt:0});
+    await autoPatchState(tabId,state.token,{seen:saved.seen,status:"Latest report saved.",candidate:null,batch:null,attempts:0,retryAt:0});
+  }
   return result;
 }
 async function pollAutoAnalysis(){
   if(autoPolling||analysisRunning)return;
   autoPolling=true;
   try{
-    const all=await chrome.storage.session.get(null);
-    const entries=Object.entries(all).filter(([k])=>k.startsWith(AUTO_PREFIX));
-    if(!entries.length){await chrome.alarms.clear(AUTO_ALARM);return;}
+    const tabs=await chrome.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
+    const unique=new Map();
+    for(const tab of tabs){const url=autoChatUrl(tab.url);if(url&&(!unique.has(url)||tab.active))unique.set(url,tab);}
+    const entries=[];
+    for(const tab of unique.values()){const state=await ensureAutoTab(tab);if(state)entries.push([autoKey(tab.id),state]);}
     for(const [key,state] of entries){
       if(analysisRunning)break;
       const tabId=Number(key.slice(AUTO_PREFIX.length)),token=state.token;
@@ -144,16 +173,19 @@ async function pollAutoAnalysis(){
           await autoPatchState(tabId,token,{candidate:null,since:0,attempts:0,retryAt:0,status:keys.length?"Up to date · waiting for new commits.":"Waiting for new commit links."});continue;
         }
         const fingerprint=await autoFingerprint(snapshot,keys);
-        const batch=JSON.stringify(fresh.sort());
+        const batch=await autoDigest(JSON.stringify(fresh.sort()));
         if(state.candidate!==fingerprint){
           await autoPatchState(tabId,token,{candidate:fingerprint,since:Date.now(),batch,attempts:state.batch===batch?state.attempts:0,retryAt:state.batch===batch?state.retryAt:0,status:"New commits detected · waiting for the reply to settle."});continue;
         }
         if(Date.now()-state.since<AUTO_SETTLE||Date.now()<state.retryAt)continue;
         if(state.attempts>=AUTO_MAX_ATTEMPTS){await autoPatchState(tabId,token,{status:"Automatic retries exhausted. Use Analyze to retry or wait for new commits."});continue;}
         if(analysisRunning)break;
-        if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt:Date.now()+AUTO_RETRY,status:"Analyzing in the background…"}))continue;
+        const retryAt=Date.now()+AUTO_RETRY;
+        await rememberAuto(state,{batch,attempts:state.attempts+1,retryAt});
+        if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt,status:"Analyzing in the background…"}))continue;
         const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot);
-        await autoPatchState(tabId,token,{seen:[...new Set([...state.seen,...keys])].slice(-500),candidate:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
+        const saved=await rememberAuto(state,{seen:keys,batch:null,attempts:0,retryAt:0});
+        await autoPatchState(tabId,token,{seen:saved.seen,candidate:null,batch:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
         break;
       }catch(e){
         await autoPatchState(tabId,token,{status:"Automatic analysis: "+String(e?.message||"Failed").slice(0,200)});
@@ -161,6 +193,15 @@ async function pollAutoAnalysis(){
     }
   }finally{autoPolling=false;}
 }
-// Alarms survive worker suspension. A native connection keeps long analysis
-// alive; session storage deliberately does not restore consent on restart.
-if(chrome.alarms?.onAlarm)chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===AUTO_ALARM)void pollAutoAnalysis().catch(()=>{});});
+// The enabled extension is the control. Recreate the alarm after browser
+// restart, without requiring the sidebar to be opened.
+async function ensureAutoAlarm(){
+  if(!await chrome.alarms.get(AUTO_ALARM))await chrome.alarms.create(AUTO_ALARM,{delayInMinutes:1,periodInMinutes:1});
+}
+if(chrome.alarms?.onAlarm){
+  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===AUTO_ALARM)void pollAutoAnalysis().catch(()=>{});});
+  chrome.runtime.onInstalled?.addListener(()=>void ensureAutoAlarm().catch(()=>{}));
+  chrome.runtime.onStartup?.addListener(()=>void ensureAutoAlarm().catch(()=>{}));
+  void ensureAutoAlarm().catch(()=>{});
+}
+

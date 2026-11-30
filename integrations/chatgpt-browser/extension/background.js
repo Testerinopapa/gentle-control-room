@@ -1345,7 +1345,7 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (["getAutoAnalyze","setAutoAnalyze","runCodexAnalysis"].includes(message?.type)) {
+  if (["getAutoAnalyze","runCodexAnalysis"].includes(message?.type)) {
     if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html")){respond({ok:false});return false;}
     handleAutoAnalysisMessage(message).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"Analysis failed").slice(0,300)}));return true;
   }

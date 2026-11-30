@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Gentle Control Room — ChatGPT Activity",
-  "version": "0.9.48",
-  "description": "Opt-in browser conversation capture, local coding patterns, and approved Codex analysis.",
+  "version": "0.9.49",
+  "description": "Automatically analyzes ChatGPT coding conversations with explicit GitHub commit evidence using signed-in Codex. Disable the extension to stop.",
   "permissions": [
     "activeTab",
     "scripting",
