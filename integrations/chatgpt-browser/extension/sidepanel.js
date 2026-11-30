@@ -641,7 +641,7 @@ async function analyzeWithCodex() {
     renderImprovementAssets(codexOutput,result.formatted);
     offerCodeAnalyzerReport(codexOutput,result.formatted.report,result.raw);
     codexOutput.hidden=false;
-    codexStatus.textContent="Analysis complete · "+result.counts+". No changes applied.";
+    codexStatus.textContent="Codex analysis complete · "+result.counts+". No changes applied.";
     liveStatus.textContent=result.delivery==="accepted"?"Synced to CodeAnalyzer.":result.delivery==="rejected"?"Saved locally · dashboard rejected the report.":"Saved locally · syncing automatically.";
   }catch(error){codexStatus.textContent=error?.message||"Codex analysis failed.";}
   finally{busy=false;codexPrepare.disabled=false;codexPrepare.textContent="Analyze coding activity with Codex";void refreshAuto(selectedTab);}

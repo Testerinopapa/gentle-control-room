@@ -9,7 +9,10 @@ const background = readFileSync(new URL("../extension/background.js", import.met
 const analysisSource = readFileSync(new URL("../extension/analysis.js", import.meta.url), "utf8");
 const content = readFileSync(new URL("../extension/content.js", import.meta.url), "utf8");
 const liveReader = readFileSync(new URL("../extension/live-archiver-reader.js", import.meta.url), "utf8");
-const panel = readFileSync(new URL("../extension/codex-report.js", import.meta.url), "utf8")+"\n"+readFileSync(new URL("../extension/sidepanel.js", import.meta.url), "utf8");
+const sharedReport = readFileSync(new URL("../extension/codex-report.js", import.meta.url), "utf8");
+const panelSource=readFileSync(new URL("../extension/sidepanel.js", import.meta.url), "utf8");
+const panel=sharedReport+"\n"+panelSource;
+const autoSource=readFileSync(new URL("../extension/auto-analyze.js",import.meta.url),"utf8");
 const codexEvidence = readFileSync(new URL("../extension/codex-evidence.js", import.meta.url), "utf8");
 const markup = readFileSync(new URL("../extension/sidepanel.html", import.meta.url), "utf8");
 const manifest = JSON.parse(readFileSync(new URL("../extension/manifest.json", import.meta.url), "utf8"));
@@ -2061,7 +2064,7 @@ test("side panel keeps only Start, Download, and Analyze visible by default", as
 
 test("Codex bridge errors identify old host responses rather than generic failure", () => {
   const start = panel.indexOf("function codexResponseProblem(result) {");
-  const end = panel.indexOf("async function analyzeWithCodex() {", start);
+  const end = sharedReport.length;
   assert.ok(start !== -1 && end > start);
   const responseProblem = new Function(
     panel.slice(start, end) + "\nreturn codexResponseProblem;"
@@ -2097,30 +2100,31 @@ function oneClickFixture() {
 }
 async function oneClickPanel({ response = oneClickFixture(), capability = { ok: true, codexAnalyze: true, protocolVersion: 1, actionableReportVersion: 1 } } = {}) {
   const h = harness(), dom = new JSDOM(markup), doc = dom.window.document, messages = [];
-  vm.runInNewContext(codexEvidence + "\n" + panel, {
-    document: doc, Option: dom.window.Option, Date, TextEncoder, setInterval() {},
-    chrome: { runtime: { sendMessage: message => message.type === "testCodexGitHub" ? Promise.resolve(response) : h.send(message),
-      lastError: null, sendNativeMessage(host, payload, respond) {
-        assert.equal(host, "org.gentlecontrolroom.chatgpt");
-        messages.push(JSON.parse(JSON.stringify(payload)));
-        respond(payload.type === "codex_capabilities" ? capability : { ok: true, output: JSON.stringify({
-          version: 1, summary: "Reduce rework", limitations: ["Runtime unverified"],
-          findings: [{ id: "F1", kind: "friction", title: "Verification gap", observation: "Patch changed src/feature.ts",
-            hypothesis: "Unknown", impact: "Outcome not established", evidence: [{ turn: 1 },
-              { commit: "testerinopapa/gentle-control-room@" + HASH, path: "src/feature.ts" }] }],
-          actions: [{ findingId: "F1", kind: "project-rule", priority: "high", title: "Verify edits",
-            destination: "AGENTS.md", content: "Run the relevant test before reporting success.",
-            validation: "Check that the report includes actual test results." }]
-        }) });
-      } }, storage: { local: { async get() { return {}; }, async set() { throw Error("Isolated output must not write history"); } } },
-      tabs: { query: async () => [{ id: 9, url: "https://chatgpt.com/c/test-conversation" }],
-        onActivated: { addListener() {} }, onUpdated: { addListener() {} } } }
+  const url="https://chatgpt.com/c/test-conversation";
+  const native=payload=>{
+    messages.push(JSON.parse(JSON.stringify(payload)));
+    return payload.type==="codex_capabilities"?capability:{ok:true,output:JSON.stringify({
+      version:1,summary:"Reduce rework",limitations:["Runtime unverified"],
+      findings:[{id:"F1",kind:"friction",title:"Verification gap",observation:"Patch changed src/feature.ts",hypothesis:"Unknown",impact:"Outcome not established",evidence:[{turn:1},{commit:"testerinopapa/gentle-control-room@"+HASH,path:"src/feature.ts"}]}],
+      actions:[{findingId:"F1",kind:"project-rule",priority:"high",title:"Verify edits",destination:"AGENTS.md",content:"Run the relevant test before reporting success.",validation:"Check that the report includes actual test results."}]
+    })};
+  };
+  const worker=vm.createContext({URL,Date,TextEncoder,setTimeout,clearTimeout,crypto:{randomUUID},REPOSITORY:/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,eligible:u=>u===url,testConversationGitHub:async()=>response,storeAnalyzedReport:async()=>({ok:true,delivery:"accepted"}),
+    chrome:{tabs:{get:async()=>({id:9,url})},storage:{session:{get:async()=>({})}},runtime:{connectNative(host){
+      assert.equal(host,"org.gentlecontrolroom.chatgpt");
+      let receive;
+      return {onMessage:{addListener(fn){receive=fn;}},onDisconnect:{addListener(){}},postMessage(payload){receive(native(payload));},disconnect(){}};
+    }}}});
+  vm.runInContext(codexEvidence+"\n"+sharedReport+"\n"+autoSource,worker);
+  const runner=vm.runInContext("runBackgroundAnalysis",worker);
+  vm.runInNewContext(codexEvidence+"\n"+panel,{
+    document:doc,Option:dom.window.Option,Date,TextEncoder,setInterval(){},
+    chrome:{runtime:{sendMessage:async message=>message.type==="runCodexAnalysis"?runner(message.tabId,message.url).catch(e=>({ok:false,error:e.message})):message.type==="getAutoAnalyze"?{ok:true,allowed:true,enabled:false}:h.send(message)},
+      storage:{local:{async get(){return {};},async set(){throw Error("Isolated output must not write history");}}},
+      tabs:{query:async()=>[{id:9,url}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}
   });
-  for (let i = 0; i < 8; i++) await tick();
-  return { dom, doc, messages, click: async () => {
-    doc.getElementById("prepare-codex").click();
-    for (let i = 0; i < 8; i++) await tick();
-  } };
+  for(let i=0;i<8;i++)await tick();
+  return {dom,doc,messages,click:async()=>{doc.getElementById("prepare-codex").click();for(let i=0;i<8;i++)await tick();}};
 }
 test("single click validates real linked patches and calls Codex without separate approval controls", async () => {
   const p = await oneClickPanel();
@@ -2147,7 +2151,7 @@ test("single click validates real linked patches and calls Codex without separat
 });
 test("actionable report rejects fabricated evidence and malformed drafts", () => {
   const start = panel.indexOf("function formatActionableReport(raw, payload) {");
-  const end = panel.indexOf("async function analyzeWithCodex() {", start);
+  const end = sharedReport.length;
   const format = new Function(panel.slice(start, end) + "\nreturn formatActionableReport;")();
   const payload = { conversationCorrelation: { requests: [{ turn: 1 }] }, commits: {} };
   const good = { version: 1, summary: "Review", limitations: ["Limited evidence"],
@@ -2165,7 +2169,7 @@ test("actionable report rejects fabricated evidence and malformed drafts", () =>
 });
 test("improvement cards group assets and copy/download exact content only on click", async () => {
   const start = panel.indexOf("function assetDownloadName(action) {");
-  const end = panel.indexOf("async function analyzeWithCodex() {", start);
+  const end = panel.indexOf("function offerCodeAnalyzerReport(",start);
   const { render, filename } = new Function(panel.slice(start, end) +
     "\nreturn { render: renderImprovementAssets, filename: assetDownloadName };")();
   const dom = new JSDOM("<div id='out'></div>");
@@ -2202,7 +2206,7 @@ test("improvement cards group assets and copy/download exact content only on cli
 });
 test("actionable report rejects commit references and files in the wrong commit", () => {
   const start = panel.indexOf("function formatActionableReport(raw, payload) {");
-  const end = panel.indexOf("function assetDownloadName(action) {", start);
+  const end = sharedReport.length;
   const format = new Function(panel.slice(start, end) + "\nreturn formatActionableReport;")();
   const payload = { commits: { "fixture/repo@a": { files: [{ path: "src/a.js" }] },
     "fixture/repo@b": { files: [{ path: "src/b.js" }] } } };
@@ -2602,7 +2606,7 @@ test("saved conversations are never returned for unrelated browser tabs", async 
 
 test("CodeAnalyzer export excludes raw evidence and draft code and validates task refs",()=>{
  const start=panel.indexOf("function formatActionableReport(raw, payload)");
- const end=panel.indexOf("async function analyzeWithCodex()",start);
+ const end=sharedReport.length;
  const {format,build}=new Function(panel.slice(start,end)+"\nreturn {format:formatActionableReport,build:buildCodeAnalyzerReport};")();
  const payload={conversationCorrelation:{requests:[{turn:1}]},commits:{}};
  const report={version:1,summary:"Review",limitations:[],tasks:[{id:"T1",title:"Fix",objective:"Resolve issue",implementation:"Reported patch",status:"reported-delivered",verification:"Unknown",practices:["Testing"],blocker:"None recorded",evidence:[{turn:1}]}],findings:[{id:"F1",kind:"friction",title:"Gap",observation:"Unknown test",hypothesis:"Unknown",impact:"Uncertain",evidence:[{turn:1}]}],actions:[{findingId:"F1",kind:"test",priority:"high",title:"Check",destination:"test.js",content:"SECRET_DRAFT_CODE",validation:"Run test"}]};
@@ -2647,7 +2651,7 @@ test("reconcile separates three code changes, ignores unlinked setup task and pr
 });
 
 test("report export attaches API verification only for cited commits",()=>{
- const start=panel.indexOf("function attachGitHubVerification("),end=panel.indexOf("function offerCodeAnalyzerReport(",start);
+ const start=panel.indexOf("function attachGitHubVerification("),end=sharedReport.length;
  const {attach,build}=new Function("TextEncoder",panel.slice(start,end)+"\nreturn {attach:attachGitHubVerification,build:buildCodeAnalyzerReport};")(TextEncoder);
  const key="owner/repo@"+"a".repeat(40),other="owner/repo@"+"b".repeat(40);
  const report={summary:"Review",tasks:[{id:"T1",title:"Change",objective:"Fix",implementation:"Patch",status:"unknown",verification:"Unknown",practices:[],blocker:"None",evidence:[{commit:key,path:"src/test.js"}]}],findings:[],actions:[],limitations:[]};
@@ -2702,13 +2706,13 @@ test("Analyze reinjection replaces an outdated reader instead of retaining the f
   vm.runInContext(liveReader,ctx);
   const current=ctx.GcrLiveArchiverReader;
   assert.notEqual(current,oldReader);
-  assert.equal(current.revision,2);
+  assert.equal(current.revision,3);
   vm.runInContext(liveReader,ctx);
   assert.equal(ctx.GcrLiveArchiverReader,current,"same revision retains its instance");
   const result=await current.testRead();
   assert.equal(oldCalled,false);
   assert.equal(result.ok,true);
-  assert.equal(result.coverage.readerRevision,2);
+  assert.equal(result.coverage.readerRevision,3);
   assert.deepEqual(waits,[1600,650,1600,650]);
   assert.deepEqual(positions,[350,0,700]);
   dom.window.close();

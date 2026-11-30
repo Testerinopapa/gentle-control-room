@@ -5,13 +5,14 @@ const AUTO_PREFIX="gcrAutoAnalyze:";
 const AUTO_ALARM="gcr-auto-analyze-v1";
 const AUTO_SETTLE=60_000, AUTO_RETRY=5*60_000, AUTO_MAX_ATTEMPTS=2;
 const AUTO_HOST="org.gentlecontrolroom.chatgpt";
-let analysisRunning=null,autoPolling=false;
+let analysisRunning=null,autoPolling=false,autoStateQueue=Promise.resolve();
+const autoMutate=work=>{const result=autoStateQueue.then(work);autoStateQueue=result.catch(()=>{});return result;};
 const autoKey=tabId=>AUTO_PREFIX+tabId;
 const autoGet=async tabId=>(await chrome.storage.session.get(autoKey(tabId)))[autoKey(tabId)]||null;
 const autoPut=(tabId,state)=>chrome.storage.session.set({[autoKey(tabId)]:state});
 async function disableAutoAnalysis(tabId){
   if(analysisRunning?.automatic&&analysisRunning.tabId===tabId){analysisRunning.cancelled=true;analysisRunning.cancel?.();}
-  await chrome.storage.session.remove(autoKey(tabId));
+  await autoMutate(()=>chrome.storage.session.remove(autoKey(tabId)));
 }
 async function approvedTab(tabId,url,token){
   const tab=await chrome.tabs.get(tabId).catch(()=>null);
@@ -20,10 +21,7 @@ async function approvedTab(tabId,url,token){
   return true;
 }
 async function autoPatchState(tabId,token,patch){
-  const current=await autoGet(tabId);
-  if(current?.token!==token)return false;
-  await autoPut(tabId,{...current,...patch});
-  return true;
+  return autoMutate(async()=>{const current=await autoGet(tabId);if(current?.token!==token)return false;await autoPut(tabId,{...current,...patch});return true;});
 }
 function passiveCommitKeys(snapshot){
   return [...new Set((snapshot?.messages||[]).filter(m=>m.role==="assistant").flatMap(m=>(m.github?.commits||[]).flatMap(r=>REPOSITORY.test(r.repository||"")&&COMMIT_SHA.test(r.sha||"")?[(r.repository+"@"+r.sha).toLowerCase()]:[])))].slice(-160);
@@ -54,7 +52,7 @@ function requestNativeCodex(message,job){
     job.cancel=()=>finish(Error("Automatic analysis stopped."));
     port.onMessage.addListener(result=>finish(null,result));
     port.onDisconnect.addListener(()=>finish(Error("Codex bridge disconnected. Check the native host and CLI login.")));
-    timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),180_000);
+    timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),195_000);
     try{port.postMessage(message);}catch(e){finish(e);}
   });
 }
@@ -72,12 +70,12 @@ async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapsh
     const evidence=GcrCodexEvidence.build(response.data,response.snapshot);
     const payload=JSON.parse(evidence.json);
     const explicitSourceLink=payload.conversationCorrelation.requests.some(request=>request.candidateCommits.some(ref=>ref.evidence==="commit_link_in_assistant_reply"&&payload.commits[ref.commit]?.files.some(file=>(d.sourceFiles||[]).includes(file.path))));
-    if(!evidence.commitCount||!d.sourceFiles?.length||!explicitSourceLink)throw Error("No real source patch explicitly linked to a conversation request. Nothing sent to Codex.");
+    if(!evidence.commitCount||!d.sourceFiles?.length||!explicitSourceLink)throw Error("Stage 2 check failed: no real source patch explicitly linked to a conversation request. Nothing sent to Codex.");
     await requireConsent();
     const capabilities=await requestNativeCodex({type:"codex_capabilities",version:1},job);
     const mismatch=codexCapabilityProblem(capabilities);
     if(mismatch)throw Error(mismatch);
-    if(capabilities.actionableReportVersion!==1)throw Error("Update the native host to support improvement reports.");
+    if(capabilities.actionableReportVersion!==1)throw Error("Update the Windows native host using install-host.ps1 to enable actionable improvement reports. No evidence sent.");
     await requireConsent();
     if(automatic){
       // Recheck the live, completed reply immediately before transmission.
@@ -97,7 +95,7 @@ async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapsh
     const counts=evidence.commitCount+" commits · "+d.sourceFiles.length+" source files · "+(d.unavailable||0)+" unavailable";
     // Deduplicate only source-backed commit keys included in the submission.
     const analyzed=Object.keys(payload.commits).filter(k=>payload.commits[k]?.files?.some(f=>typeof f.patch==="string"&&f.patch.trim()));
-    return {...saved,formatted,raw,counts,analyzed};
+    return {...saved,formatted,raw,counts,analyzed,observed:passiveCommitKeys(response.snapshot)};
   }finally{analysisRunning=null;}
 }
 async function handleAutoAnalysisMessage(message){
@@ -115,14 +113,14 @@ async function handleAutoAnalysisMessage(message){
     if(!allowed)throw Error("Open a ChatGPT conversation.");
     // No recording, network retrieval or Codex call happens before this
     // explicitly labeled opt-in. Do not silently re-enable after navigation.
-    await autoPut(tabId,{token:crypto.randomUUID(),url:tab.url,status:"Waiting for a completed reply with new commit evidence.",seen:[],candidate:null,since:0,attempts:0,retryAt:0});
+    await autoMutate(async()=>{const current=await autoGet(tabId);if(current?.url===tab.url)return;await autoPut(tabId,{token:crypto.randomUUID(),url:tab.url,status:"Waiting for a completed reply with new commit evidence.",seen:[],candidate:null,since:0,attempts:0,retryAt:0});});
     await chrome.alarms.create(AUTO_ALARM,{periodInMinutes:1});
     return {ok:true};
   }
   if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed.");
   const state=await autoGet(tabId);
   const result=await runBackgroundAnalysis(tabId,tab.url);
-  if(state?.url===tab.url)await autoPatchState(tabId,state.token,{seen:[...new Set([...state.seen,...result.analyzed])].slice(-500),status:"Latest report saved.",candidate:null,attempts:0,retryAt:0});
+  if(state?.url===tab.url)await autoPatchState(tabId,state.token,{seen:[...new Set([...state.seen,...result.analyzed,...result.observed])].slice(-500),status:"Latest report saved.",candidate:null,attempts:0,retryAt:0});
   return result;
 }
 async function pollAutoAnalysis(){
@@ -152,6 +150,7 @@ async function pollAutoAnalysis(){
         }
         if(Date.now()-state.since<AUTO_SETTLE||Date.now()<state.retryAt)continue;
         if(state.attempts>=AUTO_MAX_ATTEMPTS){await autoPatchState(tabId,token,{status:"Automatic retries exhausted. Use Analyze to retry or wait for new commits."});continue;}
+        if(analysisRunning)break;
         if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt:Date.now()+AUTO_RETRY,status:"Analyzing in the background…"}))continue;
         const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot);
         await autoPatchState(tabId,token,{seen:[...new Set([...state.seen,...result.analyzed])].slice(-500),candidate:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});

@@ -45,6 +45,9 @@ jobs:
           node --check integrations/chatgpt-browser/extension/background.js
           node --check integrations/chatgpt-browser/extension/content.js
           node --check integrations/chatgpt-browser/extension/sidepanel.js
+          node --check integrations/chatgpt-browser/extension/codex-report.js
+          node --check integrations/chatgpt-browser/extension/auto-analyze.js
+          node --check integrations/chatgpt-browser/extension/live-archiver-reader.js
       - name: Validate Windows native-host installer syntax
         shell: pwsh
         run: |
@@ -64,7 +67,7 @@ jobs:
       - name: Codex evidence review tests
         run: node --test integrations/chatgpt-browser/tests/codex-evidence.test.mjs
       - name: Code edit review evidence tests
-        run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs
+        run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs integrations/chatgpt-browser/tests/auto-analyze.test.mjs
       - name: Native messaging host self-test
         run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test
       - name: Desktop reader and insight regression tests
