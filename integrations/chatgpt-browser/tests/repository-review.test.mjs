@@ -32,3 +32,33 @@ test("round-robin patch budget covers multiple commits and prioritizes cited fil
  assert.equal(tasks[0].evidence[0].path,"b.ts");assert.equal(tasks[0].status,"unknown");
  assert.ok(tasks[0].evidence.every(e=>!Object.hasOwn(e,"turn")));
 });
+
+function pollingHarness(initial={},start=1_000_000){
+ const repo="owner/a",head=hashes[1],nextHead=hashes[2],minute=60_000,key="gcrProjectReviewScheduleV1";
+ let now=start,sha=head,fail=true,calls=0,archive=[{raw:JSON.stringify({tasks:[{evidence:[{commit:repo+"@"+head}]}]})}];
+ const storage={[key]:{[repo]:initial}},snapshots=[];
+ const context=vm.createContext({TextEncoder,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,Date:{now:()=>now},analysisRunning:null,CODEANALYZER_LATEST:"latest",
+  chrome:{storage:{local:{get:async k=>({[k]:storage[k]}),set:async value=>{Object.assign(storage,plain(value));snapshots.push(plain(storage[key][repo]));}}}},
+  readCodeAnalyzerArchive:async()=>archive,fetchVerificationPage:async()=>({body:[{sha}],more:false}),
+  fakeRun:async(_repo,window)=>{calls++;assert.equal(storage[key][repo].failedHead,window.head);assert.ok(storage[key][repo].nextCheck>now);if(fail)throw Error("Temporary bridge failure");archive.unshift({raw:JSON.stringify({projectReview:{repository:repo,head:window.head},tasks:[{evidence:[{commit:repo+"@"+window.head}]}]})});}
+ });
+ vm.runInContext(source+"\nrunRepositoryReview=fakeRun;",context);
+ const poll=vm.runInContext("pollRepositoryReview",context);
+ return {poll,minute,head,nextHead,state:()=>storage[key][repo],calls:()=>calls,advance:ms=>{now+=ms;},now:()=>now,recover:()=>{fail=false;},newHead:()=>{sha=nextHead;},snapshots};
+}
+test("same head retries after two failures, respects persisted backoff, recovers and skips reviewed head",async()=>{
+ const h=pollingHarness();
+ await h.poll();assert.equal(h.calls(),1);assert.equal(h.state().nextCheck-h.now(),30*h.minute);
+ h.advance(29*h.minute);await h.poll();assert.equal(h.calls(),1);
+ h.advance(h.minute);await h.poll();assert.equal(h.calls(),2);assert.equal(h.state().attempts,2);assert.equal(h.state().nextCheck-h.now(),60*h.minute);
+ h.advance(59*h.minute);await h.poll();assert.equal(h.calls(),2);
+ h.advance(h.minute);h.recover();await h.poll();assert.equal(h.calls(),3);assert.equal(h.state().attempts,undefined);
+ h.advance(15*h.minute);await h.poll();assert.equal(h.calls(),3);
+});
+test("legacy locked-out schedule becomes eligible, backoff caps, new head resets count",async()=>{
+ const h=pollingHarness({failedHead:hashes[1],attempts:2,nextCheck:1_000_000});
+ await h.poll();assert.equal(h.calls(),1);assert.equal(h.state().attempts,3);assert.equal(h.state().nextCheck-h.now(),120*h.minute);
+ h.advance(120*h.minute);await h.poll();assert.equal(h.state().attempts,4);assert.equal(h.state().nextCheck-h.now(),240*h.minute);
+ h.advance(240*h.minute);await h.poll();assert.equal(h.calls(),3);assert.equal(h.state().attempts,4);assert.equal(h.state().nextCheck-h.now(),240*h.minute);
+ h.newHead();h.advance(240*h.minute);await h.poll();assert.equal(h.state().failedHead,h.nextHead);assert.equal(h.state().attempts,1);assert.equal(h.state().nextCheck-h.now(),30*h.minute);
+});

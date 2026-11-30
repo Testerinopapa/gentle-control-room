@@ -4,6 +4,13 @@
 const PROJECT_REVIEW_KEY="gcrProjectReviewScheduleV1";
 const PROJECT_INTERVAL=15*60_000,PROJECT_FAILURE_INTERVAL=30*60_000;
 const PROJECT_LIMIT=6,PROJECT_COMMIT_LIMIT=12,PROJECT_PATCH_BUDGET=95000;
+const PROJECT_MAX_ATTEMPTS=4; // Saturating backoff counter, not a retry limit.
+function reviewRetryDelay(attempts){return PROJECT_FAILURE_INTERVAL*2**(Math.max(1,Math.min(PROJECT_MAX_ATTEMPTS,attempts))-1);}
+function reviewAttempt(old,head,now){
+ const prior=old.failedHead===head&&Number.isSafeInteger(old.attempts)&&old.attempts>0?old.attempts:0;
+ const attempts=Math.min(PROJECT_MAX_ATTEMPTS,prior+1);
+ return {failedHead:head,attempts,nextCheck:now+reviewRetryDelay(attempts)};
+}
 let projectPolling=false;
 const validReviewRepo=value=>typeof value==="string"&&REPOSITORY.test(value)&&!value.split("/").some(p=>p==="."||p==="..");
 function reviewRepositories(entries){
@@ -113,17 +120,18 @@ async function pollRepositoryReview(){
   let state={...old,nextCheck:Date.now()+PROJECT_INTERVAL};
   const persist=async()=>chrome.storage.local.set({[PROJECT_REVIEW_KEY]:Object.fromEntries(repos.map(key=>[key,key===repo?state:schedule[key]||{}]))});
   await persist();
+  let attempted=false;
   try{
    const list=await repositoryReviewList(repo);
    const window=reviewWindow(list.shas,previous,list.more);
    if(!window){state={nextCheck:Date.now()+PROJECT_INTERVAL};await persist();return;}
-   if(old.failedHead===window.head&&old.attempts>=2){state={...old,nextCheck:Date.now()+PROJECT_FAILURE_INTERVAL};await persist();return;}
    if(analysisRunning)return;
-   // Persist attempt before native submission to bound retries across restarts.
-   state={failedHead:window.head,attempts:old.failedHead===window.head?(old.attempts||0)+1:1,nextCheck:Date.now()+PROJECT_FAILURE_INTERVAL};await persist();
+   // Persist the next eligible time before native submission, including on
+   // worker interruption. A due failed head is always eligible again.
+   state=reviewAttempt(old,window.head,Date.now());await persist();attempted=true;
    await runRepositoryReview(repo,window);
    state={nextCheck:Date.now()+PROJECT_INTERVAL};
-  }catch(error){state={...state,nextCheck:Date.now()+PROJECT_FAILURE_INTERVAL,error:String(error?.message||"Repository review unavailable").slice(0,200)};}
+  }catch(error){state={...state,nextCheck:Date.now()+(attempted?reviewRetryDelay(state.attempts):PROJECT_FAILURE_INTERVAL),error:String(error?.message||"Repository review unavailable").slice(0,200)};}
   await persist();
  }finally{projectPolling=false;}
 }
