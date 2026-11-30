@@ -870,3 +870,6 @@ Supersedes draft PR publishing. Reinstall the native host, update CodeAnalyzer a
 
 ### Live fix progress (0.9.54)
 The native host sends bounded stage events while a correction runs. The extension keeps the current stage available to the dashboard; intermediate frames never complete the native request. The progress bar counts completed stages, not model tokens or time estimates. Codex execution remains read-only and no raw terminal output is streamed. Reinstall the updated native host, reload the extension and publish the matching dashboard.
+
+### Historical correction evidence (0.9.56)
+Dashboard and extension report retention can diverge. Fix requests first match normalized archived observations; if the original report is missing, the extension independently retrieves the exact cited public commit patches and checks supported file membership before allowing a historical correction proposal. Historical descriptions are treated as untrusted observations and rechecked against current source. No new analysis report or native host upgrade is needed from 0.9.54+. Windows approval and direct-main safeguards remain unchanged. Inaccessible or omitted historical patches are reported explicitly, never accepted on a dashboard claim alone.

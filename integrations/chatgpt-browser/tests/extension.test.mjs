@@ -2019,12 +2019,13 @@ test('test-file patterns require changed test source, not deletion or prompt lab
   assert.ok(!codePatterns(data).some(p => p.type === 'test_file_changes'));
 });
 
-test("side panel exposes only Analyze, without toggles or hidden controls",async()=>{
+test("side panel exposes only Analyze in ChatGPT, with dashboard-only connection diagnostics",async()=>{
  const dom=new JSDOM(markup);
  try{
  const doc=dom.window.document;
- assert.deepEqual([...doc.querySelectorAll("button")].map(el=>el.id),["prepare-codex"]);
- assert.equal(doc.querySelectorAll("input,select,details,a").length,0);
+ assert.deepEqual([...doc.querySelectorAll("button:not([hidden] *)")].map(el=>el.id),["prepare-codex"]);
+ assert.equal(doc.querySelectorAll("input,select,a").length,0);
+ assert.equal(doc.getElementById("fix-diagnostics").hidden,true);
  assert.match(doc.body.textContent,/Automatic analysis on/);
  vm.runInNewContext(panelSource,{document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:true,enabled:true,running:false,status:"Waiting for coding activity."})},tabs:{query:async()=>[{id:9,url:"https://chatgpt.com/c/test"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();assert.equal(doc.getElementById("prepare-codex").disabled,false);

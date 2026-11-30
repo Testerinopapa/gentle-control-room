@@ -78,3 +78,20 @@ test("diagnostics checks the installed native host without starting Codex or mak
  assert.equal(result.diagnostic.extensionVersion,"0.9.55");
  assert.deepEqual(sent,["codex_capabilities"]);
 });
+
+test("historical dashboard observations survive independent archive eviction using exact public patches",async()=>{
+ const resolve=vm.runInContext("resolveFixIssues",ctx),calls=[];
+ const result=await resolve(repo,[criterion],[],async(r,sha)=>{calls.push([r,sha]);return {status:"retrieved",files:[{path:"src/retry.js",patch:"@@ -1 +1 @@\n-old\n+new"}]};});
+ assert.equal(result[0].evidence[0].path,"src/retry.js");
+ assert.match(result[0].reason,/Historical dashboard observation/);
+ assert.deepEqual(calls,[[repo,"a".repeat(40)]]);
+ await assert.rejects(()=>resolve(repo,[criterion],[],async()=>({status:"retrieved",files:[{path:"src/other.js",patch:"@@ -1 +1 @@\n-old\n+new"}]})),/could not be verified/);
+ await assert.rejects(()=>resolve("owner/other",[criterion],[],async()=>{throw Error("unexpected fetch");}),/one project/);
+});
+test("archive match normalizes text like the dashboard and needs no new retrieval",async()=>{
+ const resolve=vm.runInContext("resolveFixIssues",ctx);
+ const original={...criterion,reason:" Retry is broken ",evidence:[{commit:repo.toUpperCase()+"@"+"A".repeat(40),path:" src/retry.js "},{commit,path:".github/workflows/ci.json"}]};
+ const result=await resolve(repo,[criterion],[{codeAssessment:{criteria:[original]}}],async()=>{throw Error("unexpected fetch");});
+ assert.equal(result[0].reason,original.reason);
+ assert.equal(result[0].evidence[0].commit,commit);
+});

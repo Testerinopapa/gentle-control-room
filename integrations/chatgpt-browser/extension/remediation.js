@@ -44,20 +44,55 @@ function fixPath(p){
  const parts=p.split("/");
  return !parts.some(v=>v.startsWith(".")||v.endsWith(".")||/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(v)||/(?:secret|credential|token|password|private[-_]?key)/i.test(v))&&!/^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|composer\.json|tsconfig.*\.json|.*\.lock|AGENTS\.md)$/i.test(parts.at(-1));
 }
-function refKey(e){return JSON.stringify([e?.commit,e?.path]);}
+function refKey(e){return JSON.stringify([typeof e?.commit==="string"?e.commit.trim().toLowerCase():null,typeof e?.path==="string"?e.path.trim():null]);}
 function sameEvidence(a,b){return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.map(refKey).sort().join("\n")===b.map(refKey).sort().join("\n");}
 function selectFixIssues(project,requested,reports){
  if(!validFixRepo(project)||!Array.isArray(requested)||requested.length<1||requested.length>6||new Set(requested.map(c=>c?.dimension)).size!==requested.length)throw Error("Invalid correction request.");
  const available=reports.flatMap(r=>r.codeAssessment?.criteria||[]);
  const issues=requested.map(input=>{
   if(!FIX_DIMENSIONS.has(input?.dimension)||typeof input.reason!=="string"||input.reason.length>500||!Array.isArray(input.evidence)||input.evidence.length<1||input.evidence.length>6)throw Error("Invalid review observation.");
-  const c=available.find(c=>c.dimension===input.dimension&&c.reason===input.reason&&["mixed","weak"].includes(c.rating)&&sameEvidence(c.evidence,input.evidence));
+  const c=available.find(c=>c.dimension===input.dimension&&typeof c.reason==="string"&&c.reason.trim()===input.reason.trim()&&["mixed","weak"].includes(c.rating)&&sameEvidence(c.evidence,input.evidence));
   if(!c)throw Error("This observation is not in the extension's saved reports. Sync or analyze again.");
-  if(c.evidence.some(e=>{const parts=String(e.commit||"").split("@");return parts.length!==2||parts[0].toLowerCase()!==project||!FIX_SHA.test(parts[1]);}))throw Error("Select an observation belonging to one project.");
-  const evidence=c.evidence.filter(e=>fixPath(e.path)).map(e=>({commit:e.commit,path:e.path}));
+  if(c.evidence.some(e=>{const parts=String(e.commit||"").trim().toLowerCase().split("@");return parts.length!==2||parts[0].toLowerCase()!==project||!FIX_SHA.test(parts[1]);}))throw Error("Select an observation belonging to one project.");
+  const evidence=c.evidence.map(e=>({commit:e.commit.trim().toLowerCase(),path:e.path.trim()})).filter(e=>fixPath(e.path));
   if(!evidence.length)throw Error("This observation has no supported source file to edit.");
   return {dimension:c.dimension,reason:c.reason,evidence};
  });
+ if(new Set(issues.flatMap(c=>c.evidence.map(e=>e.path))).size>8)throw Error("Too many files for one correction. Fix individual observations instead.");
+ return issues;
+}
+// Dashboard history and extension history have independent retention limits.
+// A historical observation is not proof of a current defect. If its source
+// report is absent, independently re-fetch its exact cited public patches.
+// Only supported files in those verified commits may be proposed for edits;
+// the current-source Codex review and local Windows approval remain required.
+async function resolveFixIssues(project,requested,reports,retrieve=fetchExplicitCommit){
+ if(!validFixRepo(project)||!Array.isArray(requested)||requested.length<1||requested.length>6||new Set(requested.map(c=>c?.dimension)).size!==requested.length)throw Error("Invalid correction request.");
+ const issues=[],cache=new Map();
+ for(const input of requested){
+  if(!FIX_DIMENSIONS.has(input?.dimension)||!["mixed","weak"].includes(input.rating)||typeof input.reason!=="string"||!input.reason.trim()||input.reason.length>500||!Array.isArray(input.evidence)||input.evidence.length<1||input.evidence.length>6)throw Error("Invalid review observation.");
+  const refs=input.evidence.map(e=>{
+   if(typeof e?.commit!=="string"||typeof e?.path!=="string")throw Error("Invalid historical evidence.");
+   const commit=e.commit.trim().toLowerCase(),path=e.path.trim(),parts=commit.split("@");
+   if(parts.length!==2||parts[0]!==project||!FIX_SHA.test(parts[1]))throw Error("Select an observation belonging to one project.");
+   return {commit,path};
+  });
+  try{issues.push(...selectFixIssues(project,[input],reports));continue;}
+  catch(e){if(!String(e?.message).startsWith("This observation is not in"))throw e;}
+  const supported=refs.filter(e=>fixPath(e.path));
+  if(!supported.length)throw Error("This historical observation has no supported source file to edit.");
+  for(const e of supported){
+   const sha=e.commit.split("@")[1];
+   if(!cache.has(sha)){
+    if(cache.size>=12)throw Error("Too many historical commits. Fix individual observations instead.");
+    try{cache.set(sha,await retrieve(project,sha));}
+    catch{throw Error("Could not reverify historical commit "+sha.slice(0,7)+". Check GitHub access or rate limits and retry; no analysis is required.");}
+   }
+   const record=cache.get(sha);
+   if(record?.status!=="retrieved"||!record.files?.some(f=>f.path===e.path&&typeof f.patch==="string"&&f.patch.startsWith("@@ ")))throw Error("The historical changed file "+e.path.slice(0,120)+" could not be verified in commit "+sha.slice(0,7)+". No correction was prepared.");
+  }
+  issues.push({dimension:input.dimension,reason:("Historical dashboard observation (recheck against current source): "+input.reason.trim()).slice(0,500),evidence:supported});
+ }
  if(new Set(issues.flatMap(c=>c.evidence.map(e=>e.path))).size>8)throw Error("Too many files for one correction. Fix individual observations instead.");
  return issues;
 }
@@ -96,7 +131,7 @@ async function runRemediation(message,sender){
    progress("evidence");
    const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
    const reports=(await readCodeAnalyzerArchive(latest)).map(e=>JSON.parse(e.raw));
-   const issues=selectFixIssues(project,message.criteria,reports);
+   const issues=await resolveFixIssues(project,message.criteria,reports);
    progress("approve-prepare");
    const result=preparedFix(await requestNativeCodex({type:"codex_prepare_fix",version:1,repository:project,issues},job,600000,progress),project);
    if(result.ok&&result.status==="prepared")await saveFix(result);
