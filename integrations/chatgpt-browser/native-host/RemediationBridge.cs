@@ -201,6 +201,19 @@ internal static class RemediationBridge
         if(sources.First(f=>f.path==path).content!=content)replacements.Add(new Replacement(path,content));
       }
       if(replacements.Count==0)return new{ok=true,status="no-change",summary};
+      var branch="codeanalyzer/fix-"+id;
+      var prepared=await PrepareCommit(cwd,head,branch,sources,replacements);
+      var commit=prepared.commit;var preview=prepared.preview;
+      var receipt=new Receipt(id,request.repository,baseBranch,branch,head,commit,replacements.Select(x=>x.path).ToArray(),summary);
+      File.WriteAllText(Path.Combine(folder,"receipt.json"),JsonSerializer.Serialize(receipt),new UTF8Encoding(false));
+      keep=true;
+      return new{ok=true,status="prepared",jobId=id,repository=request.repository,branch,@base=baseBranch,head,commit,files=receipt.files,summary,preview,verification="Git diff whitespace check passed. Runtime tests not run."};
+    }
+    finally {if(!keep){try{Directory.Delete(folder,true);}catch{}}}
+  }
+
+  private static async Task<(string commit,string preview)> PrepareCommit(string cwd,string head,string branch,List<SourceFile> sources,List<Replacement> replacements)
+  {
       await CheckedGit(cwd,new[]{"read-tree","HEAD"});
       foreach(var item in replacements)
       {
@@ -214,16 +227,36 @@ internal static class RemediationBridge
       if(string.IsNullOrWhiteSpace(preview)||preview.Length>40_000)throw new IOException("Correction diff is empty or too large to review.");
       var tree=(await CheckedGit(cwd,new[]{"write-tree"})).Trim();
       if(!ShaPattern.IsMatch(tree))throw new IOException("Invalid correction tree.");
-      var branch="codeanalyzer/fix-"+id;
       var commit=(await CheckedGit(cwd,new[]{"-c","user.name=CodeAnalyzer","-c","user.email=codeanalyzer@users.noreply.github.com","commit-tree",tree,"-p",head,"-m","CodeAnalyzer: proposed correction"})).Trim();
       if(!ShaPattern.IsMatch(commit))throw new IOException("Invalid correction commit.");
       await CheckedGit(cwd,new[]{"update-ref","refs/heads/"+branch,commit});
-      var receipt=new Receipt(id,request.repository,baseBranch,branch,head,commit,replacements.Select(x=>x.path).ToArray(),summary);
-      File.WriteAllText(Path.Combine(folder,"receipt.json"),JsonSerializer.Serialize(receipt),new UTF8Encoding(false));
-      keep=true;
-      return new{ok=true,status="prepared",jobId=id,repository=request.repository,branch,@base=baseBranch,head,commit,files=receipt.files,summary,preview,verification="Git diff whitespace check passed. Runtime tests not run."};
+    return (commit,preview);
+  }
+
+  internal static async Task<bool> SelfTestGitAsync()
+  {
+    var folder=Path.Combine(Path.GetTempPath(),"gcr-remediation-test-"+Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(folder);
+    try
+    {
+      await CheckedGit(folder,new[]{"init","--template=","-b","main"});
+      await CheckedGit(folder,new[]{"read-tree","--empty"});
+      const string path="src/retry.js",before="const retries = 2;\n",after="const retries = 3;\n";
+      var blob=(await CheckedGit(folder,new[]{"hash-object","-w","--stdin","--no-filters"},before)).Trim();
+      await CheckedGit(folder,new[]{"update-index","--add","--cacheinfo","100644,"+blob+","+path});
+      var tree=(await CheckedGit(folder,new[]{"write-tree"})).Trim();
+      var head=(await CheckedGit(folder,new[]{"-c","user.name=CodeAnalyzer","-c","user.email=codeanalyzer@users.noreply.github.com","commit-tree",tree,"-m","Fixture"})).Trim();
+      await CheckedGit(folder,new[]{"update-ref","refs/heads/main",head});
+      var result=await PrepareCommit(folder,head,"codeanalyzer/fix-test",new List<SourceFile>{new(path,"100644",before)},new List<Replacement>{new(path,after)});
+      return result.preview.Contains("+const retries = 3;") &&
+        (await CheckedGit(folder,new[]{"rev-parse","HEAD"})).Trim()==head &&
+        (await CheckedGit(folder,new[]{"rev-parse","refs/heads/codeanalyzer/fix-test"})).Trim()==result.commit &&
+        (await CheckedGit(folder,new[]{"rev-parse",result.commit+"^"})).Trim()==head &&
+        (await CheckedGit(folder,new[]{"show",result.commit+":"+path}))==after &&
+        !Directory.Exists(Path.Combine(folder,"src"));
     }
-    finally {if(!keep){try{Directory.Delete(folder,true);}catch{}}}
+    catch{return false;}
+    finally{try{Directory.Delete(folder,true);}catch{}}
   }
 
   private static async Task<object> Publish(string id)

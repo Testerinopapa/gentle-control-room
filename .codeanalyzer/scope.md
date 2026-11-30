@@ -46,6 +46,14 @@
 - [ ] Complete a release acceptance run in signed-in Edge using two separate projects, including install/update, native-host compatibility, automatic reporting, quality scores, persistence, rate limits and privacy controls.
 - [ ] Publish v1 release documentation and a reproducible installation/update checklist; record passing integration checks and live acceptance evidence.
 
+## Phase 6 — Evidence-backed remediation
+
+- [x] Offer Fix issue and batch correction actions on evidenced weak or mixed project criteria.
+- [x] Validate requests against the saved extension archive and require local Windows authorization; prepare isolated local Git branches from bounded current public source.
+- [x] Show the actual proposed diff and support explicitly approved branch publication and draft pull request creation without merging.
+- [ ] Verify the real signed-in Codex correction, GitHub CLI authentication, draft pull request creation and CI on a test project.
+- [ ] Verify a merged correction is automatically reassessed and update the displayed project quality without hiding failures.
+
 ## Execution order
 
 1. **P0 — Restore reliable quality ratings.** Trace StockTrackDemo through patch retrieval, Codex output, validation, local persistence, dashboard acknowledgement and project display. Distinguish missing assessment, invalid assessment, inaccessible patches, insufficient coverage, native bridge failure and rejected schema. Fix the failing boundary rather than weakening evidence requirements or inventing a score.
@@ -53,6 +61,8 @@
 3. **P1 — Reliable cumulative history.** Review all available earlier commits within documented limits, preserve supported observations, process new commits incrementally, label partial or stale coverage and test two-project isolation.
 4. **P1 — Release hardening.** Exercise worker lifecycle, rate limits, native disconnects, failed saves, schema upgrades and duplicate delivery; document recovery through the one-button interface and normal extension management.
 5. **P2 — v1 release.** Record acceptance results, publish versioned installation/update instructions and keep the interface minimal.
+
+6. **P2 — Remediation acceptance.** Verify the separately approved local correction, draft PR, GitHub CI and post-merge reassessment before treating remediation as release-ready.
 
 ## Future / outside v1
 
@@ -64,7 +74,7 @@
 
 ## Acceptance and progress rules
 
-Checked items indicate implemented source-level functionality with available automated evidence where applicable; they do not imply all live workflows have passed. The five phases contain 25 equally weighted checklist items. The percentage represents checklist completion, not elapsed effort, code quality or launch readiness. Change an unchecked item only after recording relevant evidence. Quality scoring must remain distinct from completion and CI results.
+Checked items indicate implemented source-level functionality with available automated evidence where applicable; they do not imply all live workflows have passed. The six phases contain 30 equally weighted checklist items. The percentage represents checklist completion, not elapsed effort, code quality or launch readiness. Change an unchecked item only after recording relevant evidence. Quality scoring must remain distinct from completion and CI results.
 
 A release requires the open live acceptance items to pass. Automatic analysis can consume ordinary Codex usage; public GitHub rate limits, missing patches, virtualized chat history and the Windows native bridge remain constraints. Automatic operation is controlled by enabling/disabling the extension in Edge. Do not claim authorship, deployment, security or verified behavior from commit links or AI-generated summaries alone.
 

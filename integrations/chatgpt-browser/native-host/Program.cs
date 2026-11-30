@@ -63,6 +63,9 @@ internal static class Program
         return 0;
       }
 
+      if (args.Length == 1 && args[0] == "--self-test-remediation")
+        return RemediationBridge.SelfTestGitAsync().GetAwaiter().GetResult() ? 0 : 1;
+
       // Installer smoke check: confirm the published executable can read its own
       // manifest and that the registered extension origin is allowlisted.
       if (args.Length == 2 && args[0] == "--check-install")

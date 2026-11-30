@@ -48,6 +48,8 @@ jobs:
           node --check integrations/chatgpt-browser/extension/codex-report.js
           node --check integrations/chatgpt-browser/extension/auto-analyze.js
           node --check integrations/chatgpt-browser/extension/repository-review.js
+          node --check integrations/chatgpt-browser/extension/remediation.js
+          node --check integrations/chatgpt-browser/extension/codeanalyzer-sync.js
           node --check integrations/chatgpt-browser/extension/live-archiver-reader.js
       - name: Validate Windows native-host installer syntax
         shell: pwsh
@@ -68,9 +70,11 @@ jobs:
       - name: Codex evidence review tests
         run: node --test integrations/chatgpt-browser/tests/codex-evidence.test.mjs
       - name: Code edit review evidence tests
-        run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs integrations/chatgpt-browser/tests/auto-analyze.test.mjs integrations/chatgpt-browser/tests/repository-review.test.mjs
+        run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs integrations/chatgpt-browser/tests/auto-analyze.test.mjs integrations/chatgpt-browser/tests/repository-review.test.mjs integrations/chatgpt-browser/tests/remediation.test.mjs
       - name: Native messaging host self-test
         run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test
+      - name: Isolated remediation Git branch smoke test
+        run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test-remediation
       - name: Desktop reader and insight regression tests
         run: dotnet run --project desktop/GentleControlRoom.Desktop.Tests/GentleControlRoom.Desktop.Tests.csproj
       - name: Build Windows desktop host
