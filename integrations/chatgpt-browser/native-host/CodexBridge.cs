@@ -246,6 +246,11 @@ internal static class CodexBridge
     if (!TryValidate(raw, out var evidence))
       return new { ok = false, error = "Invalid or oversized approved evidence." };
 
+    return await RunReadOnlyAsync(ActionableInstruction, evidence);
+  }
+
+  internal static async Task<object> RunReadOnlyAsync(string instruction, string evidence)
+  {
     // No dynamic arguments. JSON and all instructions are passed via stdin,
     // never interpolated into a command line. "codex exec -" reads stdin.
     var start = new ProcessStartInfo
@@ -270,7 +275,6 @@ internal static class CodexBridge
         return new { ok = false, error = "Unable to launch Codex CLI." };
       var stdout = process.StandardOutput.ReadToEndAsync();
       var stderr = process.StandardError.ReadToEndAsync();
-      var instruction = ActionableInstruction;
       await process.StandardInput.WriteAsync(instruction + "\n" + evidence + "\n");
       process.StandardInput.Close();
       using var deadline = new CancellationTokenSource(Timeout);

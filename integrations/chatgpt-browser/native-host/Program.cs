@@ -59,6 +59,7 @@ internal static class Program
             CodexBridge.IsCapabilitiesRequest("""{"version":2,"type":"codex_capabilities"}""") ||
             CodexBridge.IsCapabilitiesRequest("""{"version":1,"type":"codex_analyze"}"""))
           return 1;
+        if (!RemediationBridge.SelfTest()) return 1;
         return 0;
       }
 
@@ -108,7 +109,13 @@ internal static class Program
       if (CodexBridge.IsCapabilitiesRequest(json))
       {
         WriteJson(stdout, new { ok = true, codexAnalyze = true,
-          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion });
+          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, remediationVersion = 1 });
+        return 0;
+      }
+
+      if (RemediationBridge.IsRequest(json))
+      {
+        WriteJson(stdout, RemediationBridge.HandleAsync(json).GetAwaiter().GetResult());
         return 0;
       }
 
