@@ -63,6 +63,8 @@ jobs:
         run: node --test integrations/chatgpt-browser/tests/extension.test.mjs
       - name: Codex evidence review tests
         run: node --test integrations/chatgpt-browser/tests/codex-evidence.test.mjs
+      - name: Code edit review evidence tests
+        run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs
       - name: Native messaging host self-test
         run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test
       - name: Desktop reader and insight regression tests
