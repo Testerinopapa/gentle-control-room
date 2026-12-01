@@ -67,10 +67,12 @@ test("prior observations are included only for relevant changed paths and the sa
  const old={dimension:"correctness",rating:"weak",reason:"Duplicate IDs",evidence:[{commit:"owner/a@"+hashes[1],path:"src/storage.ts"}]};
  const entry={raw:JSON.stringify({codeAssessment:{criteria:[old]}})};
  const prior=vm.runInContext("priorReviewObservations",ctx);
- assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,1);
+ assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}],{shas:[hashes[2]],mode:"incremental",previous:hashes[1]}).length,1);
  assert.equal(prior([entry],"owner/b",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,0);
  assert.equal(prior([entry],"owner/a",[{sha:hashes[1],files:[{path:"src/storage.ts"}]}]).length,0);
  assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/storage.ts"}]},{sha:hashes[1],files:[{path:"src/storage.ts"}]}]).length,1);
+ assert.equal(prior([entry],"owner/a",[{sha:hashes[1],files:[{path:"src/storage.ts"}]},{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,0);
+ assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,0);
  assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/layout.ts"}]}]).length,0);
 });
 
