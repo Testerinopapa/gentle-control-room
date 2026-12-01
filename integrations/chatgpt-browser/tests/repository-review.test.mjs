@@ -33,10 +33,10 @@ test("round-robin patch budget covers multiple commits and prioritizes cited fil
  assert.ok(tasks[0].evidence.every(e=>!Object.hasOwn(e,"turn")));
 });
 
-function pollingHarness(initial={},start=1_000_000){
+function pollingHarness(initial={},start=1_000_000,watch=null){
  const repo="owner/a",head=hashes[1],nextHead=hashes[2],minute=60_000,key="gcrProjectReviewScheduleV1";
  let now=start,sha=head,fail=true,calls=0,archive=[{raw:JSON.stringify({tasks:[{evidence:[{commit:repo+"@"+head}]}]})}];
- const storage={[key]:{[repo]:initial}},snapshots=[];
+ const storage={[key]:{[repo]:initial},gcrReviewRefreshV2:true,gcrCorrectionWatchV1:watch?[watch]:[]},snapshots=[];
  const context=vm.createContext({TextEncoder,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,Date:{now:()=>now},analysisRunning:null,CODEANALYZER_LATEST:"latest",
   chrome:{storage:{local:{get:async k=>({[k]:storage[k]}),set:async value=>{Object.assign(storage,plain(value));if(value[key])snapshots.push(plain(storage[key][repo]));}}}},
   readCodeAnalyzerArchive:async()=>archive,fetchVerificationPage:async()=>({body:[{sha}],more:false}),
@@ -44,7 +44,7 @@ function pollingHarness(initial={},start=1_000_000){
  });
  vm.runInContext(source+"\nrunRepositoryReview=fakeRun;",context);
  const poll=vm.runInContext("pollRepositoryReview",context);
- return {poll,minute,head,nextHead,state:()=>storage[key][repo],calls:()=>calls,advance:ms=>{now+=ms;},now:()=>now,recover:()=>{fail=false;},newHead:()=>{sha=nextHead;},snapshots};
+ return {poll,minute,head,nextHead,state:()=>storage[key][repo],calls:()=>calls,advance:ms=>{now+=ms;},now:()=>now,recover:()=>{fail=false;},newHead:()=>{sha=nextHead;},snapshots,watch:()=>storage.gcrCorrectionWatchV1[0]};
 }
 test("same head retries after two failures, respects persisted backoff, recovers and skips reviewed head",async()=>{
  const h=pollingHarness();
@@ -70,5 +70,14 @@ test("prior observations are included only for relevant changed paths and the sa
  assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,1);
  assert.equal(prior([entry],"owner/b",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,0);
  assert.equal(prior([entry],"owner/a",[{sha:hashes[1],files:[{path:"src/storage.ts"}]}]).length,0);
+ assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/storage.ts"}]},{sha:hashes[1],files:[{path:"src/storage.ts"}]}]).length,1);
  assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/layout.ts"}]}]).length,0);
+});
+
+test("a queued correction checks unchanged head without model work and prioritizes a new head",async()=>{
+ const start=1_000_000,repo="owner/a";
+ const h=pollingHarness({nextCheck:start+15*60_000},start,{project:repo,id:"order",base:hashes[1],paths:["src/storage.ts"],status:"waiting",nextCheck:start,expires:start+60*60_000});
+ await h.poll();assert.equal(h.calls(),0);assert.equal(h.watch().status,"waiting");
+ h.newHead();h.advance(h.minute);h.recover();await h.poll();assert.equal(h.calls(),1);
+ assert.equal(h.watch().status,"reviewed");assert.equal(h.watch().head,h.nextHead);
 });

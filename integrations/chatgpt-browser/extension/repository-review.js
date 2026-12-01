@@ -47,7 +47,7 @@ function priorReviewObservations(archive,repo,records){
    if(seen.has(c.dimension)||c.rating==="unassessed"||!Array.isArray(c.evidence)||!c.evidence.length||!c.evidence.every(e=>typeof e.commit==="string"&&e.commit.toLowerCase().startsWith(repo+"@")))continue;
    seen.add(c.dimension);
    if(!["weak","mixed"].includes(c.rating))continue;
-   if(c.evidence.some(e=>patches.has(e.path)&&!patches.get(e.path).has(e.commit.toLowerCase())))out.push({dimension:c.dimension,rating:c.rating,reason:String(c.reason||"").slice(0,500),evidence:c.evidence});
+   if(c.evidence.some(e=>patches.has(e.path)&&[...patches.get(e.path)][0]!==e.commit.toLowerCase()))out.push({dimension:c.dimension,rating:c.rating,reason:String(c.reason||"").slice(0,500),evidence:c.evidence});
   }
  }
  return out.slice(0,6);
@@ -156,10 +156,15 @@ async function pollRepositoryReview(){
   const archive=await readCodeAnalyzerArchive(data[CODEANALYZER_LATEST]);
   const watches=await readCorrectionWatches();
   const watch=watches.filter(w=>["waiting","reassessing"].includes(w.status)&&w.expires>Date.now()&&w.nextCheck<=Date.now()).sort((a,b)=>a.nextCheck-b.nextCheck)[0];
-  const repos=[...new Set([...reviewRepositories(archive),...watches.filter(w=>w.expires>Date.now()&&["waiting","reassessing"].includes(w.status)).map(w=>w.project)])].slice(0,12);
+  const repos=[...new Set([...watches.filter(w=>w.expires>Date.now()&&["waiting","reassessing"].includes(w.status)).map(w=>w.project),...reviewRepositories(archive)])].slice(0,12);
   if(!repos.length)return;
   const stored=(await chrome.storage.local.get(PROJECT_REVIEW_KEY))[PROJECT_REVIEW_KEY];
   const schedule=stored&&typeof stored==="object"?stored:{};
+  const migration="gcrReviewRefreshV2";
+  if(!(await chrome.storage.local.get(migration))[migration]){
+   for(const repo of repos)if(schedule[repo])schedule[repo]={...schedule[repo],nextCheck:0};
+   await chrome.storage.local.set({[PROJECT_REVIEW_KEY]:schedule,[migration]:true});
+  }
   const candidates=repos.filter(repo=>Date.now()>=(schedule[repo]?.nextCheck||0)).sort((a,b)=>(schedule[a]?.nextCheck||0)-(schedule[b]?.nextCheck||0));
   const repo=watch?.project||candidates[0];if(!repo)return;
   // Recover a completed review from the archive even if the worker stopped
