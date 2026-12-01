@@ -115,7 +115,7 @@ async function runRemediation(message,sender){
  if(message.type==="codeAnalyzerFixDiagnostics")return fixDiagnostics();
  const project=message.repository;
  if(!validFixRepo(project))return {ok:false,error:"Select a valid project."};
- if(message.type==="codeAnalyzerReadFix")return {ok:true,job:(await fixJobs()).find(j=>j.repository===project)||null,running:fixProgress.has(project),progress:fixProgress.get(project)||null};
+ if(message.type==="codeAnalyzerReadFix")return {ok:true,job:(await fixJobs()).find(j=>j.repository===project)||null,running:fixProgress.has(project),progress:fixProgress.get(project)||null,reassessment:await correctionReviewStatus(project)};
  if(fixBusy||analysisRunning){const error="Another Codex job is running. Try again when it completes.";await recordFixAttempt(project,message.type,"blocked",error);return {ok:false,error};}
  if(Date.now()-lastFix<10000)return {ok:false,error:"Please wait before submitting another correction."};
  fixBusy=true;lastFix=Date.now();
@@ -147,7 +147,7 @@ async function runRemediation(message,sender){
    const u=new URL(result.url);
    if(u.origin!=="https://github.com"||u.pathname.toLowerCase()!=="/"+project+"/commit/"+existing.commit||u.username||u.password)throw Error("Invalid GitHub review link.");
    const updated={...existing,status:"pushed-main",targetBranch:"main",url:u.href};
-   await saveFix(updated);return updated;
+   await saveFix(updated);try{await queueCorrectionReview(project,existing.jobId,existing.head,existing.files);}catch{}return updated;
   }
   return {ok:false,error:"Unsupported correction request."};
  }catch(e){return {ok:false,error:String(e?.message||"Correction failed.").slice(0,250)};}

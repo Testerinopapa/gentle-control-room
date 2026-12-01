@@ -49,6 +49,8 @@ async function stageChatFix(message,sender){
    issues=await resolveFixIssues(project,message.criteria,reports);
   }
   const id=message.requestId,prompt=chatFixPrompt(project,id,issues,job,message.includeDiff===true);
+  // Snapshot head before submission; inability to read GitHub must not block delivery.
+  let base=null;try{base=(await repositoryReviewList(project)).shas[0]||null;}catch{}
   const ledgerKey="gcrChatFixDeliveryLedgerV1";
   const ledger=(await chrome.storage.session.get(ledgerKey))[ledgerKey];
   const entries=Array.isArray(ledger)?ledger.filter(e=>e&&typeof e.id==="string"&&typeof e.key==="string"&&e.at>Date.now()-86400000):[];
@@ -65,6 +67,7 @@ async function stageChatFix(message,sender){
   }
   const sent=await inject("submit");
   if(!sent?.clicked)throw Error(sent?.error||"Submission unconfirmed. Check the target chat before retrying.");
+  try{await queueCorrectionReview(project,id,base,job?job.files:issues.flatMap(c=>c.evidence.map(e=>e.path)));}catch{/* Delivery succeeded; ordinary repository polling remains available. */}
   for(let i=0;i<8;i++){
    await new Promise(r=>setTimeout(r,750));
    try{if((await inject("verify"))?.delivered)return {ok:true,status:"delivered",id,url:target.url};}catch{break;}

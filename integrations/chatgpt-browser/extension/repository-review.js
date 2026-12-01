@@ -12,6 +12,47 @@ function reviewAttempt(old,head,now){
  return {failedHead:head,attempts,nextCheck:now+reviewRetryDelay(attempts)};
 }
 let projectPolling=false;
+const PROJECT_WATCH_KEY="gcrCorrectionWatchV1",PROJECT_WATCH_INTERVAL=60_000,PROJECT_WATCH_TTL=60*60_000;
+let watchWrites=Promise.resolve();
+async function readCorrectionWatches(){
+ const value=(await chrome.storage.local.get(PROJECT_WATCH_KEY))[PROJECT_WATCH_KEY];
+ return Array.isArray(value)?value.filter(w=>validReviewRepo(w?.project)&&typeof w.id==="string"&&Number.isFinite(w.expires)).slice(0,12):[];
+}
+function updateCorrectionWatches(change){
+ const task=watchWrites.then(async()=>{const current=await readCorrectionWatches();await chrome.storage.local.set({[PROJECT_WATCH_KEY]:change(current).slice(0,12)});});
+ watchWrites=task.catch(()=>{});return task;
+}
+async function queueCorrectionReview(project,id,base,paths){
+ const now=Date.now();
+ await updateCorrectionWatches(all=>[{project,id,base:COMMIT_SHA.test(base||"")?base:null,paths:[...new Set(paths)].slice(0,8),status:"waiting",nextCheck:now,expires:now+PROJECT_WATCH_TTL},...all.filter(w=>w.project!==project)]);
+}
+async function patchCorrectionWatch(w,patch){
+ await updateCorrectionWatches(all=>all.map(x=>x.project===w.project&&x.id===w.id?{...x,...patch}:x));
+}
+async function correctionReviewStatus(project){
+ const w=(await readCorrectionWatches()).find(x=>x.project===project);
+ if(!w)return null;
+ return {status:w.expires<=Date.now()&&["waiting","reassessing"].includes(w.status)?"expired":w.status,head:w.head||null,message:w.message||"",updatedAt:w.updatedAt||null};
+}
+function priorReviewObservations(archive,repo,records){
+ const patches=new Map();
+ for(const r of records)for(const f of r.files||[]){
+  if(!patches.has(f.path))patches.set(f.path,new Set());
+  patches.get(f.path).add(repo+"@"+r.sha);
+ }
+ const out=[],seen=new Set();
+ for(const entry of archive){
+  let report;try{report=JSON.parse(entry.raw);}catch{continue;}
+  for(const c of report.codeAssessment?.criteria||[]){
+   if(seen.has(c.dimension)||c.rating==="unassessed"||!Array.isArray(c.evidence)||!c.evidence.length||!c.evidence.every(e=>typeof e.commit==="string"&&e.commit.toLowerCase().startsWith(repo+"@")))continue;
+   seen.add(c.dimension);
+   if(!["weak","mixed"].includes(c.rating))continue;
+   if(c.evidence.some(e=>patches.has(e.path)&&!patches.get(e.path).has(e.commit.toLowerCase())))out.push({dimension:c.dimension,rating:c.rating,reason:String(c.reason||"").slice(0,500),evidence:c.evidence});
+  }
+ }
+ return out.slice(0,6);
+}
+
 const validReviewRepo=value=>typeof value==="string"&&REPOSITORY.test(value)&&!value.split("/").some(p=>p==="."||p==="..");
 function reviewRepositories(entries){
  const out=new Set();
@@ -59,7 +100,7 @@ async function repositoryReviewList(repo){
  if(!Array.isArray(body)||body.length>13||!body.length||body.some(c=>!COMMIT_SHA.test(c?.sha||"")))throw Error("Repository history unavailable.");
  return {shas:[...new Set(body.map(c=>c.sha.toLowerCase()))],more};
 }
-async function runRepositoryReview(repo,window){
+async function runRepositoryReview(repo,window,archive=[]){
  if(analysisRunning)throw Error("Another analysis is already running.");
  const job={tabId:null,automatic:true,cancelled:false,cancel:null};
  analysisRunning=job;
@@ -70,6 +111,8 @@ async function runRepositoryReview(repo,window){
    catch{records.push({repository:repo,sha,status:"unavailable",files:[]});}
   }
   const selection=selectReviewPatches(records);
+  if(window.watchPaths?.length&&!selection.records.some(c=>c.files.some(f=>window.watchPaths.includes(f.path))))return {waiting:true};
+  const prior=priorReviewObservations(archive,repo,selection.records);
   if(!selection.records.some(c=>c.files.some(f=>/\.(?:[cm]?[jt]sx?|py|cs|rs|go|java|kt|rb|php|cpp|c|h|sql|ps1|sh|html|css|xaml)$/i.test(f.path))))throw Error("No reviewable source patches retrieved.");
   const commits=Object.fromEntries(selection.records.map(c=>[repo+"@"+c.sha,{...c,status:"retrieved"}]));
   const events=selection.records.map(c=>({type:"github_commit_ref",repository:repo,commitSha:c.sha,discovery:"repository_history"}));
@@ -78,6 +121,7 @@ async function runRepositoryReview(repo,window){
   // No codeChangeUnits because these commits do not correspond to chat turns.
   delete payload.codeChangeUnits;
   payload.repositoryReview={repository:repo,head:window.head,mode:window.mode,listed:window.shas.length,retrieved:selection.records.length,partial:window.partial||selection.partial||selection.records.length!==window.shas.length};
+  if(prior.length)payload.priorObservations=prior;
   const rawEvidence=JSON.stringify(payload);
   if(new TextEncoder().encode(rawEvidence).length>150000)throw Error("Repository review evidence exceeds the native host limit.");
   const cap=await requestNativeCodex({type:"codex_capabilities",version:1},job);
@@ -95,6 +139,9 @@ async function runRepositoryReview(repo,window){
   report.limitations=[...report.limitations.slice(0,10),"Repository history review; commit authorship, runtime, user intent and delivery are not independently established."];
   const minimized=JSON.parse(buildCodeAnalyzerReport(report));
   minimized.projectReview=payload.repositoryReview;
+  // Record only older observations whose files have fresh retrieved patches.
+  // This is not a resolution claim: the dashboard requires a new supported rating.
+  if(prior.length)minimized.projectReview.rechecked=prior.map(c=>({dimension:c.dimension,evidence:c.evidence}));
   if(!minimized.codeAssessment?.criteria.some(c=>c.rating!=="unassessed"))throw Error("Assessment references did not survive export.");
   const saved=await storeAnalyzedReport(JSON.stringify(minimized),true);
   if(!saved.ok)throw Error(saved.error||"Repository review could not be saved.");
@@ -107,12 +154,14 @@ async function pollRepositoryReview(){
  try{
   const data=await chrome.storage.local.get(CODEANALYZER_LATEST);
   const archive=await readCodeAnalyzerArchive(data[CODEANALYZER_LATEST]);
-  const repos=reviewRepositories(archive);
+  const watches=await readCorrectionWatches();
+  const watch=watches.filter(w=>["waiting","reassessing"].includes(w.status)&&w.expires>Date.now()&&w.nextCheck<=Date.now()).sort((a,b)=>a.nextCheck-b.nextCheck)[0];
+  const repos=[...new Set([...reviewRepositories(archive),...watches.filter(w=>w.expires>Date.now()&&["waiting","reassessing"].includes(w.status)).map(w=>w.project)])].slice(0,12);
   if(!repos.length)return;
   const stored=(await chrome.storage.local.get(PROJECT_REVIEW_KEY))[PROJECT_REVIEW_KEY];
   const schedule=stored&&typeof stored==="object"?stored:{};
   const candidates=repos.filter(repo=>Date.now()>=(schedule[repo]?.nextCheck||0)).sort((a,b)=>(schedule[a]?.nextCheck||0)-(schedule[b]?.nextCheck||0));
-  const repo=candidates[0];if(!repo)return;
+  const repo=watch?.project||candidates[0];if(!repo)return;
   // Recover a completed review from the archive even if the worker stopped
   // after saving it and before recording the schedule.
   const previous=archive.map(e=>{try{return JSON.parse(e.raw).projectReview;}catch{return null;}}).find(r=>r?.repository===repo)?.head;
@@ -123,15 +172,23 @@ async function pollRepositoryReview(){
   let attempted=false;
   try{
    const list=await repositoryReviewList(repo);
-   const window=reviewWindow(list.shas,previous,list.more);
+   // An explicit correction bypasses ordinary polling cooldown, but only
+   // triggers Codex after a new head and a relevant patch are retrieved.
+   const window=reviewWindow(list.shas,watch?.base||previous,list.more);
+   if(watch&&!window){await patchCorrectionWatch(watch,{status:"waiting",nextCheck:Date.now()+PROJECT_WATCH_INTERVAL});state={...old,nextCheck:Date.now()+PROJECT_INTERVAL};await persist();return;}
    if(!window){state={nextCheck:Date.now()+PROJECT_INTERVAL};await persist();return;}
    if(analysisRunning)return;
    // Persist the next eligible time before native submission, including on
    // worker interruption. A due failed head is always eligible again.
    state=reviewAttempt(old,window.head,Date.now());await persist();attempted=true;
-   await runRepositoryReview(repo,window);
+   if(watch){window.watchPaths=watch.paths;await patchCorrectionWatch(watch,{status:"reassessing",head:window.head,nextCheck:Date.now()+PROJECT_FAILURE_INTERVAL});}
+   const result=await runRepositoryReview(repo,window,archive);
+   if(watch){
+    if(result?.waiting){await patchCorrectionWatch(watch,{status:"waiting",nextCheck:Date.now()+PROJECT_WATCH_INTERVAL,head:null});state={...old,nextCheck:Date.now()+PROJECT_INTERVAL};await persist();return;}
+    await patchCorrectionWatch(watch,{status:"reviewed",head:window.head,updatedAt:Date.now(),message:"Fresh patch assessment saved; individual findings depend on the evidence."});
+   }
    state={nextCheck:Date.now()+PROJECT_INTERVAL};
-  }catch(error){state={...state,nextCheck:Date.now()+(attempted?reviewRetryDelay(state.attempts):PROJECT_FAILURE_INTERVAL),error:String(error?.message||"Repository review unavailable").slice(0,200)};}
+  }catch(error){state={...state,nextCheck:Date.now()+(attempted?reviewRetryDelay(state.attempts):PROJECT_FAILURE_INTERVAL),error:String(error?.message||"Repository review unavailable").slice(0,200)};if(watch)await patchCorrectionWatch(watch,{status:"waiting",nextCheck:state.nextCheck,message:state.error});}
   await persist();
  }finally{projectPolling=false;}
 }

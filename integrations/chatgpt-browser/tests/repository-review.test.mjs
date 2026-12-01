@@ -38,7 +38,7 @@ function pollingHarness(initial={},start=1_000_000){
  let now=start,sha=head,fail=true,calls=0,archive=[{raw:JSON.stringify({tasks:[{evidence:[{commit:repo+"@"+head}]}]})}];
  const storage={[key]:{[repo]:initial}},snapshots=[];
  const context=vm.createContext({TextEncoder,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,Date:{now:()=>now},analysisRunning:null,CODEANALYZER_LATEST:"latest",
-  chrome:{storage:{local:{get:async k=>({[k]:storage[k]}),set:async value=>{Object.assign(storage,plain(value));snapshots.push(plain(storage[key][repo]));}}}},
+  chrome:{storage:{local:{get:async k=>({[k]:storage[k]}),set:async value=>{Object.assign(storage,plain(value));if(value[key])snapshots.push(plain(storage[key][repo]));}}}},
   readCodeAnalyzerArchive:async()=>archive,fetchVerificationPage:async()=>({body:[{sha}],more:false}),
   fakeRun:async(_repo,window)=>{calls++;assert.equal(storage[key][repo].failedHead,window.head);assert.ok(storage[key][repo].nextCheck>now);if(fail)throw Error("Temporary bridge failure");archive.unshift({raw:JSON.stringify({projectReview:{repository:repo,head:window.head},tasks:[{evidence:[{commit:repo+"@"+window.head}]}]})});}
  });
@@ -61,4 +61,14 @@ test("legacy locked-out schedule becomes eligible, backoff caps, new head resets
  h.advance(120*h.minute);await h.poll();assert.equal(h.state().attempts,4);assert.equal(h.state().nextCheck-h.now(),240*h.minute);
  h.advance(240*h.minute);await h.poll();assert.equal(h.calls(),3);assert.equal(h.state().attempts,4);assert.equal(h.state().nextCheck-h.now(),240*h.minute);
  h.newHead();h.advance(240*h.minute);await h.poll();assert.equal(h.state().failedHead,h.nextHead);assert.equal(h.state().attempts,1);assert.equal(h.state().nextCheck-h.now(),30*h.minute);
+});
+
+test("prior observations are included only for relevant changed paths and the same project",()=>{
+ const old={dimension:"correctness",rating:"weak",reason:"Duplicate IDs",evidence:[{commit:"owner/a@"+hashes[1],path:"src/storage.ts"}]};
+ const entry={raw:JSON.stringify({codeAssessment:{criteria:[old]}})};
+ const prior=vm.runInContext("priorReviewObservations",ctx);
+ assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,1);
+ assert.equal(prior([entry],"owner/b",[{sha:hashes[2],files:[{path:"src/storage.ts"}]}]).length,0);
+ assert.equal(prior([entry],"owner/a",[{sha:hashes[1],files:[{path:"src/storage.ts"}]}]).length,0);
+ assert.equal(prior([entry],"owner/a",[{sha:hashes[2],files:[{path:"src/layout.ts"}]}]).length,0);
 });
