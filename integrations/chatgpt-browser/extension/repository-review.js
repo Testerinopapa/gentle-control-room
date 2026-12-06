@@ -32,7 +32,7 @@ async function patchCorrectionWatch(w,patch){
 async function correctionReviewStatus(project){
  const w=(await readCorrectionWatches()).find(x=>x.project===project);
  if(!w)return null;
- return {status:w.expires<=Date.now()&&["waiting","reassessing"].includes(w.status)?"expired":w.status,head:w.head||null,message:w.message||"",updatedAt:w.updatedAt||null};
+ return {id:w.id,base:w.base||null,status:w.expires<=Date.now()&&["waiting","reassessing"].includes(w.status)?"expired":w.status,head:w.head||null,message:w.message||"",updatedAt:w.updatedAt||null};
 }
 function priorReviewObservations(archive,repo,records,window={shas:records.map(r=>r.sha)}){
  const patches=new Map();
