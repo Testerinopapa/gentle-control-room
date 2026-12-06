@@ -51,6 +51,7 @@ async function stageChatFix(message,sender){
   const id=message.requestId,prompt=chatFixPrompt(project,id,issues,job,message.includeDiff===true);
   // Snapshot head before submission; inability to read GitHub must not block delivery.
   let base=null;try{base=(await repositoryReviewList(project)).shas[0]||null;}catch{}
+  if(message.auto===true&&!FIX_SHA.test(base||""))throw Error("Auto Fix needs a verified GitHub base commit before delivery.");
   const ledgerKey="gcrChatFixDeliveryLedgerV1";
   const ledger=(await chrome.storage.session.get(ledgerKey))[ledgerKey];
   const entries=Array.isArray(ledger)?ledger.filter(e=>e&&typeof e.id==="string"&&typeof e.key==="string"&&e.at>Date.now()-86400000):[];
