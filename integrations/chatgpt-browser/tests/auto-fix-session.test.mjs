@@ -55,3 +55,14 @@ test("unapproved observations cannot be submitted",async()=>{
  assert.equal((await h.send({action:"autoNext",id:id(2),sessionId:id(1),criteria:[b]})).ok,false);
  assert.equal(h.submissions.length,0);
 });
+
+test("project-only authorization lets existing delivery select the chat once and pins the returned URL",async()=>{
+ const h=harness(),scope={repository:project,criteria:[a,b],targetUrl:""};
+ h.click(scope);
+ assert.equal((await h.send({action:"autoStart",id:id(1),...scope})).status,"auto-armed");
+ assert.equal((await h.send({action:"autoNext",id:id(2),sessionId:id(1),criteria:[a]})).status,"delivered");
+ assert.equal(h.submissions[0].targetUrl,"");
+ h.setState({id:id(2),status:"reviewed",base:"a".repeat(40),head:"b".repeat(40)});
+ assert.equal((await h.send({action:"autoNext",id:id(3),sessionId:id(1),criteria:[b]})).status,"delivered");
+ assert.equal(h.submissions[1].targetUrl,url);
+});

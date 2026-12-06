@@ -101,7 +101,7 @@
           !criteria.every(c=>c&&["weak","mixed"].includes(c.rating)&&typeof c.reason==="string"&&c.reason.length<=500&&Array.isArray(c.evidence)&&c.evidence.length>=1&&c.evidence.length<=6)){
           finish({ok:false,error:"Invalid approved Auto Fix scope."});return;
         }
-        let url;try{const u=new URL(data.targetUrl);if(!["https://chatgpt.com","https://chat.openai.com"].includes(u.origin)||!/^\/(?:g\/[^/]+\/)?c\/[a-zA-Z0-9-]+\/?$/.test(u.pathname)||u.username||u.password)throw Error();url=u.origin+u.pathname.replace(/\/$/,"");}catch{finish({ok:false,error:"Enter an exact existing ChatGPT conversation URL."});return;}
+        let url="";try{if(data.targetUrl){const u=new URL(data.targetUrl);if(!["https://chatgpt.com","https://chat.openai.com"].includes(u.origin)||!/^\/(?:g\/[^/]+\/)?c\/[a-zA-Z0-9-]+\/?$/.test(u.pathname)||u.username||u.password)throw Error();url=u.origin+u.pathname.replace(/\/$/,"");}}catch{finish({ok:false,error:"Enter an exact existing ChatGPT conversation URL."});return;}
         autoSession={id:data.id,project:data.repository,url,remaining:criteria.map(c=>JSON.stringify(c)),last:null,busy:false,expires:Date.now()+2*60*60*1000};
         finish({ok:true,status:"auto-armed",id:data.id,url});return;
       }
@@ -125,7 +125,8 @@
         const result=await chrome.runtime.sendMessage({type:"codeAnalyzerStageChatFix",repository:session.project,criteria:data.criteria,includeDiff:false,targetUrl:session.url,direct:true,auto:true,requestId:data.id});
         if(autoSession!==session){finish({ok:false,error:"Auto Fix stopped. An already submitted correction may still complete."});return;}
         if(!result?.ok||result.status!=="delivered"){fail(result?.error||"ChatGPT delivery was not confirmed; check the conversation before restarting.");return;}
-        session.last=result.id;session.busy=false;finish(result);
+        if(typeof result.url!=="string"||!result.url||(session.url&&session.url!==result.url)){fail("ChatGPT returned an unexpected conversation. Check delivery before restarting.");return;}
+        session.url=result.url;session.last=result.id;session.busy=false;finish(result);
       })().catch(e=>fail(String(e?.message||"Auto Fix delivery failed.")));
       return;
     }
