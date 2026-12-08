@@ -56,9 +56,15 @@
   const fixTypes={prepare:"codeAnalyzerPrepareFix",pushMain:"codeAnalyzerPushMain",read:"codeAnalyzerReadFix",diagnose:"codeAnalyzerFixDiagnostics",chat:"codeAnalyzerStageChatFix"};
   // The click is observed in the isolated world. A synthetic click or
   // standalone page postMessage cannot authorize a correction submission.
-  let directApproval=null,autoApproval=null,autoSession=null;
+  let directApproval=null,autoApproval=null,autoSession=null,auditApproval=null,auditBusy=false;
   document.addEventListener("click",event=>{
     if(!event.isTrusted||location.pathname!=="/dashboard")return;
+    const auditButton=event.target?.closest?.('button[data-codeanalyzer-website-audit]');
+    if(auditButton&&!auditButton.disabled&&auditButton.getAttribute("aria-disabled")!=="true"){
+      const url=auditButton.getAttribute("data-codeanalyzer-website-audit");
+      if(url&&url.length<=2048)auditApproval={url,until:Date.now()+2000};
+      return;
+    }
     const start=event.target?.closest?.('button[data-codeanalyzer-auto-start]');
     if(start&&!start.disabled&&start.getAttribute("aria-disabled")!=="true"){
       try{
@@ -77,7 +83,18 @@
     }catch{}
   },true);
   window.addEventListener("message",event=>{
-    if(event.source!==window||event.origin!==ORIGIN||location.pathname!=="/dashboard"||event.data?.type!=="CODEANALYZER_FIX_REQUEST_V1")return;
+    if(event.source!==window||event.origin!==ORIGIN||location.pathname!=="/dashboard")return;
+    if(event.data?.type==="CODEANALYZER_WEBSITE_AUDIT_V1"){
+      const {id,url}=event.data;
+      if(typeof id!=="string"||!/^[a-f0-9-]{36}$/i.test(id)||typeof url!=="string")return;
+      const approval=auditApproval;auditApproval=null;
+      const send=result=>window.postMessage({type:"CODEANALYZER_WEBSITE_AUDIT_RESULT_V1",id,result},ORIGIN);
+      if(!approval||approval.url!==url||approval.until<Date.now()||auditBusy){send({ok:false,error:"Use the explicit Run website audit button. Only one audit can run at once."});return;}
+      auditBusy=true;
+      Promise.resolve().then(()=>chrome.runtime.sendMessage({type:"codeAnalyzerWebsiteAudit",url,approved:true})).then(send).catch(()=>send({ok:false,error:"Extension disconnected. Reload and refresh."})).finally(()=>{auditBusy=false;});
+      return;
+    }
+    if(event.data?.type!=="CODEANALYZER_FIX_REQUEST_V1")return;
     const data=event.data;
     if(data.action==="publish"){window.postMessage({type:"CODEANALYZER_FIX_RESULT_V1",id:data.id,phase:"complete",result:{ok:false,error:"Update CodeAnalyzer to use Push to main."}},ORIGIN);return;}
     if(!Object.hasOwn(fixTypes,data.action)&&!["autoStart","autoNext","autoStop"].includes(data.action))return;
@@ -142,6 +159,7 @@
     if(data.action==="chat"){message.criteria=data.criteria;message.jobId=data.jobId;message.includeDiff=data.includeDiff===true;message.targetUrl=data.targetUrl||"";message.direct=true;message.requestId=data.id;}
     Promise.resolve().then(()=>chrome.runtime.sendMessage(message)).then(result=>send({phase:"complete",result})).catch(()=>send({phase:"complete",result:{ok:false,error:"Extension disconnected. Reload it and refresh the dashboard."}}));
   });
+  document.documentElement.setAttribute("data-codeanalyzer-website-audit","v1");
   document.documentElement.setAttribute("data-codeanalyzer-auto-fix","v1");
   document.documentElement.setAttribute("data-codeanalyzer-remediation","v2");
   document.documentElement.setAttribute("data-codeanalyzer-chat-fix","v2");
