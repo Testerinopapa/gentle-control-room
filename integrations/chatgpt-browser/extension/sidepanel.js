@@ -52,3 +52,23 @@ fixButton?.addEventListener("click",async()=>{
  catch(e){fixStatus.textContent=e.message||"Connection test failed.";}
  finally{fixButton.disabled=false;}
 });
+
+const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status"),auditPreviewNode=document.getElementById("active-audit-preview"),auditEvidence=document.getElementById("active-audit-evidence"),auditSend=document.getElementById("active-audit-send"),auditCancel=document.getElementById("active-audit-cancel");
+let auditId=null;
+function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvidence.textContent="";}
+captureButton.addEventListener("click",async event=>{
+  if(!event.isTrusted)return;
+  clearActivePreview();captureButton.disabled=true;auditStatus.textContent="Reading permitted page structure…";
+  try{const tab=await activeTab();const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab?.id,url:tab?.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
+    auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review exactly what will be sent to Codex.";
+  }catch(e){auditStatus.textContent=e.message;}
+  finally{captureButton.disabled=false;}
+});
+auditCancel.addEventListener("click",()=>{clearActivePreview();void chrome.runtime.sendMessage({type:"activeAuditCancel"});auditStatus.textContent="Cancelled. No evidence sent.";});
+auditSend.addEventListener("click",async event=>{
+  if(!event.isTrusted||!auditId)return;
+  const id=auditId;clearActivePreview();captureButton.disabled=true;auditStatus.textContent="Analyzing structural evidence with Codex…";
+  try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit saved. Open or refresh CodeAnalyzer to see the report.";}
+  catch(e){auditStatus.textContent=e.message;}
+  finally{captureButton.disabled=false;}
+});
