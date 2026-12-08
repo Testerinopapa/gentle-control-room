@@ -112,13 +112,19 @@ internal static class Program
       if (CodexBridge.IsCapabilitiesRequest(json))
       {
         WriteJson(stdout, new { ok = true, codexAnalyze = true,
-          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, remediationVersion = 2, remediationProgressVersion = 1, remediationPatchVersion = 1 });
+          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, remediationVersion = 2, remediationProgressVersion = 1, remediationPatchVersion = 1, websiteAuditVersion = 1 });
         return 0;
       }
 
       if (RemediationBridge.IsRequest(json))
       {
         WriteJson(stdout, RemediationBridge.HandleAsync(json, stage => WriteJson(stdout, new { type = "remediation_progress", stage })).GetAwaiter().GetResult());
+        return 0;
+      }
+
+      if (WebsiteAuditBridge.IsRequest(json))
+      {
+        WriteJson(stdout, WebsiteAuditBridge.AuditAsync(json).GetAwaiter().GetResult());
         return 0;
       }
 

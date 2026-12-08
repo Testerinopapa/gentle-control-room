@@ -1,0 +1,14 @@
+# Website Audit pilot
+Uses the existing signed-in Windows Codex CLI; no separate API key. Install a supported Node LTS and Chrome. Configure the dedicated MCP server in your existing `%USERPROFILE%\.codex\config.toml` (do not replace unrelated settings):
+
+```toml
+[mcp_servers.codeanalyzer_website]
+command = "cmd.exe"
+args = ["/d", "/c", "npx", "-y", "chrome-devtools-mcp@latest", "--isolated", "--no-usage-statistics"]
+enabled = false
+required = true
+startup_timeout_sec = 60
+enabled_tools = ["new_page", "list_pages", "take_snapshot", "list_console_messages", "list_network_requests"]
+```
+
+Review upstream dependencies and pin a reviewed package version for production. The native audit invocation enables only this named server relative to existing configuration; other configured MCP tools are not automatically disabled. Use a trusted Codex configuration without unrelated sensitive MCP servers for this pilot. The browser is a fresh isolated profile, not your signed-in browser. Rebuild/reinstall the native host using the existing installer and reload the unpacked extension, then refresh the updated dashboard. Start with a public page you are authorized to audit. This is an agent-reported, one-page diagnostic, not a site-wide crawl, verified performance benchmark, or penetration test. No bypass, cookie sharing, form submission, or write actions. URL validation and prompt constraints do not enforce network egress or independently verify tool provenance; before production add a browser origin/egress policy and verified tool-call artifacts. No reports are sent to the existing code analysis archive. 

@@ -1347,7 +1347,32 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
   return {ok:true,id,...await deliverCodeAnalyzerReport(id,silent)};
 }
 
+// Separate, user-approved website audit; shares the existing Codex job lock.
+async function runWebsiteAudit(message,sender){
+  if(!codeAnalyzerSender(sender))return {ok:false,error:"Unauthorized dashboard."};
+  let target;try{target=new URL(message.url);}catch{return {ok:false,error:"Invalid website URL."};}
+  if(message.approved!==true||target.protocol!=="https:"||target.username||target.password||target.search||target.hash||target.port||target.href.length>2048||!target.hostname.includes(".")||/^(?:[0-9.]+)$/.test(target.hostname)||/\.(?:local|internal|localhost)$/i.test(target.hostname))return {ok:false,error:"Approve a public HTTPS page without credentials, query or fragment."};
+  if(analysisRunning||fixBusy)return {ok:false,error:"Another Codex job is running."};
+  const job={automatic:false,cancelled:false,cancel:null};
+  analysisRunning=job;
+  try{
+    const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
+    if(caps?.websiteAuditVersion!==1)return {ok:false,error:"Reinstall the updated native host to enable Website Audit."};
+    const result=await requestNativeCodex({version:1,type:"website_audit",approved:true,url:target.href},job);
+    if(result?.ok!==true)return {ok:false,error:String(result?.error||"Codex audit failed.").slice(0,300)};
+    if(typeof result.output!=="string"||result.output.length>50000)return {ok:false,error:"Invalid audit output."};
+    let report;try{report=JSON.parse(result.output);}catch{return {ok:false,error:"Codex did not return the required JSON report."};}
+    if(!report||!["complete","partial","blocked","unavailable"].includes(report.status)||typeof report.summary!=="string"||report.summary.length>4000||!Array.isArray(report.observations)||report.observations.length>12||
+      !report.observations.every(o=>o&&["category","finding","evidence","recommendation"].every(k=>typeof o[k]==="string"&&o[k].length<=2000))||
+      (["blocked","unavailable"].includes(report.status)&&report.observations.length))return {ok:false,error:"Codex report failed validation."};
+    return {ok:true,report:{status:report.status,summary:report.summary,observations:report.observations.map(({category,finding,evidence,recommendation})=>({category,finding,evidence,recommendation})),url:target.href,createdAt:new Date().toISOString(),source:"codex-agent-reported"}};
+  }catch(e){return {ok:false,error:String(e?.message||"Website audit failed.").slice(0,300)};}
+  finally{if(analysisRunning===job)analysisRunning=null;}
+}
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if(message?.type==="codeAnalyzerWebsiteAudit"){
+    runWebsiteAudit(message,sender).then(respond).catch(()=>respond({ok:false,error:"Website audit failed."}));return true;
+  }
   if(message?.type==="codeAnalyzerStageChatFix"){
     stageChatFix(message,sender).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"ChatGPT handoff failed.").slice(0,300)}));return true;
   }

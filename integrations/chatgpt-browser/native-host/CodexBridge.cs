@@ -250,14 +250,16 @@ internal static class CodexBridge
     return await RunReadOnlyAsync(ActionableInstruction, evidence);
   }
 
-  internal static async Task<object> RunReadOnlyAsync(string instruction, string evidence)
+  internal static async Task<object> RunReadOnlyAsync(string instruction, string evidence, bool websiteAudit = false)
   {
     // No dynamic arguments. JSON and all instructions are passed via stdin,
     // never interpolated into a command line. "codex exec -" reads stdin.
     var start = new ProcessStartInfo
     {
       FileName = "cmd.exe",
-      Arguments = "/d /s /c \"codex exec --sandbox read-only --ephemeral --skip-git-repo-check -\"",
+      Arguments = websiteAudit
+        ? "/d /s /c \"codex exec --sandbox read-only --ephemeral --skip-git-repo-check -c mcp_servers.codeanalyzer_website.enabled=true -\""
+        : "/d /s /c \"codex exec --sandbox read-only --ephemeral --skip-git-repo-check -\"",
       WorkingDirectory = Path.GetTempPath(),
       RedirectStandardInput = true,
       RedirectStandardOutput = true,
