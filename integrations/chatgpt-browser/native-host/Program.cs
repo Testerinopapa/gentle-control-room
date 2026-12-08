@@ -59,7 +59,7 @@ internal static class Program
             CodexBridge.IsCapabilitiesRequest("""{"version":2,"type":"codex_capabilities"}""") ||
             CodexBridge.IsCapabilitiesRequest("""{"version":1,"type":"codex_analyze"}"""))
           return 1;
-        if (!RemediationBridge.SelfTest()) return 1;
+        if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest()) return 1;
         return 0;
       }
 

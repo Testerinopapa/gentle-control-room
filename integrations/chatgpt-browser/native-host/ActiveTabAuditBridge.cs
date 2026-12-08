@@ -34,6 +34,17 @@ internal static class ActiveTabAuditBridge
     catch (JsonException) { return false; }
     catch (UriFormatException) { return false; }
   }
+  internal static bool SelfTest()
+  {
+    var metrics = Metrics.ToDictionary(key => key, _ => 1);
+    var raw = JsonSerializer.Serialize(new { version = 1, type = "active_tab_audit", approved = true, evidence = new { url = "https://example.com/", metrics } });
+    if (!TryValidate(raw, out var evidence) || evidence.Contains("example.com", StringComparison.Ordinal) ||
+        TryValidate(raw.Replace("\"approved\":true", "\"approved\":false", StringComparison.Ordinal), out _) ||
+        TryValidate(raw.Replace("https://example.com/", "https://example.com/?secret=1", StringComparison.Ordinal), out _)) return false;
+    metrics["privateText"] = 1;
+    return !TryValidate(JsonSerializer.Serialize(new { version = 1, type = "active_tab_audit", approved = true, evidence = new { url = "https://example.com/", metrics } }), out _);
+  }
+
   internal static Task<object> AnalyzeAsync(string raw)
   {
     if (!TryValidate(raw, out var evidence)) return Task.FromResult<object>(new { ok = false, error = "Invalid approved structural metrics." });
