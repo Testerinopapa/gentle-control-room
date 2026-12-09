@@ -2786,3 +2786,15 @@ test("archive replay targets only the requesting authorized tab and preserves ne
  assert.equal((await sync(msg,sender)).status,"accepted");
  assert.equal(calls.length,1);assert.deepEqual(calls[0].args,[new URL(url).origin,latest.id,[latest.raw,older.raw]]);
 });
+
+test("standalone sidebar renders saved audit without a dashboard",async()=>{
+ const dom=new JSDOM(markup);
+ try{
+ const doc=dom.window.document,report={id:"saved",url:"https://example.com/",createdAt:"2026-12-09T00:00:00Z",summary:"Saved structural findings",observations:[],metrics:{h1:1}};
+ vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},chrome:{runtime:{sendMessage:async m=>m.type==="activeAuditReadHistory"?{ok:true,reports:[report]}:{ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."}},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ await tick();
+ assert.equal(doc.getElementById("audit-history-section").hidden,false);
+ assert.equal(doc.getElementById("audit-report-controls").hidden,false);
+ assert.match(doc.getElementById("audit-report").textContent,/Saved structural findings/);
+ }finally{dom.window.close();}
+});

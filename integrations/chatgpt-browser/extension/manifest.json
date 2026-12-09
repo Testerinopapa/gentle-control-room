@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gentle Control Room — ChatGPT Activity",
-  "version": "0.9.69",
+  "version": "0.9.71",
   "description": "Automatically analyzes ChatGPT coding conversations with explicit GitHub commit evidence using signed-in Codex. Disable the extension to stop.",
   "permissions": [
     "activeTab",
@@ -36,7 +36,7 @@
         "https://codeanalyzerboto.lovable.app/*"
       ],
       "js": [
-        "codeanalyzer-sync.js", "active-audit-sync.js"
+        "codeanalyzer-sync.js"
       ],
       "run_at": "document_idle"
     }

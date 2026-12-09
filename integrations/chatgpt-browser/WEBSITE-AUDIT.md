@@ -18,3 +18,6 @@ On an authorized public page, click the Edge toolbar extension icon, choose Audi
 
 ### Site-specific access (0.9.69)
 The sidebar does not depend on activeTab access being granted by the toolbar. When Edge withholds the active tab URL, enter the current authorized site's HTTPS address and click Audit current page. The extension requests only that exact HTTPS origin using optional host permissions. It verifies that the same tab is active and matches the approved origin before the existing one-shot structural capture. Denial or mismatch stops collection. The browser may retain this permission; revoke it in the extension's site-access settings when no longer needed. No changes to website restrictions or challenge handling.
+
+### Standalone website auditing (0.9.71)
+The extension displays each completed report directly in the sidebar and retains the latest 20 reports locally. The previous latest report is included automatically. Select an older report or download its JSON without visiting the dashboard. Website audit reports are no longer synchronized to the web app. Existing coding analysis synchronization is unchanged. Site-specific permission, capture review, and native Codex analysis remain required.

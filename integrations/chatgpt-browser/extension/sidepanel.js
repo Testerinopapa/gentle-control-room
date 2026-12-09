@@ -14,6 +14,7 @@ function canShowActiveAudit(url){
 }
 let busy=false,refreshVersion=0,manualMessage=null;
 let displayedAuditTab=null;
+let savedReports=[],historyLoaded=false,historyLoading=false,selectedReportId=null;
 function selectedAuditOrigin(raw){
   const value=String(raw||"").trim();
   if(!value||value.length>2048)return null;
@@ -44,6 +45,9 @@ async function refresh(){
     const capture=document.getElementById("active-audit-capture");
     if(capture&&!capture.dataset.auditRunning)capture.disabled=!(unknownUrl||auditEligible);
     if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
+    const historySection=document.getElementById("audit-history-section");
+    if(historySection)historySection.hidden=!(auditEligible||unknownUrl||savedReports.length);
+    if(!historyLoaded&&!historyLoading)void loadAuditHistory();
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
     if(version!==refreshVersion||busy)return;
@@ -107,7 +111,46 @@ auditCancel?.addEventListener("click",()=>{clearActivePreview();void chrome.runt
 auditSend?.addEventListener("click",async event=>{
   if(!event.isTrusted||!auditId)return;
   const id=auditId;clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Analyzing structural evidence with Codex…";
-  try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit saved. Open or refresh CodeAnalyzer to see the report.";}
+  try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit complete. Report saved below.";showAuditReports(r.reports||[],true);}
   catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
+});
+
+function addAuditText(parent,tag,value){
+  const node=document.createElement(tag);node.textContent=String(value??"");parent.appendChild(node);return node;
+}
+function showAuditReports(reports,latest=false){
+  if(!Array.isArray(reports))return;
+  savedReports=reports;historyLoaded=true;
+  const section=document.getElementById("audit-history-section"),status=document.getElementById("audit-history-status"),controls=document.getElementById("audit-report-controls"),select=document.getElementById("audit-history-select");
+  if(!section||!status||!controls||!select)return;
+  if(reports.length)section.hidden=false;
+  status.textContent=reports.length?reports.length+" locally saved report"+(reports.length===1?"":"s"):"No completed audits saved yet.";
+  controls.hidden=!reports.length;select.replaceChildren();
+  for(const report of reports){const option=document.createElement("option");option.value=report.id;option.textContent=new Date(report.createdAt).toLocaleString()+" · "+report.url;select.appendChild(option);}
+  if(latest||!reports.some(r=>r.id===selectedReportId))selectedReportId=reports[0]?.id||null;
+  if(selectedReportId)select.value=selectedReportId;
+  renderAuditReport();
+}
+function renderAuditReport(){
+  const target=document.getElementById("audit-report");if(!target)return;target.replaceChildren();
+  const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
+  addAuditText(target,"h3","Partial structural audit");addAuditText(target,"p",report.url);
+  addAuditText(target,"p",report.summary);
+  addAuditText(target,"p","One-page numeric observations; AI interpretation is not independent verification.");
+  for(const o of report.observations){const article=document.createElement("section");article.style.borderTop="1px solid #ddd";addAuditText(article,"h4",o.category+" — "+o.finding);addAuditText(article,"p","Evidence: "+o.evidence);addAuditText(article,"p","Recommendation: "+o.recommendation);target.appendChild(article);}
+  const details=document.createElement("details");addAuditText(details,"summary","Captured metrics");for(const [k,v] of Object.entries(report.metrics||{}))addAuditText(details,"p",k+": "+v);target.appendChild(details);
+}
+async function loadAuditHistory(){
+  historyLoading=true;
+  try{const r=await chrome.runtime.sendMessage({type:"activeAuditReadHistory"});if(r?.ok&&Array.isArray(r.reports))showAuditReports(r.reports);}
+  catch{const status=document.getElementById("audit-history-status");if(status)status.textContent="Could not load locally saved reports. Reopen the sidebar.";}
+  finally{historyLoading=false;historyLoaded=true;}
+}
+document.getElementById("audit-history-select")?.addEventListener("change",event=>{selectedReportId=event.target.value;renderAuditReport();});
+document.getElementById("audit-download")?.addEventListener("click",event=>{
+  if(!event.isTrusted)return;
+  const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="website-audit-"+report.id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
