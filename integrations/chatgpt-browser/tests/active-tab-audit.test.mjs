@@ -208,3 +208,26 @@ test("security scope excludes existing nonsecurity findings and skips unnecessar
  assert.equal(a.ok,true);assert.equal(a.reports[0].scope,"security");assert.equal(a.reports[0].observations.length,0);
  assert.equal(a.reports[0].codexStatus,"not-needed");assert.equal(s.calls.length,0);
 });
+
+test("single audit header workflow performs at most one normal reload and binds the new response",async()=>{
+ const data={},reloads=[];
+ const url="https://example.com/";
+ const ctx=vm.createContext({URL,Date,JSON,setTimeout,activeAuditUrl:u=>u,approvedActiveAuditTab:async()=>true,chrome:{webRequest:{onCompleted:{addListener(){}}},tabs:{get:async()=>({active:true,status:"complete",url}),reload:async(id,options)=>{
+  reloads.push({id,options});
+  await ctx.observeSecurityHeaders({tabId:id,type:"main_frame",frameId:0,statusCode:200,method:"GET",url,documentId:"new-doc",timeStamp:Date.now(),responseHeaders:[{name:"Content-Type",value:"text/html"}]});
+ }},storage:{session:{get:async k=>({[k]:data[k]}),set:async x=>Object.assign(data,x),remove:async k=>delete data[k]}}}});
+ vm.runInContext(readFileSync(new URL("../extension/security-headers.js",import.meta.url),"utf8"),ctx);
+ assert.equal(await ctx.reloadForSecurityHeaders(7,url,null),false);assert.equal(reloads.length,0);
+ assert.equal(await ctx.reloadForSecurityHeaders(7,url,"old-doc"),true);
+ assert.equal(reloads.length,1);assert.equal(reloads[0].id,7);assert.equal(reloads[0].options.bypassCache,false);
+ assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc")).status,"completed");
+ assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc")).status,"not-captured");
+});
+test("unified button passes explicit reload intent and removes separate header UI",()=>{
+ const panel=readFileSync(new URL("../extension/sidepanel.js",import.meta.url),"utf8");
+ const html=readFileSync(new URL("../extension/sidepanel.html",import.meta.url),"utf8");
+ assert.ok(panel.includes('scope:"security",reloadForHeaders:true'));
+ assert.ok(!html.includes('id="active-audit-headers"'));
+ assert.ok(!panel.includes('activeAuditArmHeaders'));
+ assert.ok(html.includes("reloads the selected public page once"));
+});

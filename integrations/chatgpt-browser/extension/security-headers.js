@@ -53,11 +53,11 @@ function classifySecurityHeaders(headers){
   else add("framing",validXfo?"observed":"review","medium","Review framing restrictions",validXfo?"Recognized X-Frame-Options observed.":"Neither a recognized X-Frame-Options value nor a response CSP frame-ancestors directive was observed.","Confirm intended embedding behavior and configure appropriate framing restrictions. Verify actual effective policy separately.");
   return {status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
 }
-async function armSecurityHeaders(tabId,url){
+async function armSecurityHeaders(tabId,url,previousDocumentId=null){
   if(!chrome.webRequest?.onCompleted||!chrome.storage?.session)return {ok:false,error:"Header observation is unavailable in this browser."};
   return headerAuditSerial(async()=>{
     if(!await approvedActiveAuditTab(tabId,url))return {ok:false,error:"Select a completed public page first."};
-    await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{tabId,url,armedAt:Date.now(),until:Date.now()+120000}});
+    await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{tabId,url,previousDocumentId,armedAt:Date.now(),until:Date.now()+120000}});
     return {ok:true};
   });
 }
@@ -67,7 +67,7 @@ async function observeSecurityHeaders(details){
     const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
     if(!state)return;
     if(state.until<Date.now()){await chrome.storage.session.remove(HEADER_AUDIT_KEY);return;}
-    if(state.result||state.tabId!==details.tabId||state.url!==details.url||details.timeStamp<state.armedAt||!activeAuditUrl(details.url))return;
+    if(state.result||state.previousDocumentId===details.documentId||state.tabId!==details.tabId||state.url!==details.url||details.timeStamp<state.armedAt||!activeAuditUrl(details.url))return;
     // Only the explicitly armed document is classified, and raw values are discarded.
     const result=classifySecurityHeaders(details.responseHeaders);
     await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{...state,documentId:details.documentId,result}});
@@ -79,9 +79,9 @@ async function takeSecurityHeaders(tabId,url,documentId){
     const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
     if(!state)return {status:"not-captured",checks:[]};
     if(state.until<Date.now()){await chrome.storage.session.remove(HEADER_AUDIT_KEY);return {status:"not-captured",checks:[]};}
-    if(state.tabId!==tabId||state.url!==url||!state.result)return {status:"not-captured",checks:[]};
+    if(state.tabId!==tabId||state.url!==url)return {status:"not-captured",checks:[]};
     await chrome.storage.session.remove(HEADER_AUDIT_KEY);
-    return documentId&&state.documentId===documentId?state.result:{status:"not-captured",checks:[]};
+    return state.result&&documentId&&state.documentId===documentId?state.result:{status:"not-captured",checks:[]};
   });
 }
 async function clearSecurityHeaders(tabId){
@@ -91,5 +91,36 @@ async function clearSecurityHeaders(tabId){
     if(state&&(tabId===undefined||state.tabId===tabId))await chrome.storage.session.remove(HEADER_AUDIT_KEY);
   });
 }
-// One passive listener; no blocking, request modification or automatic reload.
+// Only the explicitly disclosed Audit current page click can initiate one
+// normal reload. Do not bypass cache, retry, accept a redirect, or submit forms.
+let headerReloadBusy=false;
+async function reloadForSecurityHeaders(tabId,url,previousDocumentId){
+  if(headerReloadBusy||!previousDocumentId||!chrome.tabs?.reload||!chrome.webRequest?.onCompleted||!chrome.storage?.session)return false;
+  headerReloadBusy=true;
+  try{
+    const armed=await armSecurityHeaders(tabId,url,previousDocumentId);
+    if(!armed.ok)return false;
+    if(!await approvedActiveAuditTab(tabId,url)){await clearSecurityHeaders(tabId);return false;}
+    try{await chrome.tabs.reload(tabId,{bypassCache:false});}
+    catch{await clearSecurityHeaders(tabId);return false;}
+    const deadline=Date.now()+20000;
+    while(Date.now()<deadline){
+      const tab=await chrome.tabs.get(tabId).catch(()=>null);
+      if(!tab?.active||activeAuditUrl(tab.url)!==url){await clearSecurityHeaders(tabId);return false;}
+      const captured=await headerAuditSerial(async()=>{
+        const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
+        return Boolean(state?.result&&state.tabId===tabId&&state.url===url&&state.documentId!==previousDocumentId);
+      });
+      if(captured&&tab.status==="complete")return true;
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    // A missing response is not a security finding. The caller rechecks
+    // the current document and can still save the remaining passive checks.
+    return false;
+  }catch{
+    await clearSecurityHeaders(tabId).catch(()=>{});
+    return false;
+  }finally{headerReloadBusy=false;}
+}
+// One passive listener; no blocking or request modification.
 chrome.webRequest?.onCompleted?.addListener(details=>{void observeSecurityHeaders(details).catch(()=>{});},{urls:["https://*/*"],types:["main_frame"]},["responseHeaders"]);

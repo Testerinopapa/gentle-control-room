@@ -88,27 +88,9 @@ fixButton?.addEventListener("click",async()=>{
 const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status"),auditPreviewNode=document.getElementById("active-audit-preview"),auditEvidence=document.getElementById("active-audit-evidence"),auditSend=document.getElementById("active-audit-send"),auditCancel=document.getElementById("active-audit-cancel");
 let auditId=null;
 function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvidence.textContent="";}
-const prepareHeaders=document.getElementById("active-audit-headers");
-prepareHeaders?.addEventListener("click",async event=>{
-  if(!event.isTrusted)return;
-  prepareHeaders.disabled=true;clearActivePreview();
-  try{
-    const selected=displayedAuditTab;
-    if(!Number.isInteger(selected?.id))throw Error("Select a public website tab first.");
-    const origin=selectedAuditOrigin(selected.url||document.getElementById("active-audit-url")?.value);
-    if(!origin)throw Error("Enter the HTTPS address of the current public page.");
-    if(!await requestAuditSiteAccess(origin))throw Error("Site access was not granted.");
-    const tab=await activeTab();
-    if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)throw Error("The active page changed.");
-    const r=await chrome.runtime.sendMessage({type:"activeAuditArmHeaders",tabId:tab.id,url:tab.url});
-    if(!r?.ok)throw Error(r?.error||"Could not prepare header capture.");
-    auditStatus.textContent="Reload this page normally, then click Audit current page within two minutes. Only the matching document response is eligible.";
-  }catch(e){auditStatus.textContent=e.message;}
-  finally{prepareHeaders.disabled=false;}
-});
 captureButton?.addEventListener("click",async event=>{
   if(!event.isTrusted)return;
-  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Checking passive security evidence…";
+  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Running security checks (one normal page reload for headers)…";
   try{
     const selected=displayedAuditTab;
     if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
@@ -120,7 +102,7 @@ captureButton?.addEventListener("click",async event=>{
     const tab=await activeTab();
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)
       throw Error("The active page does not match the approved site, or Edge still withholds access. No evidence collected.");
-    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url,scope:"security"});if(!r?.ok)throw Error(r?.error||"Capture failed.");
+    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url,scope:"security",reloadForHeaders:true});if(!r?.ok)throw Error(r?.error||"Capture failed.");
     auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review captured checks. Codex receives numeric metrics, rule IDs, severity, review status and affected-node counts; no page text or element paths.";
   }catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
@@ -157,7 +139,7 @@ function renderAuditReport(){
   addAuditText(target,"p",report.summary);
   if(report.headers){
     addAuditText(target,"h3","Security · HTTP response headers");
-    if(report.headers.status!=="completed")addAuditText(target,"p","No matching header capture. Prepare header capture, reload normally, and audit within two minutes. Header security remains unknown.");
+    if(report.headers.status!=="completed")addAuditText(target,"p","No matching header capture from this audit. Header security remains unknown; the other passive checks are unaffected.");
     else{
       addAuditText(target,"p","MDN HTTP Observatory · adapted response-only checks. No complete security score.");
       for(const [name,result] of Object.entries(report.headers.results||{}))addAuditText(target,"p",name+": "+result.replaceAll("-"," "));

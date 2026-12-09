@@ -187,20 +187,31 @@ async function approvedActiveAuditTab(tabId,url){
 async function handleActiveTabAudit(message,sender){
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
   if(message.type==="activeAuditReadHistory")return {ok:true,reports:auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]))};
-  if(message.type==="activeAuditArmHeaders"){
-    const url=activeAuditUrl(message.url);
-    if(!url||!Number.isInteger(message.tabId))return {ok:false,error:"Select a public HTTPS page first."};
-    return armSecurityHeaders(message.tabId,url);
-  }
   if(message.type==="activeAuditPreview"){
     activeAuditPreview=null;
     const url=activeAuditUrl(message.url);
     if(!url||!Number.isInteger(message.tabId)||!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Open an authorized, public HTTPS page and click the extension toolbar icon."};
     try{
-      const result=await chrome.scripting.executeScript({target:{tabId:message.tabId},func:captureActiveAudit,args:[url]});
-      const evidence=result?.[0]?.result;
+      let result=await chrome.scripting.executeScript({target:{tabId:message.tabId},func:captureActiveAudit,args:[url]});
+      let evidence=result?.[0]?.result;
       if(!evidence||evidence.error||evidence.url!==url||!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:evidence?.error||"Page changed or capture failed."};
       const securityFocus=message.scope==="security";
+      if(securityFocus&&message.reloadForHeaders===true&&typeof reloadForSecurityHeaders==="function"){
+        const previousDocumentId=result[0].documentId;
+        await reloadForSecurityHeaders(message.tabId,url,previousDocumentId);
+        if(!await approvedActiveAuditTab(message.tabId,url)){
+          await clearSecurityHeaders(message.tabId);
+          return {ok:false,error:"Page changed or did not finish loading. Audit stopped."};
+        }
+        // Revalidate public content and use only evidence from the resulting
+        // document, never mix pre-reload script entries and response headers.
+        result=await chrome.scripting.executeScript({target:{tabId:message.tabId},func:captureActiveAudit,args:[url]});
+        evidence=result?.[0]?.result;
+        if(!evidence||evidence.error||evidence.url!==url||!await approvedActiveAuditTab(message.tabId,url)){
+          await clearSecurityHeaders(message.tabId);
+          return {ok:false,error:evidence?.error||"Page changed or capture failed."};
+        }
+      }
       const target=result[0].documentId?{tabId:message.tabId,documentIds:[result[0].documentId]}:{tabId:message.tabId};
       let accessibility={status:"unavailable",checks:[],incompleteRules:0,violationRules:0};
       try{
@@ -232,7 +243,10 @@ async function handleActiveTabAudit(message,sender){
       const id=crypto.randomUUID();
       activeAuditPreview={id,tabId:message.tabId,url,evidence,until:Date.now()+120000};
       return {ok:true,id,evidence};
-    }catch{return {ok:false,error:"Cannot inspect this page. Check the site-specific permission in Edge. No evidence collected."};}
+    }catch{
+      if(typeof clearSecurityHeaders==="function")await clearSecurityHeaders(message.tabId).catch(()=>{});
+      return {ok:false,error:"Cannot inspect this page. Check the site-specific permission in Edge. No evidence collected."};
+    }
   }
   if(message.type==="activeAuditCancel"){activeAuditPreview=null;if(typeof clearSecurityHeaders==="function")await clearSecurityHeaders();return {ok:true};}
   if(message.type!=="activeAuditAnalyze")return {ok:false};
