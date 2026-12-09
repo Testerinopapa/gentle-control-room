@@ -179,7 +179,21 @@ async function handleActiveTabAudit(message,sender){
     const detected=observations.filter(o=>o.kind==="detected").length;
     const review=observations.length-detected;
     const accessibility=preview.evidence.accessibility;
-    let codexSummary=null,codexStatus="unavailable",codexError=null,stage="handshake";
+    let codexSummary=null,codexPlan=null,codexStatus="unavailable",codexError=null,stage="handshake";
+    const selected=observations.slice(0,12);
+    const findings=selected.map(o=>({rule:o.rule,severity:o.severity,kind:o.kind,affectedNodes:Number.isInteger(o.affectedNodes)?o.affectedNodes:null}));
+    const performance=Object.fromEntries(["ttfbMs","firstContentfulPaintMs","domContentLoadedMs","loadMs"].map(k=>[k,preview.evidence.performance?.[k]??null]));
+    const validText=(v,max)=>typeof v==="string"&&v.trim().length>0&&v.length<=max;
+    function validatePlan(r){
+      if(r?.status!=="partial"||!validText(r.summary,1200)||!Array.isArray(r.actions)||r.actions.length!==findings.length)return null;
+      const actions=new Map();
+      for(const a of r.actions){
+        if(!a||!findings.some(f=>f.rule===a.rule)||actions.has(a.rule)||!["low","medium","high","unknown"].includes(a.effort)||!["impact","implementation","verification"].every(k=>validText(a[k],600)))return null;
+        actions.set(a.rule,{rule:a.rule,impact:a.impact,effort:a.effort,implementation:a.implementation,verification:a.verification});
+      }
+      // Order by observed severity, not the model's suggested ranking.
+      return {summary:r.summary,actions:findings.map(f=>actions.get(f.rule)),coveredFindings:findings.length,totalFindings:observations.length};
+    }
     const messages={
       "unsupported-host":"The native host does not advertise active-tab audit support. Reinstall the current host.",
       "host-not-found":"Edge could not locate the registered native messaging host.",
@@ -189,7 +203,7 @@ async function handleActiveTabAudit(message,sender){
       "bridge-disconnected":"The native messaging connection closed before a response.",
       "bridge-unavailable":"The extension could not open the native messaging connection.",
       "bridge-timeout":"The extension timed out waiting for the native host.",
-      "invalid-evidence":"The native host rejected the approved numeric evidence.",
+      "invalid-evidence":"The native host rejected the approved audit evidence.",
       "cli-not-found":"The native process could not find the Codex CLI on its PATH.",
       "usage-or-rate-limit":"Codex stderr indicated a usage or rate limit.",
       "authentication":"Codex stderr indicated an authentication error.",
@@ -202,7 +216,7 @@ async function handleActiveTabAudit(message,sender){
       "empty-output":"Codex returned no answer.",
       "oversized-output":"Codex returned an oversized answer.",
       "invalid-json":"The native host returned a response that was not valid JSON.",
-      "invalid-schema":"Codex returned JSON without the required partial-report summary.",
+      "invalid-schema":"Codex returned JSON that did not match the required report schema or supplied rule IDs.",
       "native-rejected":"The native host rejected the request without a recognized error code.",
       "unexpected-error":"An unclassified integration error occurred."
     };
@@ -216,7 +230,10 @@ async function handleActiveTabAudit(message,sender){
       if(caps?.activeTabAuditVersion!==1)fail("unsupported-host");
       else{
         stage="native-execution";
-        const result=await requestNativeCodex({version:1,type:"active_tab_audit",approved:true,evidence:{url:preview.url,metrics:preview.evidence.metrics}},job);
+        const structured=caps.activeTabAuditReportVersion===1;
+        const evidence={url:preview.url,metrics:preview.evidence.metrics};
+        if(structured)Object.assign(evidence,{findings,performance});
+        const result=await requestNativeCodex({version:structured?2:1,type:"active_tab_audit",approved:true,evidence},job);
         codexStatus="failed";
         if(result?.ok!==true){
           // Legacy host errors are mapped by exact known messages only.
@@ -234,7 +251,11 @@ async function handleActiveTabAudit(message,sender){
           let r;
           try{r=JSON.parse(result.output);}catch{fail("invalid-json");}
           if(!codexError){
-            if(r?.status==="partial"&&typeof r.summary==="string"&&r.summary.trim()&&r.summary.length<=4000){codexSummary=r.summary;codexStatus="completed";}
+            if(structured){
+              codexPlan=validatePlan(r);
+              if(codexPlan){codexSummary=codexPlan.summary;codexStatus="completed";}
+              else fail("invalid-schema");
+            }else if(r?.status==="partial"&&validText(r.summary,4000)){codexSummary=r.summary;codexStatus="completed";}
             else fail("invalid-schema");
           }
         }
@@ -245,7 +266,7 @@ async function handleActiveTabAudit(message,sender){
       fail(Object.hasOwn(messages,e?.code)?e.code:legacy[e?.message]||"unexpected-error");
     }
     const summary=detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary,codexStatus,codexError};
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary,codexPlan,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});

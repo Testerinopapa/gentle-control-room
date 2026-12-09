@@ -103,7 +103,7 @@ captureButton?.addEventListener("click",async event=>{
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)
       throw Error("The active page does not match the approved site, or Edge still withholds access. No evidence collected.");
     const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
-    auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review captured checks. Only the original numeric metrics are sent to Codex.";
+    auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review captured checks. Codex receives numeric metrics, rule IDs, severity, review status and affected-node counts; no page text or element paths.";
   }catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
 });
@@ -137,6 +137,11 @@ function renderAuditReport(){
   const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
   addAuditText(target,"h3",report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
+  if(report.codexPlan){
+    addAuditText(target,"h3","Executive summary · Codex");
+    addAuditText(target,"p",report.codexPlan.summary);
+    addAuditText(target,"p","AI-proposed action plan · "+report.codexPlan.coveredFindings+" of "+report.codexPlan.totalFindings+" findings. Effort estimates are provisional; no fixes have been applied.");
+  }
   addAuditText(target,"p",report.source==="local-automated-checks"?"Detected issues are automated rule results. Review signals need human verification.":"One-page numeric observations; AI interpretation is not independent verification.");
   if(report.accessibility?.status==="completed"&&report.accessibility.violationRules>report.accessibility.reportedRules)addAuditText(target,"p","Accessibility results limited to the 40 highest-priority rules.");
   for(const o of report.observations){const article=document.createElement("section");article.style.borderTop="1px solid #ddd";if(o.severity)addAuditText(article,"p",o.severity.toUpperCase()+" · "+(o.kind==="review"?"Needs review":"Detected"));addAuditText(article,"h4",o.category+" — "+o.finding);addAuditText(article,"p","Evidence: "+o.evidence);addAuditText(article,"p","Recommendation: "+o.recommendation);
@@ -148,6 +153,15 @@ function renderAuditReport(){
       article.appendChild(details);
     }
     if(o.fix?.instructions){addAuditText(article,"p","Suggested fix: "+o.fix.instructions);if(o.fix.example){const example=addAuditText(article,"pre",o.fix.example);example.style.whiteSpace="pre-wrap";example.style.overflowWrap="anywhere";}}
+    const action=report.codexPlan?.actions?.find(a=>a.rule===o.rule);
+    if(action){
+      const plan=document.createElement("details");plan.open=true;
+      addAuditText(plan,"summary","Action plan · estimated effort: "+action.effort);
+      addAuditText(plan,"p","Potential impact: "+action.impact);
+      addAuditText(plan,"p","Implementation: "+action.implementation);
+      addAuditText(plan,"p","Verification: "+action.verification);
+      article.appendChild(plan);
+    }
     target.appendChild(article);}
   if(report.performance){const details=document.createElement("details");addAuditText(details,"summary","Current session performance");for(const [k,v] of Object.entries(report.performance))addAuditText(details,"p",k+": "+(v===null?"Unavailable":v+" ms"));target.appendChild(details);}
   if(report.codexStatus&&report.codexStatus!=="completed"){
@@ -158,7 +172,7 @@ function renderAuditReport(){
       addAuditText(target,"p","Stage: "+d.stage+" · Code: "+d.code+(Number.isInteger(d.exitCode)?" · Exit code: "+d.exitCode:""));
     }
   }
-  if(report.codexSummary){const details=document.createElement("details");addAuditText(details,"summary","Codex metrics commentary");addAuditText(details,"p",report.codexSummary);target.appendChild(details);}
+  if(report.codexSummary&&!report.codexPlan){const details=document.createElement("details");addAuditText(details,"summary","Codex metrics commentary");addAuditText(details,"p",report.codexSummary);target.appendChild(details);}
   const details=document.createElement("details");addAuditText(details,"summary","Captured metrics");for(const [k,v] of Object.entries(report.metrics||{}))addAuditText(details,"p",k+": "+v);target.appendChild(details);
 }
 async function loadAuditHistory(){

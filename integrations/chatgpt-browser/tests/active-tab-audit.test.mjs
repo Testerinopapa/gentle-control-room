@@ -124,3 +124,25 @@ test("Codex failure stages are saved without raw error content",async()=>{
   if(code==="usage-or-rate-limit")assert.equal(report.codexError.exitCode,1);
  }
 });
+
+test("structured Codex plan uses only safe evidence and preserves local findings",async()=>{
+ const s=setup();
+ s.setNative(m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1,activeTabAuditReportVersion:1}:{ok:true,output:JSON.stringify({status:"partial",summary:"Prioritize accessibility.",actions:[{rule:"missing-description",impact:"Potential search snippet impact",effort:"low",implementation:"Add accurate metadata.",verification:"Inspect the meta description."},{rule:"axe:button-name",impact:"Screen reader users may not know the action.",effort:"unknown",implementation:"Give the button a meaningful label.",verification:"Rerun axe and check the accessible name."}]})});
+ const r=await s.preview();const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+ assert.equal(a.ok,true);const report=a.reports[0];
+ assert.equal(s.calls[1].version,2);
+ assert.deepEqual(Object.keys(s.calls[1].evidence).sort(),["findings","metrics","performance","url"]);
+ assert.deepEqual(Object.keys(s.calls[1].evidence.findings[0]).sort(),["affectedNodes","kind","rule","severity"]);
+ assert.equal(report.codexStatus,"completed");assert.equal(report.codexPlan.coveredFindings,2);
+ assert.equal(report.codexPlan.actions[0].rule,"axe:button-name");
+ assert.equal(report.observations[0].severity,"high");assert.equal(report.observations.length,2);
+});
+test("structured Codex output cannot add, omit or duplicate rule IDs",async()=>{
+ const action=rule=>({rule,impact:"Potential impact",effort:"low",implementation:"Review",verification:"Check"});
+ for(const actions of [[action("invented-rule"),action("missing-description")],[action("axe:button-name")],[action("axe:button-name"),action("axe:button-name")]]){
+  const s=setup();s.setNative(m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1,activeTabAuditReportVersion:1}:{ok:true,output:JSON.stringify({status:"partial",summary:"Summary",actions})});
+  const r=await s.preview();const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+  assert.equal(a.ok,true);assert.equal(a.reports[0].codexStatus,"invalid-output");assert.equal(a.reports[0].codexPlan,null);
+  assert.equal(a.reports[0].observations.length,2);
+ }
+});

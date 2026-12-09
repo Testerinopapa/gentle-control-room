@@ -116,7 +116,7 @@ internal static class Program
       if (CodexBridge.IsCapabilitiesRequest(json))
       {
         WriteJson(stdout, new { ok = true, codexAnalyze = true,
-          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, remediationVersion = 2, remediationProgressVersion = 1, remediationPatchVersion = 1, websiteAuditVersion = 1, activeTabAuditVersion = 1 });
+          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, remediationVersion = 2, remediationProgressVersion = 1, remediationPatchVersion = 1, websiteAuditVersion = 1, activeTabAuditVersion = 1, activeTabAuditReportVersion = 1 });
         return 0;
       }
 
