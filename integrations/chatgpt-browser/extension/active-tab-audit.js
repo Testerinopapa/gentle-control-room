@@ -196,9 +196,10 @@ async function handleActiveTabAudit(message,sender){
       let evidence=result?.[0]?.result;
       if(!evidence||evidence.error||evidence.url!==url||!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:evidence?.error||"Page changed or capture failed."};
       const securityFocus=message.scope==="security";
+      let headerAttempt=null;
       if(securityFocus&&message.reloadForHeaders===true&&typeof reloadForSecurityHeaders==="function"){
         const previousDocumentId=result[0].documentId;
-        await reloadForSecurityHeaders(message.tabId,url,previousDocumentId);
+        headerAttempt=await reloadForSecurityHeaders(message.tabId,url,previousDocumentId);
         if(!await approvedActiveAuditTab(message.tabId,url)){
           await clearSecurityHeaders(message.tabId);
           return {ok:false,error:"Page changed or did not finish loading. Audit stopped."};
@@ -232,7 +233,7 @@ async function handleActiveTabAudit(message,sender){
       if(!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Page changed during audit."};
       evidence.security=security;
       evidence.securityFocus=securityFocus;
-      const headers=typeof takeSecurityHeaders==="function"?await takeSecurityHeaders(message.tabId,url,result[0].documentId):{status:"not-captured",checks:[]};
+      const headers=typeof takeSecurityHeaders==="function"?await takeSecurityHeaders(message.tabId,url,result[0].documentId,headerAttempt):{status:"not-captured",checks:[],diagnostic:{code:"observer-unavailable"}};
       evidence.headers=headers;
       evidence.checks=[...(securityFocus?[]:evidence.checks||[]),...accessibility.checks,...headers.checks];
       if(security.matchedComponents>0){

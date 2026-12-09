@@ -54,34 +54,64 @@ function classifySecurityHeaders(headers){
   return {status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
 }
 async function armSecurityHeaders(tabId,url,previousDocumentId=null){
-  if(!chrome.webRequest?.onCompleted||!chrome.storage?.session)return {ok:false,error:"Header observation is unavailable in this browser."};
+  if(!(chrome.webRequest?.onHeadersReceived||chrome.webRequest?.onCompleted)||!chrome.storage?.session)return {ok:false,error:"Header observation is unavailable in this browser."};
   return headerAuditSerial(async()=>{
     if(!await approvedActiveAuditTab(tabId,url))return {ok:false,error:"Select a completed public page first."};
-    await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{tabId,url,previousDocumentId,armedAt:Date.now(),until:Date.now()+120000}});
+    await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{tabId,url,previousDocumentId,armedAt:Date.now(),until:Date.now()+120000,diagnostic:{headersReceived:false,completed:false,httpStatus:null,fromCache:null,documentIdAvailable:false,code:"no-response-event"}}});
     return {ok:true};
   });
 }
-async function observeSecurityHeaders(details){
-  if(!Number.isInteger(details?.tabId)||details.tabId<0||details.type!=="main_frame"||details.frameId!==0||details.statusCode!==200||!details.documentId||details.method!=="GET")return;
+// Keep one bounded candidate, correlated by request ID. No raw headers,
+// request IDs, document IDs or URLs are exported in diagnostics.
+async function observeSecurityHeaders(details,stage="completed"){
+  if(!Number.isInteger(details?.tabId)||details.tabId<0||details.type!=="main_frame"||details.frameId!==0||details.method!=="GET")return;
   await headerAuditSerial(async()=>{
     const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
     if(!state)return;
     if(state.until<Date.now()){await chrome.storage.session.remove(HEADER_AUDIT_KEY);return;}
-    if(state.result||state.previousDocumentId===details.documentId||state.tabId!==details.tabId||state.url!==details.url||details.timeStamp<state.armedAt||!activeAuditUrl(details.url))return;
-    // Only the explicitly armed document is classified, and raw values are discarded.
-    const result=classifySecurityHeaders(details.responseHeaders);
-    await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{...state,documentId:details.documentId,result}});
+    if(state.tabId!==details.tabId||state.url!==details.url||!Number.isFinite(details.timeStamp)||details.timeStamp<state.armedAt||!activeAuditUrl(details.url))return;
+    const d={...state.diagnostic};
+    if(stage==="headers-received")d.headersReceived=true;else d.completed=true;
+    d.httpStatus=Number.isInteger(details.statusCode)?details.statusCode:null;
+    if(typeof details.fromCache==="boolean")d.fromCache=details.fromCache;
+    d.documentIdAvailable=d.documentIdAvailable||Boolean(details.documentId);
+    const requestId=typeof details.requestId==="string"?details.requestId:null;
+    // Reject ambiguous concurrent requests rather than choose a likely match.
+    if(state.requestId&&requestId&&state.requestId!==requestId){
+      await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{...state,result:null,candidate:null,ambiguous:true,diagnostic:{...d,code:"multiple-navigation-requests"}}});return;
+    }
+    if(state.ambiguous)return;
+    const next={...state,requestId:state.requestId||requestId,diagnostic:d};
+    if(details.statusCode!==200){
+      next.result=null;next.candidate=null;d.code=details.statusCode===304?"cache-revalidation":"non-200-response";
+    }else{
+      const classified=classifySecurityHeaders(details.responseHeaders);
+      const sameRequest=Boolean(requestId&&state.requestId===requestId);
+      const candidate=classified.status==="completed"?classified:sameRequest?state.candidate:null;
+      next.candidate=candidate||null;
+      const doc=details.documentId&&details.documentId!==state.previousDocumentId?details.documentId:sameRequest?state.documentId:null;
+      next.documentId=doc||null;
+      next.result=doc&&candidate?candidate:null;
+      d.code=next.result?"captured":!candidate?"headers-unavailable":details.documentId===state.previousDocumentId?"previous-document-id":"document-id-missing";
+    }
+    await chrome.storage.session.set({[HEADER_AUDIT_KEY]:next});
   });
 }
-async function takeSecurityHeaders(tabId,url,documentId){
-  if(!chrome.storage?.session)return {status:"not-captured",checks:[]};
+function headerUnavailable(code,diagnostic={}){
+  return {status:"not-captured",checks:[],diagnostic:{...diagnostic,code}};
+}
+async function takeSecurityHeaders(tabId,url,documentId,attempt=null){
+  if(!chrome.storage?.session)return headerUnavailable("session-storage-unavailable");
   return headerAuditSerial(async()=>{
     const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
-    if(!state)return {status:"not-captured",checks:[]};
-    if(state.until<Date.now()){await chrome.storage.session.remove(HEADER_AUDIT_KEY);return {status:"not-captured",checks:[]};}
-    if(state.tabId!==tabId||state.url!==url)return {status:"not-captured",checks:[]};
+    if(!state)return headerUnavailable(attempt?.code||"not-armed");
+    if(state.until<Date.now()){await chrome.storage.session.remove(HEADER_AUDIT_KEY);return headerUnavailable("capture-expired",state.diagnostic);}
+    if(state.tabId!==tabId||state.url!==url)return headerUnavailable("tab-or-url-mismatch");
     await chrome.storage.session.remove(HEADER_AUDIT_KEY);
-    return state.result&&documentId&&state.documentId===documentId?state.result:{status:"not-captured",checks:[]};
+    const d=state.diagnostic||{};
+    if(state.result&&documentId&&state.documentId===documentId)return {...state.result,diagnostic:{...d,code:"captured"}};
+    if(state.result)return headerUnavailable("document-mismatch",d);
+    return headerUnavailable(d.code==="no-response-event"&&attempt?.code==="timeout"?"no-response-event-timeout":d.code||attempt?.code||"not-captured",d);
   });
 }
 async function clearSecurityHeaders(tabId){
@@ -95,32 +125,36 @@ async function clearSecurityHeaders(tabId){
 // normal reload. Do not bypass cache, retry, accept a redirect, or submit forms.
 let headerReloadBusy=false;
 async function reloadForSecurityHeaders(tabId,url,previousDocumentId){
-  if(headerReloadBusy||!previousDocumentId||!chrome.tabs?.reload||!chrome.webRequest?.onCompleted||!chrome.storage?.session)return false;
+  if(headerReloadBusy)return {code:"capture-busy"};
+  if(!previousDocumentId)return {code:"preflight-document-id-missing"};
+  if(!chrome.tabs?.reload||!(chrome.webRequest?.onHeadersReceived||chrome.webRequest?.onCompleted))return {code:"browser-api-unavailable"};
+  if(!chrome.storage?.session)return {code:"session-storage-unavailable"};
   headerReloadBusy=true;
   try{
+    if(chrome.permissions?.contains&&!await chrome.permissions.contains({permissions:["webRequest"],origins:[new URL(url).origin+"/*"]}))return {code:"permission-missing"};
     const armed=await armSecurityHeaders(tabId,url,previousDocumentId);
-    if(!armed.ok)return false;
-    if(!await approvedActiveAuditTab(tabId,url)){await clearSecurityHeaders(tabId);return false;}
+    if(!armed.ok)return {code:"arm-failed"};
+    if(!await approvedActiveAuditTab(tabId,url)){await clearSecurityHeaders(tabId);return {code:"tab-changed"};}
     try{await chrome.tabs.reload(tabId,{bypassCache:false});}
-    catch{await clearSecurityHeaders(tabId);return false;}
+    catch{await clearSecurityHeaders(tabId);return {code:"reload-failed"};}
     const deadline=Date.now()+20000;
     while(Date.now()<deadline){
       const tab=await chrome.tabs.get(tabId).catch(()=>null);
-      if(!tab?.active||activeAuditUrl(tab.url)!==url){await clearSecurityHeaders(tabId);return false;}
-      const captured=await headerAuditSerial(async()=>{
+      if(!tab?.active||activeAuditUrl(tab.url)!==url){await clearSecurityHeaders(tabId);return {code:"tab-changed"};}
+      const observed=await headerAuditSerial(async()=>{
         const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
-        return Boolean(state?.result&&state.tabId===tabId&&state.url===url&&state.documentId!==previousDocumentId);
+        return state?.tabId===tabId&&state.url===url&&(state.result||state.diagnostic?.completed)?state.diagnostic?.code:null;
       });
-      if(captured&&tab.status==="complete")return true;
+      if(observed&&tab.status==="complete")return {code:observed};
       await new Promise(resolve=>setTimeout(resolve,250));
     }
-    // A missing response is not a security finding. The caller rechecks
-    // the current document and can still save the remaining passive checks.
-    return false;
+    return {code:"timeout"};
   }catch{
     await clearSecurityHeaders(tabId).catch(()=>{});
-    return false;
+    return {code:"capture-error"};
   }finally{headerReloadBusy=false;}
 }
-// One passive listener; no blocking or request modification.
-chrome.webRequest?.onCompleted?.addListener(details=>{void observeSecurityHeaders(details).catch(()=>{});},{urls:["https://*/*"],types:["main_frame"]},["responseHeaders"]);
+// Passive listeners only; no blocking, request modification or extra requests.
+const headerRequestFilter={urls:["https://*/*"],types:["main_frame"]};
+chrome.webRequest?.onHeadersReceived?.addListener(details=>{void observeSecurityHeaders(details,"headers-received").catch(()=>{});},headerRequestFilter,["responseHeaders"]);
+chrome.webRequest?.onCompleted?.addListener(details=>{void observeSecurityHeaders(details,"completed").catch(()=>{});},headerRequestFilter,["responseHeaders"]);

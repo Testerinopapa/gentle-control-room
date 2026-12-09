@@ -193,7 +193,7 @@ test("one-shot header capture is bound to armed tab and matching document",async
  const event={tabId:7,type:"main_frame",frameId:0,statusCode:200,method:"GET",url:"https://example.com/",documentId:"doc-1",timeStamp:Date.now()+10,responseHeaders:[{name:"Content-Type",value:"text/html"},{name:"Set-Cookie",value:"private-secret"}]};
  await ctx.observeSecurityHeaders(event);assert.equal(Object.keys(data).length,0);
  assert.equal((await ctx.armSecurityHeaders(7,event.url)).ok,true);
- await ctx.observeSecurityHeaders({...event,tabId:8});assert.equal((await ctx.takeSecurityHeaders(7,event.url,"doc-1")).status,"not-captured");
+ await ctx.observeSecurityHeaders({...event,tabId:8});assert.equal((await ctx.takeSecurityHeaders(8,event.url,"doc-1")).status,"not-captured");
  await ctx.observeSecurityHeaders(event);assert.ok(!JSON.stringify(data).includes("private-secret"));
  assert.equal((await ctx.takeSecurityHeaders(7,event.url,"wrong-doc")).status,"not-captured");
  assert.equal((await ctx.takeSecurityHeaders(7,event.url,"doc-1")).status,"not-captured");
@@ -217,8 +217,8 @@ test("single audit header workflow performs at most one normal reload and binds 
   await ctx.observeSecurityHeaders({tabId:id,type:"main_frame",frameId:0,statusCode:200,method:"GET",url,documentId:"new-doc",timeStamp:Date.now(),responseHeaders:[{name:"Content-Type",value:"text/html"}]});
  }},storage:{session:{get:async k=>({[k]:data[k]}),set:async x=>Object.assign(data,x),remove:async k=>delete data[k]}}}});
  vm.runInContext(readFileSync(new URL("../extension/security-headers.js",import.meta.url),"utf8"),ctx);
- assert.equal(await ctx.reloadForSecurityHeaders(7,url,null),false);assert.equal(reloads.length,0);
- assert.equal(await ctx.reloadForSecurityHeaders(7,url,"old-doc"),true);
+ assert.equal((await ctx.reloadForSecurityHeaders(7,url,null)).code,"preflight-document-id-missing");assert.equal(reloads.length,0);
+ assert.equal((await ctx.reloadForSecurityHeaders(7,url,"old-doc")).code,"captured");
  assert.equal(reloads.length,1);assert.equal(reloads[0].id,7);assert.equal(reloads[0].options.bypassCache,false);
  assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc")).status,"completed");
  assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc")).status,"not-captured");
@@ -230,4 +230,25 @@ test("unified button passes explicit reload intent and removes separate header U
  assert.ok(!html.includes('id="active-audit-headers"'));
  assert.ok(!panel.includes('activeAuditArmHeaders'));
  assert.ok(html.includes("reloads the selected public page once"));
+});
+
+test("early response headers correlate to a completed matching request and omit raw values",async()=>{
+ const data={};
+ const ctx=vm.createContext({URL,Date,JSON,activeAuditUrl:u=>u,approvedActiveAuditTab:async()=>true,chrome:{webRequest:{onHeadersReceived:{addListener(){}},onCompleted:{addListener(){}}},storage:{session:{get:async k=>({[k]:data[k]}),set:async x=>Object.assign(data,x),remove:async k=>delete data[k]}}}});
+ vm.runInContext(readFileSync(new URL("../extension/security-headers.js",import.meta.url),"utf8"),ctx);
+ const url="https://example.com/",event={tabId:7,type:"main_frame",frameId:0,statusCode:200,method:"GET",url,requestId:"internal-request",timeStamp:Date.now()+20};
+ await ctx.armSecurityHeaders(7,url,"old-doc");
+ await ctx.observeSecurityHeaders({...event,responseHeaders:[{name:"Content-Type",value:"text/html"},{name:"Content-Security-Policy",value:"script-src 'nonce-private-secret'"}]},"headers-received");
+ await ctx.observeSecurityHeaders({...event,documentId:"new-doc",fromCache:true},"completed");
+ const r=await ctx.takeSecurityHeaders(7,url,"new-doc");
+ assert.equal(r.status,"completed");assert.equal(r.diagnostic.headersReceived,true);assert.equal(r.diagnostic.completed,true);assert.equal(r.diagnostic.fromCache,true);
+ assert.ok(!JSON.stringify(r).includes("private-secret"));assert.ok(!JSON.stringify(r).includes("internal-request"));
+ await ctx.armSecurityHeaders(7,url,"old-doc");
+ await ctx.observeSecurityHeaders({...event,timeStamp:Date.now()+20,statusCode:304,documentId:"new-doc"},"headers-received");
+ assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc")).diagnostic.code,"cache-revalidation");
+ await ctx.armSecurityHeaders(7,url,"old-doc");
+ await ctx.observeSecurityHeaders({...event,timeStamp:Date.now()+20,responseHeaders:[{name:"Content-Type",value:"text/html"}]},"headers-received");
+ assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc")).diagnostic.code,"document-id-missing");
+ await ctx.armSecurityHeaders(7,url,"old-doc");
+ assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",{code:"timeout"})).diagnostic.code,"no-response-event-timeout");
 });

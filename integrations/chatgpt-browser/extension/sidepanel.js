@@ -139,7 +139,10 @@ function renderAuditReport(){
   addAuditText(target,"p",report.summary);
   if(report.headers){
     addAuditText(target,"h3","Security · HTTP response headers");
-    if(report.headers.status!=="completed")addAuditText(target,"p","No matching header capture from this audit. Header security remains unknown; the other passive checks are unaffected.");
+    if(report.headers.status!=="completed"){
+      addAuditText(target,"p","No matching header capture from this audit. Header security remains unknown; the other passive checks are unaffected.");
+      if(report.headers.diagnostic?.code)addAuditText(target,"p","Capture diagnostic: "+report.headers.diagnostic.code);
+    }
     else{
       addAuditText(target,"p","MDN HTTP Observatory · adapted response-only checks. No complete security score.");
       for(const [name,result] of Object.entries(report.headers.results||{}))addAuditText(target,"p",name+": "+result.replaceAll("-"," "));
