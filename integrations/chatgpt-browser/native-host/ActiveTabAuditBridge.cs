@@ -10,7 +10,7 @@ internal static class ActiveTabAuditBridge
     try { using var d = JsonDocument.Parse(raw); return d.RootElement.ValueKind == JsonValueKind.Object && d.RootElement.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == "active_tab_audit"; }
     catch (JsonException) { return false; }
   }
-  private static readonly string[] LocalRules = ["missing-title","missing-description","duplicate-description","duplicate-canonical","invalid-canonical","missing-fragment-target","missing-h1","multiple-h1","heading-order","horizontal-overflow","image-load","covered-controls","ttfb","fcp","retire:dependency-review"];
+  private static readonly string[] LocalRules = ["missing-title","missing-description","duplicate-description","duplicate-canonical","invalid-canonical","missing-fragment-target","missing-h1","multiple-h1","heading-order","horizontal-overflow","image-load","covered-controls","ttfb","fcp","retire:dependency-review","headers:hsts","headers:nosniff","headers:referrer-policy","headers:csp","headers:framing"];
   private static readonly string[] PerformanceKeys = ["ttfbMs","firstContentfulPaintMs","domContentLoadedMs","loadMs"];
   internal static bool TryValidate(string raw, out string evidence) => TryValidate(raw, out evidence, out _);
   private static bool TryValidate(string raw, out string evidence, out int protocol)
@@ -50,7 +50,7 @@ internal static class ActiveTabAuditBridge
               !finding.TryGetProperty("affectedNodes", out var nodes) ||
               (nodes.ValueKind != JsonValueKind.Null && (nodes.ValueKind != JsonValueKind.Number || !nodes.TryGetInt32(out var count) || count < 1 || count > 1000000))) return false;
           if (id.StartsWith("axe:", StringComparison.Ordinal) && (kind.GetString() != "detected" || nodes.ValueKind == JsonValueKind.Null)) return false;
-          if (id == "retire:dependency-review" && (kind.GetString() != "review" || nodes.ValueKind != JsonValueKind.Null)) return false;
+          if ((id == "retire:dependency-review" || id.StartsWith("headers:", StringComparison.Ordinal)) && (kind.GetString() != "review" || nodes.ValueKind != JsonValueKind.Null)) return false;
         }
         evidence = JsonSerializer.Serialize(new { metrics = m, performance, findings });
       }
@@ -88,6 +88,7 @@ internal static class ActiveTabAuditBridge
         The findings list contains up to 12 prioritized local checks. Never create findings, change their severity, infer unseen code or claim site-wide coverage.
         Return exactly one JSON object: {"status":"partial","summary":"plain English executive summary","actions":[{"rule":"exact supplied rule ID","impact":"potential user or business consequence","effort":"low|medium|high|unknown","implementation":"specific proposed fix or verification-first investigation","verification":"test and expected result"}]}.
         Return exactly one action for every supplied finding, no other actions; preserve rule IDs. If no findings, return an empty actions array.
+        If all supplied findings are security rules (headers: or retire:), focus exclusively on the passive security review; ignore non-security metrics. Header rules are limited response-header review signals; browser defaults, document policies, other responses, certificate validity and effective protection are unverified. Give configuration remediation and ordinary verification, not exploit steps. Do not claim exploitable vulnerabilities or site-wide coverage.
         For retire:dependency-review, explain that URL-derived dependency/version hints match public advisories but are unverified. Recommend verifying installed versions and applying supported updates; do not infer specific components, CVEs, exploitability, or provide exploit steps. The detailed local Retire.js evidence is not supplied to you.
         For detected issues explain likely consequences, not observed losses. For review signals propose verification before changing anything. Effort is a provisional estimate, use unknown if implementation context is missing.
         Base the summary only on these findings and available metrics. Do not invent dollar amounts, conversion loss, legal conclusions, performance benchmarks, WCAG compliance or root causes. All fixes are proposals. No scores.

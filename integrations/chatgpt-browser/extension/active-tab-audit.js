@@ -187,6 +187,11 @@ async function approvedActiveAuditTab(tabId,url){
 async function handleActiveTabAudit(message,sender){
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
   if(message.type==="activeAuditReadHistory")return {ok:true,reports:auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]))};
+  if(message.type==="activeAuditArmHeaders"){
+    const url=activeAuditUrl(message.url);
+    if(!url||!Number.isInteger(message.tabId))return {ok:false,error:"Select a public HTTPS page first."};
+    return armSecurityHeaders(message.tabId,url);
+  }
   if(message.type==="activeAuditPreview"){
     activeAuditPreview=null;
     const url=activeAuditUrl(message.url);
@@ -195,13 +200,16 @@ async function handleActiveTabAudit(message,sender){
       const result=await chrome.scripting.executeScript({target:{tabId:message.tabId},func:captureActiveAudit,args:[url]});
       const evidence=result?.[0]?.result;
       if(!evidence||evidence.error||evidence.url!==url||!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:evidence?.error||"Page changed or capture failed."};
+      const securityFocus=message.scope==="security";
       const target=result[0].documentId?{tabId:message.tabId,documentIds:[result[0].documentId]}:{tabId:message.tabId};
       let accessibility={status:"unavailable",checks:[],incompleteRules:0,violationRules:0};
       try{
+        if(!securityFocus){
         await chrome.scripting.executeScript({target,files:["vendor/axe.min.js"]});
         const a=await chrome.scripting.executeScript({target,func:runActiveAxe,args:[url]});
         if(a?.[0]?.result?.error)return {ok:false,error:a[0].result.error};
         if(a?.[0]?.result?.status==="completed")accessibility=a[0].result;
+        }
       }catch{ /* local checks still work; incomplete accessibility coverage is explicit */ }
       let security={status:"unavailable",matches:[]};
       try{
@@ -212,7 +220,10 @@ async function handleActiveTabAudit(message,sender){
       }catch{ /* unavailable is not a clean security result */ }
       if(!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Page changed during audit."};
       evidence.security=security;
-      evidence.checks=[...(evidence.checks||[]),...accessibility.checks];
+      evidence.securityFocus=securityFocus;
+      const headers=typeof takeSecurityHeaders==="function"?await takeSecurityHeaders(message.tabId,url,result[0].documentId):{status:"not-captured",checks:[]};
+      evidence.headers=headers;
+      evidence.checks=[...(securityFocus?[]:evidence.checks||[]),...accessibility.checks,...headers.checks];
       if(security.matchedComponents>0){
         const first=security.matches[0]?.severity;
         evidence.checks.push({rule:"retire:dependency-review",category:"Security",severity:["critical","high","medium","low"].includes(first)?first:"medium",kind:"review",finding:"Possible vulnerable JavaScript dependencies",evidence:security.matchedComponents+" component/version hint(s) matched Retire.js advisories. URL-based identification only; actual loaded versions and applicability are unverified.",recommendation:"Verify the actual installed dependency versions against the advisory database, upgrade affected dependencies to supported patched releases, and rerun the check. A URL match does not prove exploitability."});
@@ -223,7 +234,7 @@ async function handleActiveTabAudit(message,sender){
       return {ok:true,id,evidence};
     }catch{return {ok:false,error:"Cannot inspect this page. Check the site-specific permission in Edge. No evidence collected."};}
   }
-  if(message.type==="activeAuditCancel"){activeAuditPreview=null;return {ok:true};}
+  if(message.type==="activeAuditCancel"){activeAuditPreview=null;if(typeof clearSecurityHeaders==="function")await clearSecurityHeaders();return {ok:true};}
   if(message.type!=="activeAuditAnalyze")return {ok:false};
   const preview=activeAuditPreview;activeAuditPreview=null;
   if(message.approved!==true||!preview||preview.id!==message.id||preview.until<Date.now())return {ok:false,error:"Review a fresh capture first."};
@@ -285,8 +296,10 @@ async function handleActiveTabAudit(message,sender){
       if(Number.isInteger(exitCode))codexError.exitCode=exitCode;
     };
     try{
+      if(preview.evidence.securityFocus&&!findings.length){codexStatus="not-needed";}
+      else{
       const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
-      if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1))fail("unsupported-host");
+      if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1)||(preview.evidence.securityFocus&&caps.activeTabHeaderVersion!==1)|| (findings.some(f=>f.rule.startsWith("headers:"))&&caps.activeTabHeaderVersion!==1))fail("unsupported-host");
       else{
         stage="native-execution";
         const structured=caps.activeTabAuditReportVersion===1;
@@ -319,13 +332,14 @@ async function handleActiveTabAudit(message,sender){
           }
         }
       }
+      }
     }catch(e){
       codexStatus="failed";
       const legacy={"Codex bridge timed out.":"bridge-timeout","Codex bridge unavailable. Check native host and Codex CLI login.":"bridge-unavailable","Codex bridge disconnected. Check the native host and CLI login.":"bridge-disconnected"};
       fail(Object.hasOwn(messages,e?.code)?e.code:legacy[e?.message]||"unexpected-error");
     }
-    const summary=detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,security:preview.evidence.security,codexSummary,codexPlan,codexStatus,codexError};
+    const summary=preview.evidence.securityFocus?review+" security review signal(s) from the selected passive checks. Header review: "+(preview.evidence.headers?.status||"not-captured")+". Dependency review: "+(preview.evidence.security?.status||"unavailable")+". No finding is proof of exploitability; absence of findings is not proof of security.":detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,scope:preview.evidence.securityFocus?"security":"legacy",headers:preview.evidence.headers,security:preview.evidence.security,codexSummary,codexPlan,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gentle Control Room — ChatGPT Activity",
-  "version": "0.9.76",
+  "version": "0.9.77",
   "description": "Automatically analyzes ChatGPT coding conversations with explicit GitHub commit evidence using signed-in Codex. Disable the extension to stop.",
   "permissions": [
     "activeTab",
@@ -9,7 +9,8 @@
     "storage",
     "sidePanel",
     "nativeMessaging",
-    "alarms"
+    "alarms",
+    "webRequest"
   ],
   "action": {
     "default_title": "Open ChatGPT Activity sidebar"

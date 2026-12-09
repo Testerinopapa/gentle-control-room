@@ -88,9 +88,27 @@ fixButton?.addEventListener("click",async()=>{
 const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status"),auditPreviewNode=document.getElementById("active-audit-preview"),auditEvidence=document.getElementById("active-audit-evidence"),auditSend=document.getElementById("active-audit-send"),auditCancel=document.getElementById("active-audit-cancel");
 let auditId=null;
 function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvidence.textContent="";}
+const prepareHeaders=document.getElementById("active-audit-headers");
+prepareHeaders?.addEventListener("click",async event=>{
+  if(!event.isTrusted)return;
+  prepareHeaders.disabled=true;clearActivePreview();
+  try{
+    const selected=displayedAuditTab;
+    if(!Number.isInteger(selected?.id))throw Error("Select a public website tab first.");
+    const origin=selectedAuditOrigin(selected.url||document.getElementById("active-audit-url")?.value);
+    if(!origin)throw Error("Enter the HTTPS address of the current public page.");
+    if(!await requestAuditSiteAccess(origin))throw Error("Site access was not granted.");
+    const tab=await activeTab();
+    if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)throw Error("The active page changed.");
+    const r=await chrome.runtime.sendMessage({type:"activeAuditArmHeaders",tabId:tab.id,url:tab.url});
+    if(!r?.ok)throw Error(r?.error||"Could not prepare header capture.");
+    auditStatus.textContent="Reload this page normally, then click Audit current page within two minutes. Only the matching document response is eligible.";
+  }catch(e){auditStatus.textContent=e.message;}
+  finally{prepareHeaders.disabled=false;}
+});
 captureButton?.addEventListener("click",async event=>{
   if(!event.isTrusted)return;
-  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Checking page structure and accessibility…";
+  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Checking passive security evidence…";
   try{
     const selected=displayedAuditTab;
     if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
@@ -102,7 +120,7 @@ captureButton?.addEventListener("click",async event=>{
     const tab=await activeTab();
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)
       throw Error("The active page does not match the approved site, or Edge still withholds access. No evidence collected.");
-    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
+    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url,scope:"security"});if(!r?.ok)throw Error(r?.error||"Capture failed.");
     auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review captured checks. Codex receives numeric metrics, rule IDs, severity, review status and affected-node counts; no page text or element paths.";
   }catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
@@ -135,8 +153,16 @@ function showAuditReports(reports,latest=false){
 function renderAuditReport(){
   const target=document.getElementById("audit-report");if(!target)return;target.replaceChildren();
   const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
-  addAuditText(target,"h3",report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
+  addAuditText(target,"h3",report.scope==="security"?"Security audit · current page":report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
+  if(report.headers){
+    addAuditText(target,"h3","Security · HTTP response headers");
+    if(report.headers.status!=="completed")addAuditText(target,"p","No matching header capture. Prepare header capture, reload normally, and audit within two minutes. Header security remains unknown.");
+    else{
+      addAuditText(target,"p","MDN HTTP Observatory · adapted response-only checks. No complete security score.");
+      for(const [name,result] of Object.entries(report.headers.results||{}))addAuditText(target,"p",name+": "+result.replaceAll("-"," "));
+    }
+  }
   if(report.security){
     const security=report.security;
     addAuditText(target,"h3","Security · JavaScript dependencies");
@@ -181,8 +207,9 @@ function renderAuditReport(){
       article.appendChild(plan);
     }
     target.appendChild(article);}
-  if(report.performance){const details=document.createElement("details");addAuditText(details,"summary","Current session performance");for(const [k,v] of Object.entries(report.performance))addAuditText(details,"p",k+": "+(v===null?"Unavailable":v+" ms"));target.appendChild(details);}
-  if(report.codexStatus&&report.codexStatus!=="completed"){
+  if(report.scope!=="security"&&report.performance){const details=document.createElement("details");addAuditText(details,"summary","Current session performance");for(const [k,v] of Object.entries(report.performance))addAuditText(details,"p",k+": "+(v===null?"Unavailable":v+" ms"));target.appendChild(details);}
+  if(report.codexStatus==="not-needed")addAuditText(target,"p","No security review signals for Codex to interpret. Coverage remains limited.");
+  else if(report.codexStatus&&report.codexStatus!=="completed"){
     addAuditText(target,"p","Optional Codex commentary: "+report.codexStatus+". Local findings are unaffected.");
     if(report.codexError){
       const d=report.codexError;
@@ -191,6 +218,7 @@ function renderAuditReport(){
     }
   }
   if(report.codexSummary&&!report.codexPlan){const details=document.createElement("details");addAuditText(details,"summary","Codex metrics commentary");addAuditText(details,"p",report.codexSummary);target.appendChild(details);}
+  if(report.scope==="security")return;
   const details=document.createElement("details");addAuditText(details,"summary","Captured metrics");for(const [k,v] of Object.entries(report.metrics||{}))addAuditText(details,"p",k+": "+v);target.appendChild(details);
 }
 async function loadAuditHistory(){

@@ -174,3 +174,37 @@ test("dependency hints are review signals, local evidence is preserved, and only
  assert.equal(report.security.matches[0].component,"jquery");assert.equal(report.codexStatus,"completed");
  assert.ok(!JSON.stringify(s.calls[1].evidence).includes("CVE-"));assert.ok(!JSON.stringify(s.calls[1].evidence).includes("jquery"));
 });
+
+test("response header adaptation reports only categorical evidence",async()=>{
+ const ctx=vm.createContext({URL,chrome:{},Date,JSON});
+ vm.runInContext(readFileSync(new URL("../extension/security-headers.js",import.meta.url),"utf8"),ctx);
+ const r=ctx.classifySecurityHeaders([{name:"Strict-Transport-Security",value:"max-age=31536000"},{name:"X-Content-Type-Options",value:"nosniff"},{name:"Content-Security-Policy",value:"frame-ancestors 'none'; script-src 'nonce-private-secret'"},{name:"Set-Cookie",value:"private-cookie=secret"}]);
+ assert.equal(r.status,"completed");assert.equal(r.results.hsts,"observed");assert.equal(r.results.framing,"csp-directive-present-not-evaluated");
+ assert.equal(r.results["referrer-policy"],"browser-default-not-verified");assert.equal(r.checks.length,0);
+ assert.ok(!JSON.stringify(r).includes("private"));
+ const missing=ctx.classifySecurityHeaders([{name:"Content-Type",value:"text/html"}]);
+ assert.equal(missing.checks.length,4);assert.ok(missing.checks.every(x=>x.kind==="review"&&x.category==="Security"));
+ assert.equal(ctx.classifySecurityHeaders(undefined).status,"unavailable");
+});
+test("one-shot header capture is bound to armed tab and matching document",async()=>{
+ const data={};
+ const ctx=vm.createContext({URL,Date,JSON,activeAuditUrl:u=>u,approvedActiveAuditTab:async()=>true,chrome:{webRequest:{onCompleted:{addListener(){}}},storage:{session:{get:async k=>({[k]:data[k]}),set:async x=>Object.assign(data,x),remove:async k=>delete data[k]}}}});
+ vm.runInContext(readFileSync(new URL("../extension/security-headers.js",import.meta.url),"utf8"),ctx);
+ const event={tabId:7,type:"main_frame",frameId:0,statusCode:200,method:"GET",url:"https://example.com/",documentId:"doc-1",timeStamp:Date.now()+10,responseHeaders:[{name:"Content-Type",value:"text/html"},{name:"Set-Cookie",value:"private-secret"}]};
+ await ctx.observeSecurityHeaders(event);assert.equal(Object.keys(data).length,0);
+ assert.equal((await ctx.armSecurityHeaders(7,event.url)).ok,true);
+ await ctx.observeSecurityHeaders({...event,tabId:8});assert.equal((await ctx.takeSecurityHeaders(7,event.url,"doc-1")).status,"not-captured");
+ await ctx.observeSecurityHeaders(event);assert.ok(!JSON.stringify(data).includes("private-secret"));
+ assert.equal((await ctx.takeSecurityHeaders(7,event.url,"wrong-doc")).status,"not-captured");
+ assert.equal((await ctx.takeSecurityHeaders(7,event.url,"doc-1")).status,"not-captured");
+ await ctx.armSecurityHeaders(7,event.url);await ctx.observeSecurityHeaders({...event,timeStamp:Date.now()+10});
+ assert.equal((await ctx.takeSecurityHeaders(7,event.url,"doc-1")).status,"completed");
+ assert.equal((await ctx.takeSecurityHeaders(7,event.url,"doc-1")).status,"not-captured");
+});
+test("security scope excludes existing nonsecurity findings and skips unnecessary Codex runs",async()=>{
+ const s=setup();
+ const r=await s.handle({type:"activeAuditPreview",tabId:7,url:s.tab.url,scope:"security"},s.side);
+ const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+ assert.equal(a.ok,true);assert.equal(a.reports[0].scope,"security");assert.equal(a.reports[0].observations.length,0);
+ assert.equal(a.reports[0].codexStatus,"not-needed");assert.equal(s.calls.length,0);
+});
