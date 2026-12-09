@@ -252,3 +252,33 @@ test("early response headers correlate to a completed matching request and omit 
  await ctx.armSecurityHeaders(7,url,"old-doc");
  assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",{code:"timeout"})).diagnostic.code,"no-response-event-timeout");
 });
+
+test("documentless response requires one correlated reload and a new injected document",async()=>{
+ const data={};
+ const ctx=vm.createContext({URL,Date,JSON,activeAuditUrl:u=>u,approvedActiveAuditTab:async()=>true,chrome:{webRequest:{onBeforeRequest:{addListener(){}},onHeadersReceived:{addListener(){}},onCompleted:{addListener(){}}},storage:{session:{get:async k=>({[k]:data[k]}),set:async x=>Object.assign(data,x),remove:async k=>delete data[k]}}}});
+ vm.runInContext(readFileSync(new URL("../extension/security-headers.js",import.meta.url),"utf8"),ctx);
+ const url="https://example.com/";
+ async function capture({skipStart=false,mismatch=false,redirect=false,oldId=false}={}){
+  await ctx.armSecurityHeaders(7,url,"old-doc");
+  const timeOrigin=Date.now()+10;
+  const event={tabId:7,type:"main_frame",frameId:0,method:"GET",url,requestId:"one",timeStamp:timeOrigin};
+  if(!skipStart)await ctx.observeSecurityHeaders(event,"before-request");
+  if(redirect)await ctx.observeSecurityHeaders({...event,statusCode:302},"headers-received");
+  await ctx.observeSecurityHeaders({...event,statusCode:200,responseHeaders:[{name:"Content-Type",value:"text/html"}]},"headers-received");
+  await ctx.observeSecurityHeaders({...event,statusCode:200,requestId:mismatch?"two":"one",...(oldId?{documentId:"old-doc"}:{})},"completed");
+  return {type:"reload",timeOrigin};
+ }
+ const attempt={code:"document-id-missing"};
+ let nav=await capture();
+ const ok=await ctx.takeSecurityHeaders(7,url,"new-doc",attempt,nav);
+ assert.equal(ok.status,"completed");assert.equal(ok.diagnostic.correlation,"reload-request-and-new-document");
+ assert.ok(!JSON.stringify(ok).includes("new-doc"));assert.ok(!JSON.stringify(ok).includes("timeOrigin"));
+ for(const opts of [{skipStart:true},{mismatch:true},{redirect:true},{oldId:true}]){
+  nav=await capture(opts);
+  assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",attempt,nav)).status,"not-captured");
+ }
+ nav=await capture();assert.equal((await ctx.takeSecurityHeaders(7,url,"old-doc",attempt,nav)).status,"not-captured");
+ nav=await capture();assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",attempt,{...nav,type:"navigate"})).status,"not-captured");
+ nav=await capture();assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",attempt,{...nav,timeOrigin:nav.timeOrigin-60000})).status,"not-captured");
+ nav=await capture();assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",null,nav)).status,"not-captured");
+});

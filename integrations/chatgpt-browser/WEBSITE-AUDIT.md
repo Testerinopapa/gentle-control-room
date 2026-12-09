@@ -45,3 +45,6 @@ Supersedes the manual header-capture workflow. Audit current page discloses and 
 
 ### Header capture diagnostics (0.9.79)
 Observe onHeadersReceived as well as onCompleted; the earlier classification can be used when the same request supplies a new document ID at completion. Preserve exact tab, URL and document binding. Distinguish absent permissions, unavailable APIs, missing document identifiers, cache revalidation (304 is not a complete header set), non-200 responses, multiple navigation requests, missing response events/timeouts and mismatches. The report includes categorical diagnostic fields only; no raw values or internal identifiers. No new permissions or UI steps, no forced cache bypass or repeated requests. Missing browser evidence remains unavailable.
+
+### Documentless response correlation (0.9.80)
+When Chromium omits the response document ID, accept only a single observed top-frame GET request with matching start/header/completion request IDs, a 200 response, a newly injected document ID after the explicitly initiated reload, and matching reload timing with no observed redirects. Reject conflicting request/document identities, other navigation, old documents and missing correlation evidence. Retain only classifications and correlation method in reports; no raw headers or absolute navigation timestamps. No new permissions or UI workflows.

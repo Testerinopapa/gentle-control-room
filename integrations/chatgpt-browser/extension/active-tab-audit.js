@@ -180,6 +180,13 @@ function runActiveRetire(expected){
   const sorted=[...matches.values()].sort((a,b)=>rank[a.severity]-rank[b.severity]||a.component.localeCompare(b.component));
   return {status:urls.size===0?"no-script-evidence":failed||limited||sorted.length>30?"partial":"completed",engine:"Retire.js",engineVersion:"6.1.2",databaseRevision:"d85a8a0ca29f81360362993101c5072ef7556a51",scannedScriptUrls:urls.size,failedScriptUrls:failed,limited,matchedComponents:sorted.length,matches:sorted.slice(0,30)};
 }
+// Internal correlation only. Absolute timing is not retained in the report.
+function readHeaderReloadNavigation(expected){
+  if(location.href!==expected||window.top!==window||document.readyState!=="complete")return null;
+  const nav=performance.getEntriesByType("navigation")[0];
+  if(!nav||nav.name!==expected||nav.redirectCount!==0)return null;
+  return {type:nav.type,timeOrigin:performance.timeOrigin};
+}
 async function approvedActiveAuditTab(tabId,url){
   const tab=await chrome.tabs.get(tabId).catch(()=>null);
   return Boolean(tab?.active&&tab.status==="complete"&&activeAuditUrl(tab.url)===url);
@@ -233,7 +240,14 @@ async function handleActiveTabAudit(message,sender){
       if(!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Page changed during audit."};
       evidence.security=security;
       evidence.securityFocus=securityFocus;
-      const headers=typeof takeSecurityHeaders==="function"?await takeSecurityHeaders(message.tabId,url,result[0].documentId,headerAttempt):{status:"not-captured",checks:[],diagnostic:{code:"observer-unavailable"}};
+      let headerNavigation=null;
+      if(headerAttempt?.code==="document-id-missing"&&result[0].documentId){
+        try{
+          const nav=await chrome.scripting.executeScript({target,func:readHeaderReloadNavigation,args:[url]});
+          if(nav?.[0]?.documentId===result[0].documentId)headerNavigation=nav[0].result;
+        }catch{/* missing correlation evidence remains unavailable */}
+      }
+      const headers=typeof takeSecurityHeaders==="function"?await takeSecurityHeaders(message.tabId,url,result[0].documentId,headerAttempt,headerNavigation):{status:"not-captured",checks:[],diagnostic:{code:"observer-unavailable"}};
       evidence.headers=headers;
       evidence.checks=[...(securityFocus?[]:evidence.checks||[]),...accessibility.checks,...headers.checks];
       if(security.matchedComponents>0){
