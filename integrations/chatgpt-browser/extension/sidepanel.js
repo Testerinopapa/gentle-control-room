@@ -5,6 +5,13 @@ const fixDetails=document.getElementById("fix-diagnostics");
 const fixButton=document.getElementById("check-fix-connection");
 const fixStatus=document.getElementById("fix-connection-status");
 function isDashboard(url){try{const u=new URL(url);return u.pathname==="/dashboard"&&["https://codeanalyzerboto.lovable.app","https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"].includes(u.origin);}catch{return false;}}
+const activeAuditSection=document.getElementById("active-audit-section");
+function canShowActiveAudit(url){
+  try{
+    const u=new URL(url);
+    return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&u.hostname.includes(".")&&!/^(?:[0-9.]+)$/.test(u.hostname)&&!/\.(?:local|internal|localhost)$/i.test(u.hostname)&&!["chatgpt.com","chat.openai.com","codeanalyzerboto.lovable.app","id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"].includes(u.hostname);
+  }catch{return false;}
+}
 let busy=false,refreshVersion=0,manualMessage=null;
 async function activeTab(){
   const current=await chrome.tabs.query({active:true,currentWindow:true});
@@ -15,6 +22,8 @@ async function refresh(){
   const version=++refreshVersion;
   try{
     const tab=await activeTab();
+    if(version!==refreshVersion||busy)return;
+    if(activeAuditSection)activeAuditSection.hidden=!canShowActiveAudit(tab?.url);
     if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
