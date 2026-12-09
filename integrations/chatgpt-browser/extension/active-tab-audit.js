@@ -2,6 +2,17 @@
 // One-shot, user-reviewed structural observations. No network calls, raw DOM,
 // screenshot, cookies, form values, links, page text, or authenticated data.
 const ACTIVE_AUDIT_KEY="gcrActiveTabAuditV1";
+const ACTIVE_AUDIT_HISTORY="gcrActiveTabAuditHistoryV1";
+function auditHistory(data){
+  const candidates=[data[ACTIVE_AUDIT_KEY],...(Array.isArray(data[ACTIVE_AUDIT_HISTORY])?data[ACTIVE_AUDIT_HISTORY]:[])];
+  const seen=new Set(),reports=[];
+  for(const r of candidates){
+    if(!r||r.mode!=="active-tab"||typeof r.id!=="string"||typeof r.url!=="string"||typeof r.summary!=="string"||!Array.isArray(r.observations)||seen.has(r.id))continue;
+    seen.add(r.id);reports.push(r);
+    if(reports.length===20)break;
+  }
+  return reports;
+}
 let activeAuditPreview=null;
 function activeAuditUrl(raw){
   try{
@@ -37,11 +48,8 @@ async function approvedActiveAuditTab(tabId,url){
   return Boolean(tab?.active&&tab.status==="complete"&&activeAuditUrl(tab.url)===url);
 }
 async function handleActiveTabAudit(message,sender){
-  if(message.type==="codeAnalyzerReadActiveAudit"){
-    if(!codeAnalyzerSender(sender))return {ok:false};
-    return {ok:true,report:(await chrome.storage.local.get(ACTIVE_AUDIT_KEY))[ACTIVE_AUDIT_KEY]||null};
-  }
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
+  if(message.type==="activeAuditReadHistory")return {ok:true,reports:auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]))};
   if(message.type==="activeAuditPreview"){
     activeAuditPreview=null;
     const url=activeAuditUrl(message.url);
@@ -70,8 +78,10 @@ async function handleActiveTabAudit(message,sender){
     let r;try{r=JSON.parse(result.output);}catch{return {ok:false,error:"Codex did not return JSON."};}
     if(!r||r.status!=="partial"||typeof r.summary!=="string"||r.summary.length>4000||!Array.isArray(r.observations)||r.observations.length>12||!r.observations.every(o=>o&&["category","finding","evidence","recommendation"].every(k=>typeof o[k]==="string"&&o[k].length<=2000)))return {ok:false,error:"Invalid structural audit report."};
     const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary:r.summary,observations:r.observations.map(({category,finding,evidence,recommendation})=>({category,finding,evidence,recommendation})),source:"codex-agent-reported",mode:"active-tab",metrics:preview.evidence.metrics};
-    await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report});
-    return {ok:true};
+    const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
+    const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
+    await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});
+    return {ok:true,reports};
   }catch(e){return {ok:false,error:String(e?.message||"Audit failed.").slice(0,300)};}
   finally{if(analysisRunning===job)analysisRunning=null;}
 }

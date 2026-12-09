@@ -24,14 +24,14 @@ test("only the extension sidebar can capture; capture alone never sends evidence
  assert.equal((await s.handle({type:"activeAuditAnalyze",id:r.id,approved:false},s.side)).ok,false);
  assert.equal(s.calls.length,0);
 });
-test("approved snapshot is single-use, saved separately, and available only to dashboard",async()=>{
+test("approved snapshot is single-use, saved separately, and available only to extension sidebar",async()=>{
  const s=setup(),r=await s.preview();
  assert.equal((await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side)).ok,true);
  assert.equal(s.calls[1].type,"active_tab_audit");assert.equal(s.calls[1].evidence.metrics.titleLength,14);
  assert.equal((await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side)).ok,false);
- assert.equal((await s.handle({type:"codeAnalyzerReadActiveAudit"},s.side)).ok,false);
- const result=await s.handle({type:"codeAnalyzerReadActiveAudit"},{dashboard:true});
- assert.equal(result.report.mode,"active-tab");assert.equal(result.report.status,"partial");
+ assert.equal((await s.handle({type:"activeAuditReadHistory"},{dashboard:true,tab:{id:7}})).ok,false);
+ const result=await s.handle({type:"activeAuditReadHistory"},s.side);
+ assert.equal(result.reports[0].mode,"active-tab");assert.equal(result.reports[0].status,"partial");
 });
 test("restricted content and changed tab cannot send evidence",async()=>{
  const s=setup();s.setCapture({error:"Page restricted."});
@@ -48,4 +48,15 @@ test("private URLs and credential-bearing query strings are rejected before capt
   assert.equal((await s.handle({type:"activeAuditPreview",tabId:7,url},s.side)).ok,false);
  }
  assert.equal(s.injections(),0);assert.equal(s.calls.length,0);
+});
+
+test("existing saved audit is recovered and preserved when saving a new one",async()=>{
+ const s=setup();const old={id:"old",mode:"active-tab",url:"https://example.com/",summary:"Old report",observations:[]};
+ s.saved.gcrActiveTabAuditV1=old;
+ assert.equal((await s.handle({type:"activeAuditReadHistory"},s.side)).reports[0].id,"old");
+ const r=await s.preview();const result=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+ assert.equal(result.ok,true);assert.equal(result.reports.length,2);
+ assert.equal(result.reports[1].id,"old");
+ assert.equal(s.saved.gcrActiveTabAuditHistoryV1.length,2);
+ assert.equal((await s.handle({type:"activeAuditReadHistory"},s.side)).reports.length,2);
 });
