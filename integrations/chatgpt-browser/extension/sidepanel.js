@@ -13,6 +13,18 @@ function canShowActiveAudit(url){
   }catch{return false;}
 }
 let busy=false,refreshVersion=0,manualMessage=null;
+let displayedAuditTab=null;
+function selectedAuditOrigin(raw){
+  const value=String(raw||"").trim();
+  if(!value||value.length>2048)return null;
+  const url=/^[a-z][a-z0-9+.-]*:/i.test(value)?value:"https://"+value;
+  if(!canShowActiveAudit(url))return null;
+  return new URL(url).origin;
+}
+// Invoke directly in the trusted button handler, before any asynchronous tab lookup.
+function requestAuditSiteAccess(origin){
+  return chrome.permissions.request({origins:[origin+"/*"]});
+}
 async function activeTab(){
   const current=await chrome.tabs.query({active:true,currentWindow:true});
   return current[0]||(await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0]||null;
@@ -23,13 +35,14 @@ async function refresh(){
   try{
     const tab=await activeTab();
     if(version!==refreshVersion||busy)return;
-    const unknownUrl=Number.isInteger(tab?.id)&&typeof tab.url!=="string";
+    displayedAuditTab=tab;
+    const unknownUrl=Number.isInteger(tab?.id)&&!tab.url;
     const auditEligible=canShowActiveAudit(tab?.url);
     if(activeAuditSection)activeAuditSection.hidden=!(unknownUrl||auditEligible);
     const accessHint=document.getElementById("active-audit-access-hint");
     if(accessHint)accessHint.hidden=!unknownUrl;
     const capture=document.getElementById("active-audit-capture");
-    if(capture&&!capture.dataset.auditRunning)capture.disabled=!auditEligible;
+    if(capture&&!capture.dataset.auditRunning)capture.disabled=!(unknownUrl||auditEligible);
     if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
@@ -74,7 +87,18 @@ function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvi
 captureButton?.addEventListener("click",async event=>{
   if(!event.isTrusted)return;
   clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Reading permitted page structure…";
-  try{const tab=await activeTab();const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab?.id,url:tab?.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
+  try{
+    const selected=displayedAuditTab;
+    if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
+    const address=document.getElementById("active-audit-url");
+    const origin=selectedAuditOrigin(selected.url||address?.value);
+    if(!origin){address?.focus();throw Error("Enter the HTTPS address of the current authorized public page.");}
+    const granted=await requestAuditSiteAccess(origin);
+    if(!granted)throw Error("Site access was not granted. Nothing was collected.");
+    const tab=await activeTab();
+    if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)
+      throw Error("The active page does not match the approved site, or Edge still withholds access. No evidence collected.");
+    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
     auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review exactly what will be sent to Codex.";
   }catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
