@@ -272,7 +272,7 @@ test("documentless response requires one correlated reload and a new injected do
  let nav=await capture();
  const ok=await ctx.takeSecurityHeaders(7,url,"new-doc",attempt,nav);
  assert.equal(ok.status,"completed");assert.equal(ok.diagnostic.correlation,"reload-request-and-new-document");
- assert.ok(!JSON.stringify(ok).includes("new-doc"));assert.ok(!JSON.stringify(ok).includes("timeOrigin"));
+ assert.ok(!JSON.stringify(ok).includes(JSON.stringify("new-doc")));assert.ok(!JSON.stringify(ok).includes("timeOrigin"));
  for(const opts of [{skipStart:true},{mismatch:true},{redirect:true},{oldId:true}]){
   nav=await capture(opts);
   assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",attempt,nav)).status,"not-captured");
