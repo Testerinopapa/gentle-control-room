@@ -5,6 +5,13 @@ const fixDetails=document.getElementById("fix-diagnostics");
 const fixButton=document.getElementById("check-fix-connection");
 const fixStatus=document.getElementById("fix-connection-status");
 function isDashboard(url){try{const u=new URL(url);return u.pathname==="/dashboard"&&["https://codeanalyzerboto.lovable.app","https://id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"].includes(u.origin);}catch{return false;}}
+const activeAuditSection=document.getElementById("active-audit-section");
+function canShowActiveAudit(url){
+  try{
+    const u=new URL(url);
+    return u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&u.hostname.includes(".")&&!/^(?:[0-9.]+)$/.test(u.hostname)&&!/\.(?:local|internal|localhost)$/i.test(u.hostname)&&!["chatgpt.com","chat.openai.com","codeanalyzerboto.lovable.app","id-preview--61bac7b4-3733-42bd-b6db-4b02173d15f2.lovable.app"].includes(u.hostname);
+  }catch{return false;}
+}
 let busy=false,refreshVersion=0,manualMessage=null;
 async function activeTab(){
   const current=await chrome.tabs.query({active:true,currentWindow:true});
@@ -15,6 +22,8 @@ async function refresh(){
   const version=++refreshVersion;
   try{
     const tab=await activeTab();
+    if(version!==refreshVersion||busy)return;
+    if(activeAuditSection)activeAuditSection.hidden=!canShowActiveAudit(tab?.url);
     if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
@@ -51,4 +60,24 @@ fixButton?.addEventListener("click",async()=>{
  try{const r=await chrome.runtime.sendMessage({type:"sidepanelFixDiagnostics"});if(!r?.ok)throw Error(r?.error||"Connection test failed.");const d=r.diagnostic;fixStatus.textContent="Extension "+d.extensionVersion+" · "+d.nativeMessage+(d.analysisBusy?" · Codex busy.":"")+(d.last?" · Last request: "+d.last.status+" — "+d.last.message:" · No fix request received yet.");}
  catch(e){fixStatus.textContent=e.message||"Connection test failed.";}
  finally{fixButton.disabled=false;}
+});
+
+const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status"),auditPreviewNode=document.getElementById("active-audit-preview"),auditEvidence=document.getElementById("active-audit-evidence"),auditSend=document.getElementById("active-audit-send"),auditCancel=document.getElementById("active-audit-cancel");
+let auditId=null;
+function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvidence.textContent="";}
+captureButton?.addEventListener("click",async event=>{
+  if(!event.isTrusted)return;
+  clearActivePreview();captureButton.disabled=true;auditStatus.textContent="Reading permitted page structure…";
+  try{const tab=await activeTab();const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab?.id,url:tab?.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
+    auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review exactly what will be sent to Codex.";
+  }catch(e){auditStatus.textContent=e.message;}
+  finally{captureButton.disabled=false;}
+});
+auditCancel?.addEventListener("click",()=>{clearActivePreview();void chrome.runtime.sendMessage({type:"activeAuditCancel"});auditStatus.textContent="Cancelled. No evidence sent.";});
+auditSend?.addEventListener("click",async event=>{
+  if(!event.isTrusted||!auditId)return;
+  const id=auditId;clearActivePreview();captureButton.disabled=true;auditStatus.textContent="Analyzing structural evidence with Codex…";
+  try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit saved. Open or refresh CodeAnalyzer to see the report.";}
+  catch(e){auditStatus.textContent=e.message;}
+  finally{captureButton.disabled=false;}
 });

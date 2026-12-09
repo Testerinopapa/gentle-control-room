@@ -2033,6 +2033,19 @@ test("side panel exposes only Analyze in ChatGPT, with dashboard-only connection
  }finally{dom.window.close();}
 });
 
+test("website audit appears on eligible public pages, not ChatGPT",async()=>{
+ const dom=new JSDOM(markup);
+ try{
+ const doc=dom.window.document;
+ assert.equal(doc.getElementById("active-audit-section").hidden,true);
+ vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ await tick();
+ assert.equal(doc.getElementById("active-audit-section").hidden,false);
+ assert.equal(doc.getElementById("active-audit-preview").hidden,true);
+ assert.equal(doc.getElementById("prepare-codex").disabled,true);
+ }finally{dom.window.close();}
+});
+
 test("Codex bridge errors identify old host responses rather than generic failure", () => {
   const start = panel.indexOf("function codexResponseProblem(result) {");
   const end = sharedReport.length;

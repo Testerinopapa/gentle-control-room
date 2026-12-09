@@ -1,7 +1,7 @@
 "use strict";
 
 // Load deterministic evidence analysis locally in this classic MV3 worker.
-importScripts("analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js");
+importScripts("active-tab-audit.js", "analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js");
 
 // Standalone Edge extension. No native host, Windows process, remote analysis
 // provider, or privileged filesystem access is required.
@@ -1370,6 +1370,9 @@ async function runWebsiteAudit(message,sender){
   finally{if(analysisRunning===job)analysisRunning=null;}
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if(["activeAuditPreview","activeAuditAnalyze","activeAuditCancel","codeAnalyzerReadActiveAudit"].includes(message?.type)){
+    handleActiveTabAudit(message,sender).then(respond).catch(()=>respond({ok:false,error:"Active tab audit failed."}));return true;
+  }
   if(message?.type==="codeAnalyzerWebsiteAudit"){
     runWebsiteAudit(message,sender).then(respond).catch(()=>respond({ok:false,error:"Website audit failed."}));return true;
   }
