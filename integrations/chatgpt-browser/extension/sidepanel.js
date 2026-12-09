@@ -146,6 +146,13 @@ function renderAuditReport(){
     else{
       addAuditText(target,"p","MDN HTTP Observatory · adapted response-only checks. No complete security score.");
       for(const [name,result] of Object.entries(report.headers.results||{}))addAuditText(target,"p",name+": "+result.replaceAll("-"," "));
+      const policy=report.headers.cspEvaluation;
+      if(policy){
+        addAuditText(target,"h4","CSP Evaluator · policy review");
+        addAuditText(target,"p",policy.status==="completed"?policy.enforcedPolicies+" enforced response policy/policies reviewed individually. "+policy.reportOnlyPolicies+" report-only policies observed.":policy.status.replaceAll("-"," "));
+        if(policy.limitations)addAuditText(target,"p",policy.limitations);
+        for(const check of policy.checks||[])addAuditText(target,"p",check.category+" ("+check.count+") — "+check.recommendation);
+      }
     }
   }
   if(report.security){

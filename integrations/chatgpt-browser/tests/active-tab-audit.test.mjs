@@ -282,3 +282,26 @@ test("documentless response requires one correlated reload and a new injected do
  nav=await capture();assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",attempt,{...nav,timeOrigin:nav.timeOrigin-60000})).status,"not-captured");
  nav=await capture();assert.equal((await ctx.takeSecurityHeaders(7,url,"new-doc",null,nav)).status,"not-captured");
 });
+
+test("selected upstream CSP checks run offline and redact policy values",()=>{
+ const ctx=vm.createContext({URL,Date,JSON,chrome:{}});
+ for(const path of ["vendor/csp-evaluator.js","csp-policy-review.js","security-headers.js"])vm.runInContext(readFileSync(new URL("../extension/"+path,import.meta.url),"utf8"),ctx);
+ const r=ctx.classifySecurityHeaders([{name:"Content-Type",value:"text/html"},{name:"Content-Security-Policy",value:"default-src 'self'; script-src https://example.invalid; frame-ancestors 'none'; made-up-directive private-secret"},{name:"Content-Security-Policy-Report-Only",value:"script-src 'nonce-private-report'"}]);
+ assert.equal(r.cspEvaluation.status,"completed");
+ assert.equal(r.cspEvaluation.enforcedPolicies,1);
+ assert.equal(r.cspEvaluation.reportOnlyPolicies,1);
+ assert.ok(r.cspEvaluation.checks.some(c=>c.category==="Policy syntax"));
+ assert.ok(r.cspEvaluation.checks.some(c=>c.category==="Trusted Types hardening"));
+ assert.equal(r.checks.filter(c=>c.rule==="headers:csp").length,1);
+ assert.ok(!JSON.stringify(r).includes("private-secret"));
+ assert.ok(!JSON.stringify(r).includes("private-report"));
+ assert.ok(!JSON.stringify(r).includes("example.invalid"));
+ const strict=ctx.reviewObservedCsp(["script-src 'nonce-YWJjZGVmZ2hpamtsbW5vcA==' 'strict-dynamic'; require-trusted-types-for 'script'"],[]);
+ assert.equal(strict.status,"completed");
+ assert.equal(strict.checks.length,0);
+ const multiple=ctx.reviewObservedCsp(["script-src 'none', default-src 'none'"],[]);
+ assert.equal(multiple.enforcedPolicies,2);
+ assert.match(multiple.limitations,/independently/);
+ assert.equal(ctx.reviewObservedCsp([],["default-src 'none'"]).status,"report-only");
+ assert.equal(ctx.reviewObservedCsp(Array(13).fill("default-src 'none'"),[]).status,"limited");
+});

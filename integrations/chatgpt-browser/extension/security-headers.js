@@ -51,7 +51,12 @@ function classifySecurityHeaders(headers){
   const validXfo=xfo.length===1&&["deny","sameorigin"].includes(xfo[0].trim().toLowerCase());
   if(frameDirective)results["framing"]="csp-directive-present-not-evaluated";
   else add("framing",validXfo?"observed":"review","medium","Review framing restrictions",validXfo?"Recognized X-Frame-Options observed.":"Neither a recognized X-Frame-Options value nor a response CSP frame-ancestors directive was observed.","Confirm intended embedding behavior and configure appropriate framing restrictions. Verify actual effective policy separately.");
-  return {status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
+  const cspEvaluation=typeof reviewObservedCsp==="function"?reviewObservedCsp(csp,reportOnly):{status:"unavailable",checks:[]};
+  if(hasCsp&&cspEvaluation.status==="completed"){
+    results.csp="selected-policy-checks-completed";
+    if(cspEvaluation.checks.length)checks.push({rule:"headers:csp",category:"Security",severity:"low",kind:"review",finding:"Content Security Policy hardening review",evidence:cspEvaluation.checks.length+" selected policy review categor"+(cspEvaluation.checks.length===1?"y":"ies")+" identified by CSP Evaluator. Individual policy checks only; combined enforcement not verified.",recommendation:"Review the local policy-hardening recommendations, verify effective browser policy and test changes before enforcement."});
+  }
+  return {cspEvaluation,status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
 }
 async function armSecurityHeaders(tabId,url,previousDocumentId=null){
   if(!(chrome.webRequest?.onHeadersReceived||chrome.webRequest?.onCompleted)||!chrome.storage?.session)return {ok:false,error:"Header observation is unavailable in this browser."};
