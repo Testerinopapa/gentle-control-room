@@ -7,14 +7,14 @@ function setup(){
  const url="https://example.com/";
  const tab={id:7,active:true,status:"complete",url};
  const metrics={titleLength:14,descriptionLength:0};
- let capture={url,metrics};
- let calls=[],saved={},injections=0;
+ let capture={url,metrics,checks:[{rule:"missing-description",category:"SEO",severity:"medium",kind:"detected",finding:"Missing meta description",evidence:"No nonempty meta description",recommendation:"Add a description."}]};
+ let calls=[],saved={},injections=0,axeResult={status:"completed",checks:[{rule:"axe:button-name",category:"Accessibility",severity:"high",kind:"detected",finding:"Buttons must have discernible text",evidence:"axe-core button-name · 2 affected node(s)",recommendation:"Name the buttons."}],incompleteRules:1,violationRules:1};
  const context=vm.createContext({URL,Date,JSON,Number,crypto:{randomUUID:()=>"preview-id"},CODEANALYZER_ORIGINS:["https://codeanalyzerboto.lovable.app"],eligible:u=>u.includes("chatgpt.com"),codeAnalyzerSender:s=>s?.dashboard===true,analysisRunning:null,fixBusy:false,
- chrome:{runtime:{getURL:p=>"extension://test/"+p},tabs:{get:async()=>tab},scripting:{executeScript:async()=>{injections++;return [{result:capture}]}},storage:{local:{get:async()=>saved,set:async v=>Object.assign(saved,v)}}},
+ chrome:{runtime:{getURL:p=>"extension://test/"+p},tabs:{get:async()=>tab},scripting:{executeScript:async options=>{injections++;return [{result:options.files?undefined:options.func.name==="runActiveAxe"?axeResult:capture}]}},storage:{local:{get:async()=>saved,set:async v=>Object.assign(saved,v)}}},
  requestNativeCodex:async m=>{calls.push(m);return m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:true,output:JSON.stringify({status:"partial",summary:"Limited structural audit.",observations:[]})};}});
  vm.runInContext(source,context);
  const handle=context.handleActiveTabAudit,side={url:"extension://test/sidepanel.html"};
- return {tab,side,calls,saved,handle,preview:()=>handle({type:"activeAuditPreview",tabId:7,url},side),setCapture:v=>{capture=v;},injections:()=>injections};
+ return {tab,side,calls,saved,handle,preview:()=>handle({type:"activeAuditPreview",tabId:7,url},side),setCapture:v=>{capture=v;},setAxe:v=>{axeResult=v;},injections:()=>injections};
 }
 test("only the extension sidebar can capture; capture alone never sends evidence",async()=>{
  const s=setup();
@@ -59,4 +59,24 @@ test("existing saved audit is recovered and preserved when saving a new one",asy
  assert.equal(result.reports[1].id,"old");
  assert.equal(s.saved.gcrActiveTabAuditHistoryV1.length,2);
  assert.equal((await s.handle({type:"activeAuditReadHistory"},s.side)).reports.length,2);
+});
+
+test("prioritized deterministic findings are saved and raw page checks are not sent to Codex",async()=>{
+ const s=setup(),r=await s.preview();
+ assert.equal(r.evidence.accessibility.status,"completed");
+ assert.equal(r.evidence.checks.length,2);
+ const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+ assert.equal(a.ok,true);
+ const report=a.reports[0];assert.equal(report.source,"local-automated-checks");
+ assert.equal(report.observations[0].rule,"axe:button-name");
+ assert.equal(report.observations[0].severity,"high");
+ assert.equal(report.observations[1].rule,"missing-description");
+ assert.equal(report.accessibility.incompleteRules,1);
+ assert.deepEqual(Object.keys(s.calls[1].evidence).sort(),["metrics","url"]);
+});
+test("unavailable axe is not mistaken for zero accessibility issues",async()=>{
+ const s=setup();s.setAxe({status:"unavailable"});
+ const r=await s.preview();assert.equal(r.evidence.accessibility.status,"unavailable");
+ const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+ assert.match(a.reports[0].summary,/axe-core was unavailable/);
 });

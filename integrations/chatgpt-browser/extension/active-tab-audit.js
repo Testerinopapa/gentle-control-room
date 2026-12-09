@@ -32,7 +32,38 @@ function captureActiveAudit(expected){
   const named=e=>Boolean(e.getAttribute("aria-label")?.trim()||e.getAttribute("aria-labelledby")?.trim()||e.textContent?.trim()||e.getAttribute("title")?.trim());
   const nav=performance.getEntriesByType("navigation")[0];
   const bound=n=>Math.max(0,Math.min(1000000,Math.round(Number(n)||0)));
-  return {url:expected,metrics:{
+  const checks=[];
+  const add=(rule,category,severity,kind,finding,evidence,recommendation)=>checks.push({rule,category,severity,kind,finding,evidence,recommendation});
+  const title=document.title.trim(),description=document.querySelector('meta[name="description"]')?.content?.trim()||"";
+  if(!title)add("missing-title","SEO","high","detected","Missing page title","Title length: 0","Add a unique, descriptive title element.");
+  if(!description)add("missing-description","SEO","medium","detected","Missing meta description","No nonempty meta description","Add a concise description of the page content.");
+  const headings=select("h1,h2,h3,h4,h5,h6");
+  const h1Count=headings.filter(e=>e.tagName==="H1").length;
+  if(h1Count===0)add("missing-h1","SEO","medium","review","No visible H1","Visible H1 count: 0","Check whether the page has a clear primary heading.");
+  if(h1Count>1)add("multiple-h1","SEO","low","review","Multiple visible H1 headings","Visible H1 count: "+h1Count,"Verify that top-level headings reflect the page structure.");
+  const skips=[];
+  let previous=0;
+  for(const e of headings){const level=Number(e.tagName.slice(1));if(previous&&level>previous+1)skips.push(previous+" → "+level);previous=level;}
+  if(skips.length)add("heading-order","SEO","medium","review","Heading levels skip a level",skips.length+" transition(s): "+skips.slice(0,6).map(v=>"H"+v.replace(" → "," → H")).join(", "),"Review the heading outline and avoid unnecessary skipped levels.");
+  const overflow=Math.max(0,document.documentElement.scrollWidth-innerWidth);
+  if(overflow>2)add("horizontal-overflow","Layout","medium","review","Document wider than viewport",overflow+" px beyond the viewport at "+innerWidth+" px width","Inspect wide elements and test at narrower viewport widths; intentional horizontal scrolling may be valid.");
+  const broken=imgs.filter(e=>e.complete&&e.naturalWidth===0&&(e.currentSrc||e.getAttribute("src")||e.getAttribute("srcset"))).length;
+  if(broken)add("image-load","Resources","medium","review","Images have no decoded width",broken+" visible image(s) marked complete with naturalWidth 0","Inspect image sources and loading errors; a single observation cannot establish the cause.");
+  // A covered center is a layout review signal, not proof of an unusable control.
+  let covered=0,sampled=0;
+  for(const e of select("a[href],button,[role=button],input:not([type=hidden]),select,textarea").slice(0,250)){
+    const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+    if(x<0||x>=innerWidth||y<0||y>=innerHeight||getComputedStyle(e).pointerEvents==="none")continue;
+    const top=document.elementFromPoint(x,y);if(!top)continue;
+    sampled++;if(top!==e&&!e.contains(top)&&!top.contains(e))covered++;
+  }
+  if(covered)add("covered-controls","Layout","medium","review","Possible covered interactive elements",covered+" of "+sampled+" sampled control centers covered by another element","Inspect the overlapping elements; intentional menus, dialogs and overlays can produce this result.");
+  const timing=n=>Number.isFinite(n)&&n>0?bound(n):null;
+  const fcp=performance.getEntriesByName("first-contentful-paint","paint")[0];
+  const performanceSnapshot={ttfbMs:timing(nav?.responseStart),firstContentfulPaintMs:timing(fcp?.startTime),domContentLoadedMs:timing(nav?.domContentLoadedEventEnd),loadMs:timing(nav?.loadEventEnd)};
+  if(performanceSnapshot.ttfbMs!==null&&performanceSnapshot.ttfbMs>800)add("ttfb","Performance","medium","review","Slow initial response in this session",performanceSnapshot.ttfbMs+" ms navigation responseStart","Repeat under documented conditions and inspect redirects, network and server response times.");
+  if(performanceSnapshot.firstContentfulPaintMs!==null&&performanceSnapshot.firstContentfulPaintMs>1800)add("fcp","Performance","medium","review","Late first contentful paint in this session",performanceSnapshot.firstContentfulPaintMs+" ms FCP","Repeat measurements and review render-blocking resources. This is not a Core Web Vitals assessment.");
+  return {url:expected,checks,performance:performanceSnapshot,metrics:{
     titleLength:bound(document.title.trim().length),descriptionLength:bound(document.querySelector('meta[name="description"]')?.content?.trim().length),
     languagePresent:Number(Boolean(document.documentElement.lang.trim())),
     h1:bound(select("h1").length),h2:bound(select("h2").length),h3:bound(select("h3").length),
@@ -42,6 +73,24 @@ function captureActiveAudit(expected){
     viewportWidth:bound(innerWidth),viewportHeight:bound(innerHeight),documentWidth:bound(document.documentElement.scrollWidth),
     navigationTimingAvailable:Number(Boolean(nav)),domContentLoadedMs:bound(nav?.domContentLoadedEventEnd),loadMs:bound(nav?.loadEventEnd)
   }};
+}
+// axe is a packaged, hash-verified library, loaded into the isolated extension world.
+async function runActiveAxe(expected){
+  if(location.href!==expected||window.top!==window||document.readyState!=="complete")return {error:"Page changed or is still loading."};
+  const text=(document.body?.innerText||"").slice(0,1800);
+  if(/access denied|verify (?:that )?you are human|are you (?:a )?human|checking your browser|just a moment|security check|error 15|captcha|request blocked/i.test(document.title+" "+text)||document.querySelector('input[type="password"]')||!document.body||text.trim().length<80)return {error:"Page content is restricted, private, or not sufficiently loaded."};
+  if(globalThis.axe?.version!=="4.10.3")return {status:"unavailable",checks:[],incompleteRules:0,violationRules:0};
+  const result=await globalThis.axe.run(document,{iframes:false,runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]},resultTypes:["violations","incomplete"]});
+  const impact={critical:"critical",serious:"high",moderate:"medium",minor:"low"};
+  // Only static library rule names, rule IDs and node counts leave the page.
+  const checks=result.violations.filter(v=>/^[a-z0-9-]+$/.test(v.id)).map(v=>({
+    rule:"axe:"+v.id,category:"Accessibility",severity:impact[v.impact]||"medium",kind:"detected",
+    finding:String(v.help).slice(0,300),evidence:"axe-core "+v.id+" · "+v.nodes.length+" affected node(s)",
+    recommendation:"Resolve the "+v.id+" rule violation. "+String(v.description).slice(0,400)+" See "+(String(v.helpUrl).startsWith("https://dequeuniversity.com/")?String(v.helpUrl).split("?")[0]:"https://dequeuniversity.com/rules/axe/4.10/"+v.id)
+  }));
+  const rank={critical:0,high:1,medium:2,low:3};
+  checks.sort((a,b)=>rank[a.severity]-rank[b.severity]);
+  return {status:"completed",checks:checks.slice(0,40),incompleteRules:result.incomplete.length,violationRules:result.violations.length};
 }
 async function approvedActiveAuditTab(tabId,url){
   const tab=await chrome.tabs.get(tabId).catch(()=>null);
@@ -58,6 +107,17 @@ async function handleActiveTabAudit(message,sender){
       const result=await chrome.scripting.executeScript({target:{tabId:message.tabId},func:captureActiveAudit,args:[url]});
       const evidence=result?.[0]?.result;
       if(!evidence||evidence.error||evidence.url!==url||!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:evidence?.error||"Page changed or capture failed."};
+      const target=result[0].documentId?{tabId:message.tabId,documentIds:[result[0].documentId]}:{tabId:message.tabId};
+      let accessibility={status:"unavailable",checks:[],incompleteRules:0,violationRules:0};
+      try{
+        await chrome.scripting.executeScript({target,files:["vendor/axe.min.js"]});
+        const a=await chrome.scripting.executeScript({target,func:runActiveAxe,args:[url]});
+        if(a?.[0]?.result?.error)return {ok:false,error:a[0].result.error};
+        if(a?.[0]?.result?.status==="completed")accessibility=a[0].result;
+      }catch{ /* local checks still work; incomplete accessibility coverage is explicit */ }
+      if(!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Page changed during audit."};
+      evidence.checks=[...(evidence.checks||[]),...accessibility.checks];
+      evidence.accessibility={status:accessibility.status,violationRules:accessibility.violationRules,incompleteRules:accessibility.incompleteRules,reportedRules:accessibility.checks.length};
       const id=crypto.randomUUID();
       activeAuditPreview={id,tabId:message.tabId,url,evidence,until:Date.now()+120000};
       return {ok:true,id,evidence};
@@ -71,13 +131,26 @@ async function handleActiveTabAudit(message,sender){
   const job={automatic:false,cancelled:false,cancel:null};analysisRunning=job;
   try{
     if(!await approvedActiveAuditTab(preview.tabId,preview.url))return {ok:false,error:"The approved tab changed. Capture again."};
-    const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
-    if(caps?.activeTabAuditVersion!==1)return {ok:false,error:"Reinstall the updated native host."};
-    const result=await requestNativeCodex({version:1,type:"active_tab_audit",approved:true,evidence:preview.evidence},job);
-    if(result?.ok!==true)return {ok:false,error:String(result?.error||"Codex audit failed.").slice(0,300)};
-    let r;try{r=JSON.parse(result.output);}catch{return {ok:false,error:"Codex did not return JSON."};}
-    if(!r||r.status!=="partial"||typeof r.summary!=="string"||r.summary.length>4000||!Array.isArray(r.observations)||r.observations.length>12||!r.observations.every(o=>o&&["category","finding","evidence","recommendation"].every(k=>typeof o[k]==="string"&&o[k].length<=2000)))return {ok:false,error:"Invalid structural audit report."};
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary:r.summary,observations:r.observations.map(({category,finding,evidence,recommendation})=>({category,finding,evidence,recommendation})),source:"codex-agent-reported",mode:"active-tab",metrics:preview.evidence.metrics};
+    // Local rule findings are authoritative for this report. Keep the existing
+    // native protocol and optional Codex metrics commentary separate.
+    const checks=preview.evidence.checks||[],rank={critical:0,high:1,medium:2,low:3};
+    const observations=[...checks].sort((a,b)=>rank[a.severity]-rank[b.severity]);
+    const detected=observations.filter(o=>o.kind==="detected").length;
+    const review=observations.length-detected;
+    const accessibility=preview.evidence.accessibility;
+    let codexSummary=null;
+    try{
+      const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
+      if(caps?.activeTabAuditVersion===1){
+        const result=await requestNativeCodex({version:1,type:"active_tab_audit",approved:true,evidence:{url:preview.url,metrics:preview.evidence.metrics}},job);
+        if(result?.ok===true){
+          const r=JSON.parse(result.output);
+          if(r?.status==="partial"&&typeof r.summary==="string"&&r.summary.length<=4000)codexSummary=r.summary;
+        }
+      }
+    }catch{ /* local results do not depend on Codex availability */ }
+    const summary=detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});
