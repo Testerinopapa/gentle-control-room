@@ -53,7 +53,7 @@ async function handleActiveTabAudit(message,sender){
       const id=crypto.randomUUID();
       activeAuditPreview={id,tabId:message.tabId,url,evidence,until:Date.now()+120000};
       return {ok:true,id,evidence};
-    }catch{return {ok:false,error:"Cannot inspect this page. Click the extension toolbar icon on the authorized page to grant temporary access."};}
+    }catch{return {ok:false,error:"Cannot inspect this page. Check the site-specific permission in Edge. No evidence collected."};}
   }
   if(message.type==="activeAuditCancel"){activeAuditPreview=null;return {ok:true};}
   if(message.type!=="activeAuditAnalyze")return {ok:false};

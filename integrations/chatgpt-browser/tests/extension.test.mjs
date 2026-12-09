@@ -2024,7 +2024,7 @@ test("side panel exposes only Analyze in ChatGPT, with dashboard-only connection
  try{
  const doc=dom.window.document;
  assert.deepEqual([...doc.querySelectorAll("button:not([hidden] *)")].map(el=>el.id),["prepare-codex"]);
- assert.equal(doc.querySelectorAll("input,select,a").length,0);
+ assert.equal(doc.querySelectorAll("input:not([hidden] *),select:not([hidden] *),a:not([hidden] *)").length,0);
  assert.equal(doc.getElementById("fix-diagnostics").hidden,true);
  assert.match(doc.body.textContent,/Automatic analysis on/);
  vm.runInNewContext(panelSource,{document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:true,enabled:true,running:false,status:"Waiting for coding activity."})},tabs:{query:async()=>[{id:9,url:"https://chatgpt.com/c/test"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
@@ -2046,7 +2046,7 @@ test("website audit appears on eligible public pages, not ChatGPT",async()=>{
  }finally{dom.window.close();}
 });
 
-test("ungranted active tab displays permission hint without a null until error",async()=>{
+test("ungranted active tab allows site-specific permission request without a null until error",async()=>{
  const dom=new JSDOM(markup);
  try{
  const doc=dom.window.document;
@@ -2054,8 +2054,24 @@ test("ungranted active tab displays permission hint without a null until error",
  await tick();
  assert.equal(doc.getElementById("active-audit-section").hidden,false);
  assert.equal(doc.getElementById("active-audit-access-hint").hidden,false);
- assert.equal(doc.getElementById("active-audit-capture").disabled,true);
+ assert.equal(doc.getElementById("active-audit-capture").disabled,false);
  assert.equal(doc.getElementById("codex-status").textContent,"Open a ChatGPT conversation.");
+ }finally{dom.window.close();}
+});
+
+test("site access is requested only for a selected HTTPS origin",async()=>{
+ const dom=new JSDOM(markup);
+ try{
+ const requests=[];
+ const context=vm.createContext({URL,document:dom.window.document,setInterval(){},chrome:{permissions:{request:async value=>{requests.push(JSON.parse(JSON.stringify(value)));return true;}},runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ vm.runInContext(panelSource,context);
+ await tick();
+ assert.equal(context.selectedAuditOrigin("example.com"),"https://example.com");
+ assert.equal(context.selectedAuditOrigin("https://example.com/page"),"https://example.com");
+ for(const url of ["","http://example.com","https://127.0.0.1/","https://chatgpt.com/","https://example.com/?token=secret","https://user@example.com/"])assert.equal(context.selectedAuditOrigin(url),null);
+ assert.equal(requests.length,0);
+ assert.equal(await context.requestAuditSiteAccess(context.selectedAuditOrigin("https://example.com/")),true);
+ assert.deepEqual(requests,[{origins:["https://example.com/*"]}]);
  }finally{dom.window.close();}
 });
 
