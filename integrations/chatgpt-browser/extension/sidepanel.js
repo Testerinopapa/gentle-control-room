@@ -139,8 +139,18 @@ function renderAuditReport(){
   addAuditText(target,"p",report.summary);
   addAuditText(target,"p",report.source==="local-automated-checks"?"Detected issues are automated rule results. Review signals need human verification.":"One-page numeric observations; AI interpretation is not independent verification.");
   if(report.accessibility?.status==="completed"&&report.accessibility.violationRules>report.accessibility.reportedRules)addAuditText(target,"p","Accessibility results limited to the 40 highest-priority rules.");
-  for(const o of report.observations){const article=document.createElement("section");article.style.borderTop="1px solid #ddd";if(o.severity)addAuditText(article,"p",o.severity.toUpperCase()+" · "+(o.kind==="review"?"Needs review":"Detected"));addAuditText(article,"h4",o.category+" — "+o.finding);addAuditText(article,"p","Evidence: "+o.evidence);addAuditText(article,"p","Recommendation: "+o.recommendation);target.appendChild(article);}
+  for(const o of report.observations){const article=document.createElement("section");article.style.borderTop="1px solid #ddd";if(o.severity)addAuditText(article,"p",o.severity.toUpperCase()+" · "+(o.kind==="review"?"Needs review":"Detected"));addAuditText(article,"h4",o.category+" — "+o.finding);addAuditText(article,"p","Evidence: "+o.evidence);addAuditText(article,"p","Recommendation: "+o.recommendation);
+    if(Number.isInteger(o.affectedNodes)){
+      const locations=Array.isArray(o.locations)?o.locations:[];
+      const details=document.createElement("details");addAuditText(details,"summary","Affected elements ("+locations.length+" located of "+o.affectedNodes+")");
+      for(const path of locations){const code=addAuditText(details,"code",path);code.style.display="block";code.style.margin="8px 0";}
+      addAuditText(details,"p","Paths identify elements in the captured DOM; they may change after navigation or dynamic updates. Shadow DOM or ambiguous targets may be unavailable.");
+      article.appendChild(details);
+    }
+    if(o.fix?.instructions){addAuditText(article,"p","Suggested fix: "+o.fix.instructions);if(o.fix.example){const example=addAuditText(article,"pre",o.fix.example);example.style.whiteSpace="pre-wrap";example.style.overflowWrap="anywhere";}}
+    target.appendChild(article);}
   if(report.performance){const details=document.createElement("details");addAuditText(details,"summary","Current session performance");for(const [k,v] of Object.entries(report.performance))addAuditText(details,"p",k+": "+(v===null?"Unavailable":v+" ms"));target.appendChild(details);}
+  if(report.codexStatus&&report.codexStatus!=="completed")addAuditText(target,"p","Optional Codex commentary: "+report.codexStatus+". Local findings are unaffected.");
   if(report.codexSummary){const details=document.createElement("details");addAuditText(details,"summary","Codex metrics commentary");addAuditText(details,"p",report.codexSummary);target.appendChild(details);}
   const details=document.createElement("details");addAuditText(details,"summary","Captured metrics");for(const [k,v] of Object.entries(report.metrics||{}))addAuditText(details,"p",k+": "+v);target.appendChild(details);
 }

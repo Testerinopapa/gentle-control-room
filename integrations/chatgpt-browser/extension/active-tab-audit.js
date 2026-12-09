@@ -37,6 +37,16 @@ function captureActiveAudit(expected){
   const title=document.title.trim(),description=document.querySelector('meta[name="description"]')?.content?.trim()||"";
   if(!title)add("missing-title","SEO","high","detected","Missing page title","Title length: 0","Add a unique, descriptive title element.");
   if(!description)add("missing-description","SEO","medium","detected","Missing meta description","No nonempty meta description","Add a concise description of the page content.");
+  const descriptions=document.querySelectorAll('meta[name="description" i]').length;
+  if(descriptions>1)add("duplicate-description","SEO","medium","detected","Multiple meta descriptions",descriptions+" description elements","Keep one descriptive meta description for this page.");
+  const canonicals=Array.from(document.querySelectorAll('link[rel~="canonical" i]'));
+  if(canonicals.length>1)add("duplicate-canonical","SEO","medium","review","Multiple canonical declarations",canonicals.length+" canonical link elements","Verify the intended canonical URL and keep a single declaration.");
+  if(canonicals.some(e=>{try{const raw=e.getAttribute("href")?.trim();return !raw||!["http:","https:"].includes(new URL(raw,document.baseURI).protocol);}catch{return true;}}))add("invalid-canonical","SEO","medium","detected","Invalid canonical declaration","At least one canonical link has an empty or unsupported URL","Specify a valid HTTP(S) canonical URL.");
+  const fragmentLinks=select('a[href^="#"]').filter(e=>{
+    const href=e.getAttribute("href");if(!href||href==="#"||href.startsWith("#:~:"))return false;
+    try{const id=decodeURIComponent(href.slice(1));return id.toLowerCase()!=="top"&&!document.getElementById(id)&&!Array.from(document.getElementsByName(id)).some(n=>n.localName==="a");}catch{return false;}
+  });
+  if(fragmentLinks.length)add("missing-fragment-target","Navigation","medium","review","Fragment links lack a current document target",fragmentLinks.length+" visible same-page link(s) without a matching ID or named anchor","Check whether these are navigation links or JavaScript controls. Repair missing anchor targets where appropriate.");
   const headings=select("h1,h2,h3,h4,h5,h6");
   const h1Count=headings.filter(e=>e.tagName==="H1").length;
   if(h1Count===0)add("missing-h1","SEO","medium","review","No visible H1","Visible H1 count: 0","Check whether the page has a clear primary heading.");
@@ -82,10 +92,41 @@ async function runActiveAxe(expected){
   if(globalThis.axe?.version!=="4.10.3")return {status:"unavailable",checks:[],incompleteRules:0,violationRules:0};
   const result=await globalThis.axe.run(document,{iframes:false,runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]},resultTypes:["violations","incomplete"]});
   const impact={critical:"critical",serious:"high",moderate:"medium",minor:"low"};
-  // Only static library rule names, rule IDs and node counts leave the page.
+  // Resolve only unambiguous light-DOM targets. Export positional paths, not
+  // site-provided IDs, classes, selector attributes, raw HTML or text.
+  const locate=node=>{
+    if(!Array.isArray(node.target)||node.target.length!==1||typeof node.target[0]!=="string")return null;
+    try{
+      const matches=document.querySelectorAll(node.target[0]);
+      if(matches.length!==1)return null;
+      let e=matches[0],parts=[];
+      while(e){
+        const tag=e.localName;
+        if(!/^[a-z][a-z0-9-]*$/.test(tag)||tag.includes("-"))return null;
+        let index=1;
+        for(let sibling=e.previousElementSibling;sibling;sibling=sibling.previousElementSibling)if(sibling.localName===tag)index++;
+        parts.unshift(tag+":nth-of-type("+index+")");
+        e=e.parentElement;
+        if(parts.length>24)return null;
+      }
+      return parts.join(" > ").length<=800?parts.join(" > "):null;
+    }catch{return null;}
+  };
+  const fixes={
+    "meta-viewport":{instructions:"Remove user-scalable=no or restrictive maximum-scale from the existing viewport declaration. Verify that users can zoom to 200%.",example:'<meta name="viewport" content="width=device-width, initial-scale=1">'},
+    "scrollable-region-focusable":{instructions:"Ensure the scroll region has a keyboard-focusable descendant or can itself receive focus. Keep its focus indicator visible and give a named region an appropriate accessible name.",example:'<div tabindex="0" role="region" aria-label="Results" style="overflow: auto;">…</div>'},
+    "button-name":{instructions:"Give the button meaningful visible text or an accessible name that describes its action.",example:'<button type="button" aria-label="Open menu">…</button>'},
+    "image-alt":{instructions:"Describe informative images and use empty alt text only for genuinely decorative images.",example:'<img src="image.jpg" alt="Describe the relevant image content">'},
+    "label":{instructions:"Associate the field with an appropriate visible label.",example:'<label for="search">Search</label><input id="search" type="search">'},
+    "link-name":{instructions:"Provide link text that explains the destination or purpose.",example:'<a href="/help">Help center</a>'},
+    "color-contrast":{instructions:"Adjust text and background colors to meet the relevant WCAG contrast ratio. Verify the actual rendered colors and interaction states.",example:'color: #222; background-color: #fff;'}
+  };
   const checks=result.violations.filter(v=>/^[a-z0-9-]+$/.test(v.id)).map(v=>({
     rule:"axe:"+v.id,category:"Accessibility",severity:impact[v.impact]||"medium",kind:"detected",
     finding:String(v.help).slice(0,300),evidence:"axe-core "+v.id+" · "+v.nodes.length+" affected node(s)",
+    affectedNodes:v.nodes.length,
+    locations:v.nodes.slice(0,8).map(locate).filter(Boolean),
+    fix:Object.hasOwn(fixes,v.id)?fixes[v.id]:null,
     recommendation:"Resolve the "+v.id+" rule violation. "+String(v.description).slice(0,400)+" See "+(String(v.helpUrl).startsWith("https://dequeuniversity.com/")?String(v.helpUrl).split("?")[0]:"https://dequeuniversity.com/rules/axe/4.10/"+v.id)
   }));
   const rank={critical:0,high:1,medium:2,low:3};
@@ -138,19 +179,21 @@ async function handleActiveTabAudit(message,sender){
     const detected=observations.filter(o=>o.kind==="detected").length;
     const review=observations.length-detected;
     const accessibility=preview.evidence.accessibility;
-    let codexSummary=null;
+    let codexSummary=null,codexStatus="unavailable";
     try{
       const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
       if(caps?.activeTabAuditVersion===1){
         const result=await requestNativeCodex({version:1,type:"active_tab_audit",approved:true,evidence:{url:preview.url,metrics:preview.evidence.metrics}},job);
+        codexStatus="failed";
         if(result?.ok===true){
           const r=JSON.parse(result.output);
-          if(r?.status==="partial"&&typeof r.summary==="string"&&r.summary.length<=4000)codexSummary=r.summary;
+          if(r?.status==="partial"&&typeof r.summary==="string"&&r.summary.trim()&&r.summary.length<=4000){codexSummary=r.summary;codexStatus="completed";}
+          else codexStatus="invalid-output";
         }
       }
-    }catch{ /* local results do not depend on Codex availability */ }
+    }catch{ codexStatus="failed"; /* local results do not depend on Codex availability */ }
     const summary=detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary};
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary,codexStatus};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
+import {JSDOM} from "jsdom";
 const source=readFileSync(new URL("../extension/active-tab-audit.js",import.meta.url),"utf8");
 function setup(){
  const url="https://example.com/";
@@ -79,4 +80,24 @@ test("unavailable axe is not mistaken for zero accessibility issues",async()=>{
  const r=await s.preview();assert.equal(r.evidence.accessibility.status,"unavailable");
  const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
  assert.match(a.reports[0].summary,/axe-core was unavailable/);
+});
+
+test("axe reports safe positional locators and contextual fix examples",async()=>{
+ const dom=new JSDOM('<html><head><meta name="viewport" content="user-scalable=no"></head><body><div id="private-token">A public fixture with enough content to pass the minimum content check for this audit.</div><div id="another-private-token"></div></body></html>',{url:"https://example.com/"});
+ try{
+ const document=dom.window.document;
+ Object.defineProperty(document,"readyState",{value:"complete"});
+ Object.defineProperty(document.body,"innerText",{value:document.body.textContent});
+ const context=vm.createContext({document,location:dom.window.location,window:dom.window,URL,axe:{version:"4.10.3",run:async()=>({violations:[{id:"meta-viewport",impact:"critical",help:"Zoom",description:"Allow zoom",helpUrl:"https://dequeuniversity.com/rules/axe/4.10/meta-viewport",nodes:[{target:['meta[name="viewport"]']},{target:["#private-token"]},{target:["div"]},{target:[["shadow-host","button"]]}]}],incomplete:[]})}});
+ vm.runInContext(source,context);
+ const result=await context.runActiveAxe("https://example.com/");
+ assert.equal(result.status,"completed");
+ const check=result.checks[0];
+ assert.equal(check.affectedNodes,4);
+ assert.equal(check.locations.length,2);
+ assert.equal(document.querySelector(check.locations[0]),document.querySelector("meta"));
+ assert.equal(document.querySelector(check.locations[1]),document.getElementById("private-token"));
+ assert.ok(!JSON.stringify(result).includes("private-token"));
+ assert.match(check.fix.example,/initial-scale=1/);
+ }finally{dom.window.close();}
 });
