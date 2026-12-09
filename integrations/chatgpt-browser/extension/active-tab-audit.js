@@ -133,6 +133,53 @@ async function runActiveAxe(expected){
   checks.sort((a,b)=>rank[a.severity]-rank[b.severity]);
   return {status:"completed",checks:checks.slice(0,40),incompleteRules:result.incomplete.length,violationRules:result.violations.length};
 }
+// Retire.js runs offline against already-observed script URL hints. No fetch,
+ // source reads, global-object probes, payloads, or browsing. URL strings stay
+ // in the isolated world and are never exported to reports or Codex.
+function runActiveRetire(expected){
+  if(location.href!==expected||window.top!==window||document.readyState!=="complete")return {error:"Page changed or is still loading."};
+  const text=(document.body?.innerText||"").slice(0,1800);
+  if(/access denied|verify (?:that )?you are human|are you (?:a )?human|checking your browser|just a moment|security check|error 15|captcha|request blocked/i.test(document.title+" "+text)||document.querySelector('input[type="password"]')||!document.body||text.trim().length<80)return {error:"Page content is restricted, private, or not sufficiently loaded."};
+  const engine=globalThis.GcrRetire,repo=globalThis.GcrRetireRepository;
+  if(engine?.version!=="6.1.2"||!repo)return {status:"unavailable",matches:[]};
+  // Exclude upstream synthetic test entries and non-component metadata.
+  const catalog=Object.fromEntries(Object.entries(repo).filter(([name,v])=>name!=="retire-example"&&/^[a-z0-9@._/-]{1,100}$/i.test(name)&&v?.extractors&&Array.isArray(v.vulnerabilities)));
+  const urls=new Set();
+  let limited=false,failed=0;
+  for(const entry of performance.getEntriesByType("resource")){
+    if(entry.initiatorType!=="script")continue;
+    try{
+      const u=new URL(entry.name);
+      if(!["https:","http:"].includes(u.protocol)||u.username||u.password||u.pathname.length>1024)continue;
+      const clean=u.origin+u.pathname;
+      if(urls.has(clean))continue;
+      if(urls.size>=200){limited=true;break;}
+      urls.add(clean);
+    }catch{}
+  }
+  const matches=new Map(),rank={critical:0,high:1,medium:2,low:3,unknown:4};
+  for(const url of urls){
+    try{
+      const results=[...engine.scanUri(url,catalog),...engine.scanFileName(new URL(url).pathname,catalog)];
+      for(const result of results){
+        if(!Object.hasOwn(catalog,result.component)||typeof result.version!=="string"||!/^\d[0-9A-Za-z._+-]{0,49}$/.test(result.version)||!Array.isArray(result.vulnerabilities)||!result.vulnerabilities.length)continue;
+        const key=result.component+" "+result.version;
+        if(matches.has(key))continue;
+        let severity="unknown";
+        const advisoryIds=new Set();
+        for(const v of result.vulnerabilities){
+          if(Object.hasOwn(rank,v.severity)&&rank[v.severity]<rank[severity])severity=v.severity;
+          for(const id of Array.isArray(v.identifiers?.CVE)?v.identifiers.CVE:[])if(typeof id==="string"&&/^CVE-\d{4}-\d{4,}$/.test(id))advisoryIds.add(id);
+          const gh=v.identifiers?.githubID;
+          if(typeof gh==="string"&&/^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i.test(gh))advisoryIds.add(gh);
+        }
+        matches.set(key,{component:result.component,version:result.version,severity,advisoryCount:result.vulnerabilities.length,advisoryIds:[...advisoryIds].slice(0,30),confidence:"version-hint"});
+      }
+    }catch{failed++;}
+  }
+  const sorted=[...matches.values()].sort((a,b)=>rank[a.severity]-rank[b.severity]||a.component.localeCompare(b.component));
+  return {status:urls.size===0?"no-script-evidence":failed||limited||sorted.length>30?"partial":"completed",engine:"Retire.js",engineVersion:"6.1.2",databaseRevision:"d85a8a0ca29f81360362993101c5072ef7556a51",scannedScriptUrls:urls.size,failedScriptUrls:failed,limited,matchedComponents:sorted.length,matches:sorted.slice(0,30)};
+}
 async function approvedActiveAuditTab(tabId,url){
   const tab=await chrome.tabs.get(tabId).catch(()=>null);
   return Boolean(tab?.active&&tab.status==="complete"&&activeAuditUrl(tab.url)===url);
@@ -156,8 +203,20 @@ async function handleActiveTabAudit(message,sender){
         if(a?.[0]?.result?.error)return {ok:false,error:a[0].result.error};
         if(a?.[0]?.result?.status==="completed")accessibility=a[0].result;
       }catch{ /* local checks still work; incomplete accessibility coverage is explicit */ }
+      let security={status:"unavailable",matches:[]};
+      try{
+        await chrome.scripting.executeScript({target,files:["vendor/retire.js","vendor/retire-repository.js"]});
+        const r=await chrome.scripting.executeScript({target,func:runActiveRetire,args:[url]});
+        if(r?.[0]?.result?.error)return {ok:false,error:r[0].result.error};
+        if(["completed","partial","no-script-evidence"].includes(r?.[0]?.result?.status))security=r[0].result;
+      }catch{ /* unavailable is not a clean security result */ }
       if(!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Page changed during audit."};
+      evidence.security=security;
       evidence.checks=[...(evidence.checks||[]),...accessibility.checks];
+      if(security.matchedComponents>0){
+        const first=security.matches[0]?.severity;
+        evidence.checks.push({rule:"retire:dependency-review",category:"Security",severity:["critical","high","medium","low"].includes(first)?first:"medium",kind:"review",finding:"Possible vulnerable JavaScript dependencies",evidence:security.matchedComponents+" component/version hint(s) matched Retire.js advisories. URL-based identification only; actual loaded versions and applicability are unverified.",recommendation:"Verify the actual installed dependency versions against the advisory database, upgrade affected dependencies to supported patched releases, and rerun the check. A URL match does not prove exploitability."});
+      }
       evidence.accessibility={status:accessibility.status,violationRules:accessibility.violationRules,incompleteRules:accessibility.incompleteRules,reportedRules:accessibility.checks.length};
       const id=crypto.randomUUID();
       activeAuditPreview={id,tabId:message.tabId,url,evidence,until:Date.now()+120000};
@@ -175,7 +234,7 @@ async function handleActiveTabAudit(message,sender){
     // Local rule findings are authoritative for this report. Keep the existing
     // native protocol and optional Codex metrics commentary separate.
     const checks=preview.evidence.checks||[],rank={critical:0,high:1,medium:2,low:3};
-    const observations=[...checks].sort((a,b)=>rank[a.severity]-rank[b.severity]);
+    const observations=[...checks].sort((a,b)=>Number(b.category==="Security")-Number(a.category==="Security")||rank[a.severity]-rank[b.severity]);
     const detected=observations.filter(o=>o.kind==="detected").length;
     const review=observations.length-detected;
     const accessibility=preview.evidence.accessibility;
@@ -227,7 +286,7 @@ async function handleActiveTabAudit(message,sender){
     };
     try{
       const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
-      if(caps?.activeTabAuditVersion!==1)fail("unsupported-host");
+      if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1))fail("unsupported-host");
       else{
         stage="native-execution";
         const structured=caps.activeTabAuditReportVersion===1;
@@ -266,7 +325,7 @@ async function handleActiveTabAudit(message,sender){
       fail(Object.hasOwn(messages,e?.code)?e.code:legacy[e?.message]||"unexpected-error");
     }
     const summary=detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary,codexPlan,codexStatus,codexError};
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,security:preview.evidence.security,codexSummary,codexPlan,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});

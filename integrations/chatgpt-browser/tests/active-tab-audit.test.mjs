@@ -9,14 +9,15 @@ function setup(){
  const tab={id:7,active:true,status:"complete",url};
  const metrics={titleLength:14,descriptionLength:0};
  let capture={url,metrics,checks:[{rule:"missing-description",category:"SEO",severity:"medium",kind:"detected",finding:"Missing meta description",evidence:"No nonempty meta description",recommendation:"Add a description."}]};
+ let retireResult={status:"unavailable",matches:[]};
  let calls=[],saved={},injections=0,axeResult={status:"completed",checks:[{rule:"axe:button-name",category:"Accessibility",severity:"high",kind:"detected",finding:"Buttons must have discernible text",evidence:"axe-core button-name · 2 affected node(s)",recommendation:"Name the buttons."}],incompleteRules:1,violationRules:1};
  let native=m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:true,output:JSON.stringify({status:"partial",summary:"Limited structural audit.",observations:[]})};
  const context=vm.createContext({URL,Date,JSON,Number,crypto:{randomUUID:()=>"preview-id"},CODEANALYZER_ORIGINS:["https://codeanalyzerboto.lovable.app"],eligible:u=>u.includes("chatgpt.com"),codeAnalyzerSender:s=>s?.dashboard===true,analysisRunning:null,fixBusy:false,
- chrome:{runtime:{getURL:p=>"extension://test/"+p},tabs:{get:async()=>tab},scripting:{executeScript:async options=>{injections++;return [{result:options.files?undefined:options.func.name==="runActiveAxe"?axeResult:capture}]}},storage:{local:{get:async()=>saved,set:async v=>Object.assign(saved,v)}}},
+ chrome:{runtime:{getURL:p=>"extension://test/"+p},tabs:{get:async()=>tab},scripting:{executeScript:async options=>{injections++;return [{result:options.files?undefined:options.func.name==="runActiveAxe"?axeResult:options.func.name==="runActiveRetire"?retireResult:capture}]}},storage:{local:{get:async()=>saved,set:async v=>Object.assign(saved,v)}}},
  requestNativeCodex:async m=>{calls.push(m);return native(m);}});
  vm.runInContext(source,context);
  const handle=context.handleActiveTabAudit,side={url:"extension://test/sidepanel.html"};
- return {tab,side,calls,saved,handle,preview:()=>handle({type:"activeAuditPreview",tabId:7,url},side),setCapture:v=>{capture=v;},setAxe:v=>{axeResult=v;},setNative:v=>{native=v;},injections:()=>injections};
+ return {tab,side,calls,saved,handle,preview:()=>handle({type:"activeAuditPreview",tabId:7,url},side),setCapture:v=>{capture=v;},setAxe:v=>{axeResult=v;},setRetire:v=>{retireResult=v;},setNative:v=>{native=v;},injections:()=>injections};
 }
 test("only the extension sidebar can capture; capture alone never sends evidence",async()=>{
  const s=setup();
@@ -145,4 +146,31 @@ test("structured Codex output cannot add, omit or duplicate rule IDs",async()=>{
   assert.equal(a.ok,true);assert.equal(a.reports[0].codexStatus,"invalid-output");assert.equal(a.reports[0].codexPlan,null);
   assert.equal(a.reports[0].observations.length,2);
  }
+});
+
+test("Retire.js uses upstream matching against existing script timing entries without exporting URLs",()=>{
+ const dom=new JSDOM('<html><head><title>Fixture</title></head><body>A public fixture with enough content to pass the minimum content check for this audit.</body></html>',{url:"https://example.com/"});
+ try{
+  const document=dom.window.document;
+  Object.defineProperty(document,"readyState",{value:"complete"});
+  Object.defineProperty(document.body,"innerText",{value:document.body.textContent});
+  const ctx=vm.createContext({URL,document,location:dom.window.location,window:dom.window,performance:{getEntriesByType:()=>[{initiatorType:"script",name:"https://cdn.example.com/jquery-1.8.0.min.js?private-secret=1"},{initiatorType:"script",name:"https://cdn.example.com/jquery-1.8.0.min.js?private-secret=2"},{initiatorType:"fetch",name:"https://cdn.example.com/jquery-1.8.0.min.js"}]}});
+  for(const file of ["retire.js","retire-repository.js"])vm.runInContext(readFileSync(new URL("../extension/vendor/"+file,import.meta.url),"utf8"),ctx);
+  vm.runInContext(source,ctx);
+  const r=ctx.runActiveRetire("https://example.com/");
+  assert.equal(r.status,"completed");assert.equal(r.scannedScriptUrls,1);
+  assert.ok(r.matches.some(m=>m.component==="jquery"&&m.version==="1.8.0"&&m.advisoryCount>0));
+  assert.ok(!JSON.stringify(r).includes("private-secret"));assert.ok(!JSON.stringify(r).includes("cdn.example.com"));
+  assert.equal(ctx.runActiveRetire("https://other.example/").error,"Page changed or is still loading.");
+ }finally{dom.window.close();}
+});
+test("dependency hints are review signals, local evidence is preserved, and only an aggregate rule reaches Codex",async()=>{
+ const s=setup();
+ s.setRetire({status:"completed",matchedComponents:1,matches:[{component:"jquery",version:"1.8.0",severity:"medium",advisoryCount:1,advisoryIds:["CVE-2011-4969"],confidence:"version-hint"}]});
+ s.setNative(m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1,activeTabAuditReportVersion:1,activeTabSecurityVersion:1}:{ok:true,output:JSON.stringify({status:"partial",summary:"Review dependency hints.",actions:m.evidence.findings.map(f=>({rule:f.rule,impact:"Potential risk.",effort:"unknown",implementation:"Verify.",verification:"Review."}))})});
+ const r=await s.preview();const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+ assert.equal(a.ok,true);const report=a.reports[0];
+ assert.equal(report.observations[0].rule,"retire:dependency-review");assert.equal(report.observations[0].kind,"review");
+ assert.equal(report.security.matches[0].component,"jquery");assert.equal(report.codexStatus,"completed");
+ assert.ok(!JSON.stringify(s.calls[1].evidence).includes("CVE-"));assert.ok(!JSON.stringify(s.calls[1].evidence).includes("jquery"));
 });

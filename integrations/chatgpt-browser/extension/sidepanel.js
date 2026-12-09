@@ -137,6 +137,24 @@ function renderAuditReport(){
   const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
   addAuditText(target,"h3",report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
+  if(report.security){
+    const security=report.security;
+    addAuditText(target,"h3","Security · JavaScript dependencies");
+    if(security.status==="unavailable")addAuditText(target,"p","Retire.js unavailable. No dependency security conclusion can be drawn.");
+    else if(security.status==="no-script-evidence")addAuditText(target,"p","No observed script URL evidence. Dependency security remains unknown.");
+    else{
+      addAuditText(target,"p","Retire.js "+security.engineVersion+" · "+security.scannedScriptUrls+" observed script URLs inspected · "+security.matchedComponents+" possible component/version matches.");
+      addAuditText(target,"p","URL-based identification only. A match is not proof of exploitability; no match is not proof of security. Confirm installed versions before remediation.");
+      if(security.status==="partial")addAuditText(target,"p","Coverage limited by scan or display bounds, or unprocessed URLs.");
+      for(const match of security.matches||[]){
+        const article=document.createElement("section");
+        addAuditText(article,"h4",match.component+" "+match.version+" · "+match.severity.toUpperCase()+" advisory severity");
+        addAuditText(article,"p",match.advisoryCount+" matching advisories · version hint only");
+        if(match.advisoryIds.length)addAuditText(article,"p",match.advisoryIds.join(", "));
+        target.appendChild(article);
+      }
+    }
+  }
   if(report.codexPlan){
     addAuditText(target,"h3","Executive summary · Codex");
     addAuditText(target,"p",report.codexPlan.summary);
