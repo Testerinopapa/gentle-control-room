@@ -42,6 +42,23 @@ async function handleActiveTabAudit(message,sender){
     return {ok:true,report:(await chrome.storage.local.get(ACTIVE_AUDIT_KEY))[ACTIVE_AUDIT_KEY]||null};
   }
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
+  if(message.type==="activeAuditReadSaved"||message.type==="activeAuditSyncSaved"){
+    const report=(await chrome.storage.local.get(ACTIVE_AUDIT_KEY))[ACTIVE_AUDIT_KEY]||null;
+    if(message.type==="activeAuditReadSaved")return {ok:true,report};
+    if(!report)return {ok:true,status:"empty"};
+    if(!Number.isInteger(message.tabId))return {ok:false,error:"Open CodeAnalyzer dashboard first."};
+    try{
+      const tab=await chrome.tabs.get(message.tabId);
+      const url=new URL(tab.url);
+      if(!tab.active||!CODEANALYZER_ORIGINS.includes(url.origin)||url.pathname!=="/dashboard")return {ok:false,error:"Open CodeAnalyzer dashboard first."};
+      const result=await chrome.scripting.executeScript({target:{tabId:tab.id},args:[url.origin,report],func:(origin,saved)=>{
+        if(window.top!==window||location.origin!==origin||location.pathname!=="/dashboard")return false;
+        window.postMessage({type:"CODEANALYZER_ACTIVE_AUDIT_V1",report:saved},origin);
+        return true;
+      }});
+      return result?.[0]?.result===true?{ok:true,status:"sent"}:{ok:false,error:"Dashboard changed or is unavailable."};
+    }catch{return {ok:false,error:"Dashboard is unavailable. The report remains saved."};}
+  }
   if(message.type==="activeAuditPreview"){
     activeAuditPreview=null;
     const url=activeAuditUrl(message.url);
