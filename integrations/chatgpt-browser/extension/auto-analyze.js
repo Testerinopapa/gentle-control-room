@@ -93,7 +93,16 @@ function requestNativeCodex(message,job,timeoutMs=195_000,onProgress=null){
       if(result?.type==="remediation_progress"&&onProgress){if(!settled)onProgress(result.stage);return;}
       finish(null,result);
     });
-    port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;finish(Error("Codex bridge disconnected. Check the native host and CLI login."));});
+    port.onDisconnect.addListener(()=>{
+      const detail=chrome.runtime.lastError?.message||"";
+      const error=Error("Codex bridge disconnected. Check the native host and CLI login.");
+      // Keep native messaging diagnostics categorical; do not export raw browser errors.
+      error.code=/not found|not registered/i.test(detail)?"host-not-found":
+        /forbidden|not allowed|access denied/i.test(detail)?"host-forbidden":
+        /failed to start|error when communicating/i.test(detail)?"host-communication":
+        /host has exited/i.test(detail)?"host-exited":"bridge-disconnected";
+      finish(error);
+    });
     timer=setTimeout(()=>finish(Error("Codex bridge timed out.")),timeoutMs);
     try{port.postMessage(message);}catch(e){finish(e);}
   });

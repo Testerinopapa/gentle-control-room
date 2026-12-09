@@ -150,7 +150,14 @@ function renderAuditReport(){
     if(o.fix?.instructions){addAuditText(article,"p","Suggested fix: "+o.fix.instructions);if(o.fix.example){const example=addAuditText(article,"pre",o.fix.example);example.style.whiteSpace="pre-wrap";example.style.overflowWrap="anywhere";}}
     target.appendChild(article);}
   if(report.performance){const details=document.createElement("details");addAuditText(details,"summary","Current session performance");for(const [k,v] of Object.entries(report.performance))addAuditText(details,"p",k+": "+(v===null?"Unavailable":v+" ms"));target.appendChild(details);}
-  if(report.codexStatus&&report.codexStatus!=="completed")addAuditText(target,"p","Optional Codex commentary: "+report.codexStatus+". Local findings are unaffected.");
+  if(report.codexStatus&&report.codexStatus!=="completed"){
+    addAuditText(target,"p","Optional Codex commentary: "+report.codexStatus+". Local findings are unaffected.");
+    if(report.codexError){
+      const d=report.codexError;
+      addAuditText(target,"p","Codex error: "+d.message);
+      addAuditText(target,"p","Stage: "+d.stage+" · Code: "+d.code+(Number.isInteger(d.exitCode)?" · Exit code: "+d.exitCode:""));
+    }
+  }
   if(report.codexSummary){const details=document.createElement("details");addAuditText(details,"summary","Codex metrics commentary");addAuditText(details,"p",report.codexSummary);target.appendChild(details);}
   const details=document.createElement("details");addAuditText(details,"summary","Captured metrics");for(const [k,v] of Object.entries(report.metrics||{}))addAuditText(details,"p",k+": "+v);target.appendChild(details);
 }

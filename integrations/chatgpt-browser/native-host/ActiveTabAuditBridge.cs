@@ -47,7 +47,7 @@ internal static class ActiveTabAuditBridge
 
   internal static Task<object> AnalyzeAsync(string raw)
   {
-    if (!TryValidate(raw, out var evidence)) return Task.FromResult<object>(new { ok = false, error = "Invalid approved structural metrics." });
+    if (!TryValidate(raw, out var evidence)) return Task.FromResult<object>(new { ok = false, error = "Invalid approved structural metrics.", errorCode = "invalid-evidence" });
     const string instruction = """
       Analyze only the numeric structural metrics supplied below from one user-approved public page.
       Do not browse, call tools, execute commands, access files, or interact with the website.

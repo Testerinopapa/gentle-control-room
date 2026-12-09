@@ -27,3 +27,6 @@ The extension bundles axe-core 4.10.3 (MPL-2.0; verified against upstream SRI SH
 
 ### Developer-ready findings (0.9.73)
 Accessibility violations include up to eight unambiguous positional CSS paths per rule, plus the total affected-node count. Paths omit site-specific IDs/classes and attribute values, and may become stale as a page changes. Unresolved and shadow-DOM targets are not invented. Common axe rules include static illustrative fixes; these are not automatically applied. Additional checks identify duplicate metadata, invalid canonical declarations and same-page fragment links needing review without fetching any URLs. Optional Codex commentary records completed, unavailable, failed or invalid-output status. The existing native protocol and local history are unchanged.
+
+### Codex diagnostics (0.9.74)
+The report and sidebar retain a safe `codexError` object (stage, code, message, optional exitCode). It distinguishes handshake/native execution/response parsing and common CLI failure categories. No raw stderr, stdout, browser errors or exception text is exported. Unclassified errors remain explicitly unclassified. The existing local audit remains available if Codex fails. Install the updated Windows native host for the more precise CLI error codes.

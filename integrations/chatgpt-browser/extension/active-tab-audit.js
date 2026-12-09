@@ -179,21 +179,73 @@ async function handleActiveTabAudit(message,sender){
     const detected=observations.filter(o=>o.kind==="detected").length;
     const review=observations.length-detected;
     const accessibility=preview.evidence.accessibility;
-    let codexSummary=null,codexStatus="unavailable";
+    let codexSummary=null,codexStatus="unavailable",codexError=null,stage="handshake";
+    const messages={
+      "unsupported-host":"The native host does not advertise active-tab audit support. Reinstall the current host.",
+      "host-not-found":"Edge could not locate the registered native messaging host.",
+      "host-forbidden":"Edge denied access to the native messaging host.",
+      "host-communication":"Edge reported a native host communication or startup failure.",
+      "host-exited":"The native host exited before returning a response.",
+      "bridge-disconnected":"The native messaging connection closed before a response.",
+      "bridge-unavailable":"The extension could not open the native messaging connection.",
+      "bridge-timeout":"The extension timed out waiting for the native host.",
+      "invalid-evidence":"The native host rejected the approved numeric evidence.",
+      "cli-not-found":"The native process could not find the Codex CLI on its PATH.",
+      "usage-or-rate-limit":"Codex stderr indicated a usage or rate limit.",
+      "authentication":"Codex stderr indicated an authentication error.",
+      "cli-exit":"Codex exited unsuccessfully; the CLI cause was not classified.",
+      "cli-timeout":"The native host stopped Codex after its three-minute timeout.",
+      "launch-failed":"The native host could not start the Codex subprocess.",
+      "stdin-failed":"The native host failed to write the prompt to Codex.",
+      "wait-failed":"The native host failed while waiting for Codex.",
+      "output-failed":"The native host failed while reading Codex output.",
+      "empty-output":"Codex returned no answer.",
+      "oversized-output":"Codex returned an oversized answer.",
+      "invalid-json":"The native host returned a response that was not valid JSON.",
+      "invalid-schema":"Codex returned JSON without the required partial-report summary.",
+      "native-rejected":"The native host rejected the request without a recognized error code.",
+      "unexpected-error":"An unclassified integration error occurred."
+    };
+    const fail=(code,exitCode)=>{
+      if(!Object.hasOwn(messages,code))code="unexpected-error";
+      codexError={stage,code,message:messages[code]};
+      if(Number.isInteger(exitCode))codexError.exitCode=exitCode;
+    };
     try{
       const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
-      if(caps?.activeTabAuditVersion===1){
+      if(caps?.activeTabAuditVersion!==1)fail("unsupported-host");
+      else{
+        stage="native-execution";
         const result=await requestNativeCodex({version:1,type:"active_tab_audit",approved:true,evidence:{url:preview.url,metrics:preview.evidence.metrics}},job);
         codexStatus="failed";
-        if(result?.ok===true){
-          const r=JSON.parse(result.output);
-          if(r?.status==="partial"&&typeof r.summary==="string"&&r.summary.trim()&&r.summary.length<=4000){codexSummary=r.summary;codexStatus="completed";}
-          else codexStatus="invalid-output";
+        if(result?.ok!==true){
+          // Legacy host errors are mapped by exact known messages only.
+          const legacy={
+            "Invalid approved structural metrics.":"invalid-evidence",
+            "Unable to launch Codex CLI.":"launch-failed",
+            "Codex analysis timed out after 3 minutes.":"cli-timeout",
+            "Codex failed. Check 'codex login status' and that 'codex' is on PATH.":"cli-exit"
+          };
+          const code=Object.hasOwn(messages,result?.errorCode)?result.errorCode:legacy[result?.error]||"native-rejected";
+          fail(code,result?.exitCode);
+        }else{
+          stage="response-parsing";
+          codexStatus="invalid-output";
+          let r;
+          try{r=JSON.parse(result.output);}catch{fail("invalid-json");}
+          if(!codexError){
+            if(r?.status==="partial"&&typeof r.summary==="string"&&r.summary.trim()&&r.summary.length<=4000){codexSummary=r.summary;codexStatus="completed";}
+            else fail("invalid-schema");
+          }
         }
       }
-    }catch{ codexStatus="failed"; /* local results do not depend on Codex availability */ }
+    }catch(e){
+      codexStatus="failed";
+      const legacy={"Codex bridge timed out.":"bridge-timeout","Codex bridge unavailable. Check native host and Codex CLI login.":"bridge-unavailable","Codex bridge disconnected. Check the native host and CLI login.":"bridge-disconnected"};
+      fail(Object.hasOwn(messages,e?.code)?e.code:legacy[e?.message]||"unexpected-error");
+    }
     const summary=detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary,codexStatus};
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,codexSummary,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});

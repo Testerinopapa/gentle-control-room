@@ -60,6 +60,10 @@ internal static class Program
             CodexBridge.IsCapabilitiesRequest("""{"version":1,"type":"codex_analyze"}"""))
           return 1;
         if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest()) return 1;
+        if (CodexBridge.ClassifyCliFailure("private text: usage limit reached", 1) != "usage-or-rate-limit" ||
+            CodexBridge.ClassifyCliFailure("401 Unauthorized", 1) != "authentication" ||
+            CodexBridge.ClassifyCliFailure("", 9009) != "cli-not-found" ||
+            CodexBridge.ClassifyCliFailure("private text", 1) != "cli-exit") return 1;
         return 0;
       }
 

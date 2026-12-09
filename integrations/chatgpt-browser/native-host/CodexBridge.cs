@@ -250,6 +250,23 @@ internal static class CodexBridge
     return await RunReadOnlyAsync(ActionableInstruction, evidence);
   }
 
+  // Classify common CLI failures without exposing stderr, prompts, paths or credentials.
+  internal static string ClassifyCliFailure(string stderr, int exitCode)
+  {
+    if (exitCode == 9009 || stderr.Contains("is not recognized as an internal or external command", StringComparison.OrdinalIgnoreCase))
+      return "cli-not-found";
+    if (stderr.Contains("usage limit", StringComparison.OrdinalIgnoreCase) ||
+        stderr.Contains("usage_limit_reached", StringComparison.OrdinalIgnoreCase) ||
+        stderr.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
+        stderr.Contains("rate_limit_exceeded", StringComparison.OrdinalIgnoreCase))
+      return "usage-or-rate-limit";
+    if (stderr.Contains("not logged in", StringComparison.OrdinalIgnoreCase) ||
+        stderr.Contains("authentication failed", StringComparison.OrdinalIgnoreCase) ||
+        stderr.Contains("401 Unauthorized", StringComparison.OrdinalIgnoreCase))
+      return "authentication";
+    return "cli-exit";
+  }
+
   internal static async Task<object> RunReadOnlyAsync(string instruction, string evidence, bool websiteAudit = false)
   {
     // No dynamic arguments. JSON and all instructions are passed via stdin,
@@ -272,34 +289,38 @@ internal static class CodexBridge
     };
 
     using var process = new Process { StartInfo = start };
+    string stage = "launch";
     try
     {
       if (!process.Start())
-        return new { ok = false, error = "Unable to launch Codex CLI." };
+        return new { ok = false, error = "Unable to launch Codex CLI.", errorCode = "launch-failed" };
       var stdout = process.StandardOutput.ReadToEndAsync();
       var stderr = process.StandardError.ReadToEndAsync();
+      stage = "stdin";
       await process.StandardInput.WriteAsync(instruction + "\n" + evidence + "\n");
       process.StandardInput.Close();
+      stage = "wait";
       using var deadline = new CancellationTokenSource(Timeout);
       try { await process.WaitForExitAsync(deadline.Token); }
       catch (OperationCanceledException)
       {
         if (!process.HasExited) process.Kill(entireProcessTree: true);
-        return new { ok = false, error = "Codex analysis timed out after 3 minutes." };
+        return new { ok = false, error = "Codex analysis timed out after 3 minutes.", errorCode = "cli-timeout" };
       }
+      stage = "output";
       await Task.WhenAll(stdout, stderr); // Never echo stderr: it can contain private data.
       if (process.ExitCode != 0)
-        return new { ok = false, error = "Codex failed. Check 'codex login status' and that 'codex' is on PATH." };
+        return new { ok = false, error = "Codex exited unsuccessfully.", errorCode = ClassifyCliFailure(stderr.Result, process.ExitCode), exitCode = process.ExitCode };
       var answer = stdout.Result.Trim();
       if (answer.Length == 0 || answer.Length > MaxOutputCharacters)
-        return new { ok = false, error = "Codex returned empty or oversized output." };
+        return new { ok = false, error = "Codex returned empty or oversized output.", errorCode = answer.Length == 0 ? "empty-output" : "oversized-output" };
       return new { ok = true, output = answer };
     }
     catch (Exception)
     {
       try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
       catch { /* best effort */ }
-      return new { ok = false, error = "Unable to run Codex. Install/sign in to Codex CLI, then retry." };
+      return new { ok = false, error = "Unable to run Codex.", errorCode = stage + "-failed" };
     }
   }
 }

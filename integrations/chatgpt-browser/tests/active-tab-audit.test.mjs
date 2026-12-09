@@ -10,12 +10,13 @@ function setup(){
  const metrics={titleLength:14,descriptionLength:0};
  let capture={url,metrics,checks:[{rule:"missing-description",category:"SEO",severity:"medium",kind:"detected",finding:"Missing meta description",evidence:"No nonempty meta description",recommendation:"Add a description."}]};
  let calls=[],saved={},injections=0,axeResult={status:"completed",checks:[{rule:"axe:button-name",category:"Accessibility",severity:"high",kind:"detected",finding:"Buttons must have discernible text",evidence:"axe-core button-name · 2 affected node(s)",recommendation:"Name the buttons."}],incompleteRules:1,violationRules:1};
+ let native=m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:true,output:JSON.stringify({status:"partial",summary:"Limited structural audit.",observations:[]})};
  const context=vm.createContext({URL,Date,JSON,Number,crypto:{randomUUID:()=>"preview-id"},CODEANALYZER_ORIGINS:["https://codeanalyzerboto.lovable.app"],eligible:u=>u.includes("chatgpt.com"),codeAnalyzerSender:s=>s?.dashboard===true,analysisRunning:null,fixBusy:false,
  chrome:{runtime:{getURL:p=>"extension://test/"+p},tabs:{get:async()=>tab},scripting:{executeScript:async options=>{injections++;return [{result:options.files?undefined:options.func.name==="runActiveAxe"?axeResult:capture}]}},storage:{local:{get:async()=>saved,set:async v=>Object.assign(saved,v)}}},
- requestNativeCodex:async m=>{calls.push(m);return m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:true,output:JSON.stringify({status:"partial",summary:"Limited structural audit.",observations:[]})};}});
+ requestNativeCodex:async m=>{calls.push(m);return native(m);}});
  vm.runInContext(source,context);
  const handle=context.handleActiveTabAudit,side={url:"extension://test/sidepanel.html"};
- return {tab,side,calls,saved,handle,preview:()=>handle({type:"activeAuditPreview",tabId:7,url},side),setCapture:v=>{capture=v;},setAxe:v=>{axeResult=v;},injections:()=>injections};
+ return {tab,side,calls,saved,handle,preview:()=>handle({type:"activeAuditPreview",tabId:7,url},side),setCapture:v=>{capture=v;},setAxe:v=>{axeResult=v;},setNative:v=>{native=v;},injections:()=>injections};
 }
 test("only the extension sidebar can capture; capture alone never sends evidence",async()=>{
  const s=setup();
@@ -100,4 +101,26 @@ test("axe reports safe positional locators and contextual fix examples",async()=
  assert.ok(!JSON.stringify(result).includes("private-token"));
  assert.match(check.fix.example,/initial-scale=1/);
  }finally{dom.window.close();}
+});
+
+test("Codex failure stages are saved without raw error content",async()=>{
+ const cases=[
+  [()=>({activeTabAuditVersion:0}),"handshake","unsupported-host"],
+  [()=>{throw Object.assign(Error("PRIVATE"),{code:"host-not-found"});},"handshake","host-not-found"],
+  [m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:false,errorCode:"usage-or-rate-limit",exitCode:1,error:"PRIVATE"},"native-execution","usage-or-rate-limit"],
+  [m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:false,error:"Invalid approved structural metrics."},"native-execution","invalid-evidence"],
+  [m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:true,output:"PRIVATE not JSON"},"response-parsing","invalid-json"],
+  [m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:true,output:'{"unexpected":"PRIVATE"}'},"response-parsing","invalid-schema"],
+  [m=>m.type==="codex_capabilities"?{activeTabAuditVersion:1}:{ok:false,errorCode:"PRIVATE",error:"PRIVATE"},"native-execution","native-rejected"]
+ ];
+ for(const [native,stage,code] of cases){
+  const s=setup();s.setNative(native);
+  const r=await s.preview();const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+  assert.equal(a.ok,true);
+  const report=a.reports[0];
+  assert.equal(report.codexError.stage,stage);assert.equal(report.codexError.code,code);
+  assert.equal(report.codexSummary,null);assert.equal(report.observations.length,2);
+  assert.ok(!JSON.stringify(report).includes("PRIVATE"));
+  if(code==="usage-or-rate-limit")assert.equal(report.codexError.exitCode,1);
+ }
 });
