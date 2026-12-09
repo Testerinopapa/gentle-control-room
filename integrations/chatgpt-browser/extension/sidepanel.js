@@ -90,7 +90,7 @@ let auditId=null;
 function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvidence.textContent="";}
 captureButton?.addEventListener("click",async event=>{
   if(!event.isTrusted)return;
-  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Reading permitted page structure…";
+  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Checking page structure and accessibility…";
   try{
     const selected=displayedAuditTab;
     if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
@@ -103,14 +103,14 @@ captureButton?.addEventListener("click",async event=>{
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)
       throw Error("The active page does not match the approved site, or Edge still withholds access. No evidence collected.");
     const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
-    auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review exactly what will be sent to Codex.";
+    auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review captured checks. Only the original numeric metrics are sent to Codex.";
   }catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
 });
 auditCancel?.addEventListener("click",()=>{clearActivePreview();void chrome.runtime.sendMessage({type:"activeAuditCancel"});auditStatus.textContent="Cancelled. No evidence sent.";});
 auditSend?.addEventListener("click",async event=>{
   if(!event.isTrusted||!auditId)return;
-  const id=auditId;clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Analyzing structural evidence with Codex…";
+  const id=auditId;clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Preparing report and optional Codex summary…";
   try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit complete. Report saved below.";showAuditReports(r.reports||[],true);}
   catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
@@ -135,10 +135,13 @@ function showAuditReports(reports,latest=false){
 function renderAuditReport(){
   const target=document.getElementById("audit-report");if(!target)return;target.replaceChildren();
   const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
-  addAuditText(target,"h3","Partial structural audit");addAuditText(target,"p",report.url);
+  addAuditText(target,"h3",report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
-  addAuditText(target,"p","One-page numeric observations; AI interpretation is not independent verification.");
-  for(const o of report.observations){const article=document.createElement("section");article.style.borderTop="1px solid #ddd";addAuditText(article,"h4",o.category+" — "+o.finding);addAuditText(article,"p","Evidence: "+o.evidence);addAuditText(article,"p","Recommendation: "+o.recommendation);target.appendChild(article);}
+  addAuditText(target,"p",report.source==="local-automated-checks"?"Detected issues are automated rule results. Review signals need human verification.":"One-page numeric observations; AI interpretation is not independent verification.");
+  if(report.accessibility?.status==="completed"&&report.accessibility.violationRules>report.accessibility.reportedRules)addAuditText(target,"p","Accessibility results limited to the 40 highest-priority rules.");
+  for(const o of report.observations){const article=document.createElement("section");article.style.borderTop="1px solid #ddd";if(o.severity)addAuditText(article,"p",o.severity.toUpperCase()+" · "+(o.kind==="review"?"Needs review":"Detected"));addAuditText(article,"h4",o.category+" — "+o.finding);addAuditText(article,"p","Evidence: "+o.evidence);addAuditText(article,"p","Recommendation: "+o.recommendation);target.appendChild(article);}
+  if(report.performance){const details=document.createElement("details");addAuditText(details,"summary","Current session performance");for(const [k,v] of Object.entries(report.performance))addAuditText(details,"p",k+": "+(v===null?"Unavailable":v+" ms"));target.appendChild(details);}
+  if(report.codexSummary){const details=document.createElement("details");addAuditText(details,"summary","Codex metrics commentary");addAuditText(details,"p",report.codexSummary);target.appendChild(details);}
   const details=document.createElement("details");addAuditText(details,"summary","Captured metrics");for(const [k,v] of Object.entries(report.metrics||{}))addAuditText(details,"p",k+": "+v);target.appendChild(details);
 }
 async function loadAuditHistory(){
