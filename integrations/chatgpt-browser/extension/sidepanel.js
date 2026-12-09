@@ -23,7 +23,13 @@ async function refresh(){
   try{
     const tab=await activeTab();
     if(version!==refreshVersion||busy)return;
-    if(activeAuditSection)activeAuditSection.hidden=!canShowActiveAudit(tab?.url);
+    const unknownUrl=Number.isInteger(tab?.id)&&typeof tab.url!=="string";
+    const auditEligible=canShowActiveAudit(tab?.url);
+    if(activeAuditSection)activeAuditSection.hidden=!(unknownUrl||auditEligible);
+    const accessHint=document.getElementById("active-audit-access-hint");
+    if(accessHint)accessHint.hidden=!unknownUrl;
+    const capture=document.getElementById("active-audit-capture");
+    if(capture&&!capture.dataset.auditRunning)capture.disabled=!auditEligible;
     if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
@@ -31,7 +37,7 @@ async function refresh(){
     if(!result?.ok)throw Error("Could not check analysis status.");
     analyzeButton.disabled=!result.allowed||result.running;
     analyzeButton.textContent=result.running?"Analyzing…":"Analyze coding activity";
-    statusNode.textContent=result.running?"Analysis in progress…":manualMessage?.url===tab.url&&Date.now()<manualMessage.until?manualMessage.text:result.status;
+    statusNode.textContent=result.running?"Analysis in progress…":manualMessage&&manualMessage.url===tab.url&&Date.now()<manualMessage.until?manualMessage.text:result.status;
   }catch(e){if(version===refreshVersion&&!busy){analyzeButton.disabled=true;statusNode.textContent=e.message;}}
 }
 async function analyzeWithCodex(){
@@ -67,17 +73,17 @@ let auditId=null;
 function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvidence.textContent="";}
 captureButton?.addEventListener("click",async event=>{
   if(!event.isTrusted)return;
-  clearActivePreview();captureButton.disabled=true;auditStatus.textContent="Reading permitted page structure…";
+  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Reading permitted page structure…";
   try{const tab=await activeTab();const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab?.id,url:tab?.url});if(!r?.ok)throw Error(r?.error||"Capture failed.");
     auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review exactly what will be sent to Codex.";
   }catch(e){auditStatus.textContent=e.message;}
-  finally{captureButton.disabled=false;}
+  finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
 });
 auditCancel?.addEventListener("click",()=>{clearActivePreview();void chrome.runtime.sendMessage({type:"activeAuditCancel"});auditStatus.textContent="Cancelled. No evidence sent.";});
 auditSend?.addEventListener("click",async event=>{
   if(!event.isTrusted||!auditId)return;
-  const id=auditId;clearActivePreview();captureButton.disabled=true;auditStatus.textContent="Analyzing structural evidence with Codex…";
+  const id=auditId;clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Analyzing structural evidence with Codex…";
   try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit saved. Open or refresh CodeAnalyzer to see the report.";}
   catch(e){auditStatus.textContent=e.message;}
-  finally{captureButton.disabled=false;}
+  finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
 });
