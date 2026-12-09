@@ -1370,7 +1370,7 @@ async function runWebsiteAudit(message,sender){
   finally{if(analysisRunning===job)analysisRunning=null;}
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if(["activeAuditPreview","activeAuditAnalyze","activeAuditCancel","codeAnalyzerReadActiveAudit"].includes(message?.type)){
+  if(["activeAuditPreview","activeAuditAnalyze","activeAuditCancel","activeAuditReadSaved","activeAuditSyncSaved","codeAnalyzerReadActiveAudit"].includes(message?.type)){
     handleActiveTabAudit(message,sender).then(respond).catch(()=>respond({ok:false,error:"Active tab audit failed."}));return true;
   }
   if(message?.type==="codeAnalyzerWebsiteAudit"){

@@ -49,3 +49,17 @@ test("private URLs and credential-bearing query strings are rejected before capt
  }
  assert.equal(s.injections(),0);assert.equal(s.calls.length,0);
 });
+
+test("saved audit recovery is restricted to the extension sidebar",async()=>{
+ const s=setup(),r=await s.preview();
+ await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
+ assert.equal((await s.handle({type:"activeAuditReadSaved"},{tab:{id:7},url:s.tab.url})).ok,false);
+ assert.equal((await s.handle({type:"activeAuditReadSaved"},s.side)).report.mode,"active-tab");
+ const before=s.injections();
+ assert.equal((await s.handle({type:"activeAuditSyncSaved",tabId:7},s.side)).ok,false);
+ assert.equal(s.injections(),before);
+ s.tab.url="https://codeanalyzerboto.lovable.app/dashboard";
+ s.setCapture(true);
+ assert.equal((await s.handle({type:"activeAuditSyncSaved",tabId:7},s.side)).status,"sent");
+ assert.equal(s.injections(),before+1);
+});

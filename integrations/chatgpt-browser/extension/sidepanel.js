@@ -44,6 +44,9 @@ async function refresh(){
     const capture=document.getElementById("active-audit-capture");
     if(capture&&!capture.dataset.auditRunning)capture.disabled=!(unknownUrl||auditEligible);
     if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
+    const savedSection=document.getElementById("saved-audit-section");
+    if(savedSection)savedSection.hidden=!isDashboard(tab?.url);
+    if(isDashboard(tab?.url))void syncSavedAudit(tab.id);
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
     if(version!==refreshVersion||busy)return;
@@ -110,4 +113,37 @@ auditSend?.addEventListener("click",async event=>{
   try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit saved. Open or refresh CodeAnalyzer to see the report.";}
   catch(e){auditStatus.textContent=e.message;}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
+});
+
+let savedAuditSyncRunning=false,savedAuditLastStatus="";
+async function syncSavedAudit(tabId){
+  if(savedAuditSyncRunning)return;
+  savedAuditSyncRunning=true;
+  const status=document.getElementById("saved-audit-status");
+  try{
+    const result=await chrome.runtime.sendMessage({type:"activeAuditSyncSaved",tabId});
+    const message=result?.ok?(result.status==="empty"?"No completed active tab audit is saved.":"Saved report sent to dashboard. Open Website audit → Active tab audit."):(result?.error||"Could not send saved report.");
+    if(status&&message!==savedAuditLastStatus){status.textContent=message;savedAuditLastStatus=message;}
+  }catch{if(status)status.textContent="Could not connect to the extension.";}
+  finally{savedAuditSyncRunning=false;}
+}
+document.getElementById("saved-audit-sync")?.addEventListener("click",async event=>{
+  if(!event.isTrusted)return;
+  const tab=await activeTab();
+  if(isDashboard(tab?.url))await syncSavedAudit(tab.id);
+});
+let savedAuditReport=null;
+document.getElementById("saved-audit-view")?.addEventListener("click",async event=>{
+  if(!event.isTrusted)return;
+  const status=document.getElementById("saved-audit-status"),pre=document.getElementById("saved-audit-report"),download=document.getElementById("saved-audit-download");
+  try{
+    const r=await chrome.runtime.sendMessage({type:"activeAuditReadSaved"});
+    if(!r?.ok||!r.report)throw Error("No completed active tab audit is saved.");
+    savedAuditReport=r.report;pre.textContent=JSON.stringify(r.report,null,2);pre.hidden=false;download.hidden=false;
+  }catch(e){status.textContent=e.message;}
+});
+document.getElementById("saved-audit-download")?.addEventListener("click",event=>{
+  if(!event.isTrusted||!savedAuditReport)return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(savedAuditReport,null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="active-tab-audit.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
