@@ -138,6 +138,11 @@ function renderAuditReport(){
   const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
   addAuditText(target,"h3",report.scope==="security"?"Security audit · current page":report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
+  if(Array.isArray(report.engineCoverage)){
+    addAuditText(target,"h3","Audit coverage");
+    addAuditText(target,"p","Completion describes the selected checks, not proof of security.");
+    for(const engine of report.engineCoverage)addAuditText(target,"p",engine.name+": "+engine.status.replaceAll("-"," ")+" — "+engine.detail);
+  }
   if(report.headers){
     addAuditText(target,"h3","Security · HTTP response headers");
     if(report.headers.status!=="completed"){
@@ -166,7 +171,8 @@ function renderAuditReport(){
   if(report.security){
     const security=report.security;
     addAuditText(target,"h3","Security · JavaScript dependencies");
-    if(security.status==="unavailable")addAuditText(target,"p","Retire.js unavailable. No dependency security conclusion can be drawn.");
+    if(security.status==="failed")addAuditText(target,"p","Retire.js inspection failed. No dependency security conclusion can be drawn.");
+    else if(security.status==="unavailable")addAuditText(target,"p","Retire.js unavailable. No dependency security conclusion can be drawn.");
     else if(security.status==="no-script-evidence")addAuditText(target,"p","No observed script URL evidence. Dependency security remains unknown.");
     else{
       addAuditText(target,"p","Retire.js "+security.engineVersion+" · "+security.scannedScriptUrls+" observed script URLs inspected · "+security.matchedComponents+" possible component/version matches.");

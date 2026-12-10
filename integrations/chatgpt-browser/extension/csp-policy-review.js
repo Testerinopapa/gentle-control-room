@@ -17,7 +17,7 @@ function reviewObservedCsp(enforced,reportOnly){
       counters.strictPolicy+=Number(engine.strictChecks.checkStrictDynamic(parsed).length>0||engine.strictChecks.checkStrictDynamicNotStandalone(parsed).length>0);
       counters.trustedTypes+=Number(engine.strictChecks.checkRequiresTrustedTypesForScripts(parsed).length>0);
     }
-  }catch{return {...base,status:"unavailable",enforcedPolicies:policies.length,reportOnlyPolicies:reports.length};}
+  }catch{return {...base,status:"failed",enforcedPolicies:policies.length,reportOnlyPolicies:reports.length};}
   const checks=[];
   if(counters.syntax)checks.push({rule:"headers:csp-syntax",category:"Policy syntax",count:counters.syntax,recommendation:"Review directive syntax and supported keywords against current browser documentation. The pinned parser may not recognize newer directives."});
   if(counters.strictPolicy)checks.push({rule:"headers:csp-strict-policy",category:"Strict policy hardening",count:counters.strictPolicy,recommendation:"Review a nonce- or hash-based strict policy with the application owner. Test changes in report-only mode before enforcing them."});

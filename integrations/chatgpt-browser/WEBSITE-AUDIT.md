@@ -57,3 +57,6 @@ Adapted ZAP rules 10040 and 10019 from [zap-extensions 534a80e5a17c1c10de04f07d9
 
 ### One-click audit approval (0.9.83)
 The trusted Audit current page click authorizes capture and optional Codex analysis together. The sidebar no longer displays a raw evidence preview or a separate Approve and analyze button. The same click runs the existing single-use capture/analysis protocol, checking the active tab and exact URL before submission. The worker retains the explicit approval flag, sender checks, freshness and snapshot validation. Browser-managed site permission prompts remain required when applicable. The click's disclosure explains the reload, structured evidence sent to Codex and local report storage. No native-host or permission changes.
+
+### Engine execution coverage (0.9.84)
+The existing audit report and JSON include a local-only engineCoverage array with explicit completed, partial, failed, insufficient-evidence, unavailable and not-assessed states. Selected ZAP checks are listed individually; cookie attributes remain out of scope. Completion describes the bounded checks, not page security. Reports without coverage remain readable. No native protocol, site permissions or audit workflow changes.

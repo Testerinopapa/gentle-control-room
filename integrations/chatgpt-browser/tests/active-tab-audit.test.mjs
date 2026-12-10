@@ -207,6 +207,8 @@ test("security scope excludes existing nonsecurity findings and skips unnecessar
  const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true},s.side);
  assert.equal(a.ok,true);assert.equal(a.reports[0].scope,"security");assert.equal(a.reports[0].observations.length,0);
  assert.equal(a.reports[0].codexStatus,"not-needed");assert.equal(s.calls.length,0);
+ const coverage=Object.fromEntries(a.reports[0].engineCoverage.map(e=>[e.id,e.status]));
+ assert.equal(coverage.retire,"unavailable");assert.equal(coverage.headers,"unavailable");assert.equal(coverage.csp,"insufficient-evidence");assert.equal(coverage["zap-cookies"],"not-assessed");assert.equal(coverage.codex,"not-assessed");
 });
 
 test("single audit header workflow performs at most one normal reload and binds the new response",async()=>{
@@ -323,4 +325,24 @@ test("ZAP-derived passive checks report counts only and do not access cookies",(
  assert.ok(!JSON.stringify(context.reviewZapContentType([{name:"Set-Cookie",value:"private-cookie=secret"}])).includes("private-cookie"));
  assert.equal(context.reviewZapContentType([]).status,"unavailable");
  dom.window.close();
+});
+
+
+test("engine coverage distinguishes completed, partial, failed and absent evidence without exporting raw values",()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(source,ctx);
+ const evidence={securityFocus:true,security:{status:"partial",scannedScriptUrls:3,failedScriptUrls:3},headers:{status:"completed",cspEvaluation:{status:"report-only",raw:"PRIVATE"}},zap:{mixedContent:{status:"partial"},contentType:{status:"review"}}};
+ const coverage=()=>Object.fromEntries(ctx.buildAuditEngineCoverage(evidence,"invalid-output").map(e=>[e.id,e.status]));
+ assert.equal(coverage().retire,"failed");
+ assert.equal(coverage().headers,"completed");
+ assert.equal(coverage().csp,"insufficient-evidence");
+ assert.equal(coverage()["zap-mixed-content"],"partial");
+ assert.equal(coverage()["zap-content-type"],"completed");
+ assert.equal(coverage()["zap-cookies"],"not-assessed");
+ assert.equal(coverage().codex,"failed");
+ assert.ok(!JSON.stringify(ctx.buildAuditEngineCoverage(evidence,"failed")).includes("PRIVATE"));
+ evidence.security={status:"no-script-evidence"};assert.equal(coverage().retire,"insufficient-evidence");
+ evidence.security={status:"completed"};assert.equal(coverage().retire,"completed");
+ evidence.headers.cspEvaluation={status:"failed"};assert.equal(coverage().csp,"failed");
+ evidence.zap.mixedContent={status:"failed"};assert.equal(coverage()["zap-mixed-content"],"failed");
 });

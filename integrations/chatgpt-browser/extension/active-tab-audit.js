@@ -191,6 +191,64 @@ async function approvedActiveAuditTab(tabId,url){
   const tab=await chrome.tabs.get(tabId).catch(()=>null);
   return Boolean(tab?.active&&tab.status==="complete"&&activeAuditUrl(tab.url)===url);
 }
+// Local-only execution coverage; completion does not mean a page is secure.
+// Never include raw errors, URLs, or page evidence in these status rows.
+function buildAuditEngineCoverage(evidence,codexStatus){
+  const security=evidence.security||{},headers=evidence.headers||{},policy=headers.cspEvaluation||{},zap=evidence.zap||{};
+  const row=(id,name,status,detail)=>({id,name,status,detail});
+  const result=(id,name,source,states,defaultDetail)=> {
+    const [status,detail]=Object.hasOwn(states,source)?states[source]:["unavailable",defaultDetail];
+    return row(id,name,status,detail);
+  };
+  const dependencyStatus=security.status==="partial"&&Number.isInteger(security.scannedScriptUrls)&&security.scannedScriptUrls>0&&security.failedScriptUrls>=security.scannedScriptUrls?"failed":security.status;
+  const coverage=[
+    result("retire","Retire.js",dependencyStatus,{
+      completed:["completed","Observed script URL hints processed; installed versions remain unverified."],
+      partial:["partial","Some script hints or results exceeded limits or could not be processed."],
+      failed:["failed","Dependency inspection could not complete."],
+      "no-script-evidence":["insufficient-evidence","No eligible observed script URLs."]
+    },"Dependency engine or database unavailable."),
+    result("headers","HTTP response headers",headers.status==="not-captured"&&headers.diagnostic?.code==="observer-unavailable"?"unavailable":headers.status,{
+      completed:["completed","Selected checks ran on a matching document response."],
+      failed:["failed","Header inspection failed."],
+      "not-captured":["insufficient-evidence","No verified matching response was captured."]
+    },"Header evidence or observer unavailable."),
+    result("csp","CSP Evaluator",policy.status,{
+      completed:["completed","Selected checks ran on individual enforced response policies."],
+      limited:["partial","Policy count or size exceeded the review bounds."],
+      failed:["failed","Policy evaluation did not complete."],
+      "not-observed":["insufficient-evidence","No enforced response policy observed."],
+      "report-only":["insufficient-evidence","Only report-only response policies observed."]
+    },headers.status==="completed"?"Policy evaluator unavailable.":"Requires a verified response header capture.")
+  ];
+  if(headers.status!=="completed"&&coverage[2].status==="unavailable")coverage[2].status="insufficient-evidence";
+  if(evidence.securityFocus){
+    coverage.push(
+      result("zap-mixed-content","ZAP · mixed content",zap.mixedContent?.status,{
+        completed:["completed","Selected resource declarations inspected."],
+        partial:["partial","Resource declaration limit reached."],
+        failed:["failed","Resource inspection did not complete."]
+      },"Resource inspection unavailable."),
+      result("zap-content-type","ZAP · response media type",zap.contentType?.status,{
+        observed:["completed","Response media type check completed."],
+        review:["completed","Response media type check completed with a review signal."]
+      },"Requires usable response header evidence."),
+      row("zap-cookies","ZAP · cookie attributes","not-assessed","Cookie attributes are outside the current evidence scope.")
+    );
+    if(headers.status!=="completed"&&coverage[4].status==="unavailable")coverage[4].status="insufficient-evidence";
+  }else{
+    coverage.push(result("axe","axe-core",evidence.accessibility?.status,{
+      completed:["completed","Selected accessibility rules ran."]
+    },"Accessibility engine unavailable."));
+  }
+  coverage.push(result("codex","Codex interpretation",codexStatus,{
+    completed:["completed","Optional interpretation completed."],
+    failed:["failed","Optional interpretation failed; local findings retained."],
+    "invalid-output":["failed","Interpretation did not match the required output schema."],
+    "not-needed":["not-assessed","No review signals were selected for interpretation."]
+  },"Optional interpretation unavailable; local findings retained."));
+  return coverage;
+}
 async function handleActiveTabAudit(message,sender){
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
   if(message.type==="activeAuditReadHistory")return {ok:true,reports:auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]))};
@@ -236,7 +294,7 @@ async function handleActiveTabAudit(message,sender){
         const r=await chrome.scripting.executeScript({target,func:runActiveRetire,args:[url]});
         if(r?.[0]?.result?.error)return {ok:false,error:r[0].result.error};
         if(["completed","partial","no-script-evidence"].includes(r?.[0]?.result?.status))security=r[0].result;
-      }catch{ /* unavailable is not a clean security result */ }
+      }catch{ security={status:"failed",matches:[]}; }
       if(!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Page changed during audit."};
       evidence.security=security;
       evidence.securityFocus=securityFocus;
@@ -254,7 +312,7 @@ async function handleActiveTabAudit(message,sender){
         try{
           const z=await chrome.scripting.executeScript({target,func:reviewZapMixedContent,args:[url]});
           if(["completed","partial"].includes(z?.[0]?.result?.status)&&(!result[0].documentId||z[0].documentId===result[0].documentId))mixed=z[0].result;
-        }catch{/* unavailable is not a clean result */}
+        }catch{mixed={status:"failed",checks:[]};}
       }
       const contentType=headers.status==="completed"&&headers.zapContentType?headers.zapContentType:{status:"unavailable",checks:[]};
       evidence.zap={engine:"ZAP (adapted passive subset)",revision:"534a80e5a17c1c10de04f07d985190e65e51df9f",mixedContent:mixed,contentType,cookies:{status:"not-assessed",reason:"Set-Cookie visibility is not guaranteed by current response-header access."}};
@@ -377,7 +435,7 @@ async function handleActiveTabAudit(message,sender){
       fail(Object.hasOwn(messages,e?.code)?e.code:legacy[e?.message]||"unexpected-error");
     }
     const summary=preview.evidence.securityFocus?review+" security review signal(s) from the selected passive checks. Header review: "+(preview.evidence.headers?.status||"not-captured")+". Dependency review: "+(preview.evidence.security?.status||"unavailable")+". No finding is proof of exploitability; absence of findings is not proof of security.":detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,scope:preview.evidence.securityFocus?"security":"legacy",headers:preview.evidence.headers,zap:preview.evidence.zap,security:preview.evidence.security,codexSummary,codexPlan,codexStatus,codexError};
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,scope:preview.evidence.securityFocus?"security":"legacy",headers:preview.evidence.headers,zap:preview.evidence.zap,security:preview.evidence.security,engineCoverage:buildAuditEngineCoverage(preview.evidence,codexStatus),codexSummary,codexPlan,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});
