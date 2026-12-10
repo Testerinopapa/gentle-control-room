@@ -57,7 +57,8 @@ function classifySecurityHeaders(headers){
     for(const check of cspEvaluation.checks)checks.push({rule:check.rule,category:"Security",severity:"low",kind:"review",finding:check.category,evidence:check.count+" selected CSP review observation(s). Individual response policies only; combined enforcement not verified.",recommendation:check.recommendation});
   }
   const zapContentType=typeof reviewZapContentType==="function"?reviewZapContentType(headers):{status:"unavailable",checks:[]};
-  return {zapContentType,cspEvaluation,status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
+  const zapDisclosure=typeof reviewZapDisclosure==="function"?reviewZapDisclosure(headers):{status:"unavailable",checks:[]};
+  return {zapDisclosure,zapContentType,cspEvaluation,status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
 }
 async function armSecurityHeaders(tabId,url,previousDocumentId=null){
   if(!(chrome.webRequest?.onHeadersReceived||chrome.webRequest?.onCompleted)||!chrome.storage?.session)return {ok:false,error:"Header observation is unavailable in this browser."};

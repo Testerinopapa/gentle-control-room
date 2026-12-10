@@ -166,6 +166,11 @@ function renderAuditReport(){
     const z=report.zap;
     addAuditText(target,"p","Mixed content: "+z.mixedContent.status+(Number.isInteger(z.mixedContent.examined)?" · "+z.mixedContent.examined+" resource declarations checked":""));
     addAuditText(target,"p","Response media type: "+z.contentType.status);
+    const disclosure=z.disclosure;
+    if(disclosure){
+      addAuditText(target,"p","Information disclosure: "+disclosure.status+". Selected main-response headers only; software versions are not verified.");
+      if(Number.isInteger(disclosure.serverHeaders))addAuditText(target,"p","Server version hints: "+disclosure.serverVersionHints+" · X-Powered-By: "+disclosure.poweredByHeaders+" · ASP.NET version headers: "+(disclosure.aspNetVersionHeaders+disclosure.aspNetMvcVersionHeaders)+" · X-Backend-Server: "+disclosure.backendServerHeaders+".");
+    }
     const cookies=z.cookies;
     addAuditText(target,"p","Cookie attributes: "+(cookies?.status||"not-assessed").replaceAll("-"," ")+". Only declarations on the selected document and eligible same-origin responses are assessed; no cookie identities are retained.");
     if(Number.isInteger(cookies?.assessed)){

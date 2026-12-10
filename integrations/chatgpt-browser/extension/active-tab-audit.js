@@ -238,7 +238,11 @@ function buildAuditEngineCoverage(evidence,codexStatus){
         partial:["partial","Some declarations were malformed or exceeded the inspection bounds."],
         "no-cookie-evidence":["insufficient-evidence","No assessable non-expired Set-Cookie declarations observed."],
         "not-assessed":["not-assessed","No cookie evidence in this report."]
-      },"Set-Cookie visibility or matching response evidence unavailable.")
+      },"Set-Cookie visibility or matching response evidence unavailable."),
+      result("zap-disclosure","ZAP · information disclosure",zap.disclosure?.status,{
+        completed:["completed","Selected technology-disclosure headers assessed on the main response."],
+        partial:["partial","Some response header evidence exceeded inspection bounds or was malformed."]
+      },"Matching response header evidence unavailable.")
     );
     if(headers.status!=="completed"&&coverage[4].status==="unavailable")coverage[4].status="insufficient-evidence";
   }else{
@@ -328,8 +332,9 @@ async function handleActiveTabAudit(message,sender){
       }
       const contentType=headers.status==="completed"&&headers.zapContentType?headers.zapContentType:{status:"unavailable",checks:[]};
       const cookies=securityFocus&&headers.status==="completed"&&headers.zapCookies?headers.zapCookies:{status:"unavailable",checks:[]};
-      evidence.zap={engine:"ZAP (adapted passive subset)",revision:"534a80e5a17c1c10de04f07d985190e65e51df9f",mixedContent:mixed,contentType,cookies};
-      evidence.checks=[...(securityFocus?[]:evidence.checks||[]),...accessibility.checks,...headers.checks,...(securityFocus?[...mixed.checks,...contentType.checks,...cookies.checks]:[])];
+      const disclosure=securityFocus&&headers.status==="completed"&&headers.zapDisclosure?headers.zapDisclosure:{status:"unavailable",checks:[]};
+      evidence.zap={engine:"ZAP (adapted passive subset)",revision:"534a80e5a17c1c10de04f07d985190e65e51df9f",mixedContent:mixed,contentType,cookies,disclosure};
+      evidence.checks=[...(securityFocus?[]:evidence.checks||[]),...accessibility.checks,...headers.checks,...(securityFocus?[...mixed.checks,...contentType.checks,...cookies.checks,...disclosure.checks]:[])];
       if(security.matchedComponents>0){
         const first=security.matches[0]?.severity;
         evidence.checks.push({rule:"retire:dependency-review",category:"Security",severity:["critical","high","medium","low"].includes(first)?first:"medium",kind:"review",finding:"Possible vulnerable JavaScript dependencies",evidence:security.matchedComponents+" component/version hint(s) matched Retire.js advisories. URL-based identification only; actual loaded versions and applicability are unverified.",recommendation:"Verify the actual installed dependency versions against the advisory database, upgrade affected dependencies to supported patched releases, and rerun the check. A URL match does not prove exploitability."});
@@ -410,7 +415,7 @@ async function handleActiveTabAudit(message,sender){
       if(preview.evidence.securityFocus&&!findings.length){codexStatus="not-needed";}
       else{
       const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
-      if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule.startsWith("zap:cookie-"))&&caps.activeTabCookieVersion!==1)||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1)||(preview.evidence.securityFocus&&caps.activeTabHeaderVersion!==1)||(findings.some(f=>f.rule.startsWith("zap:")||f.rule.startsWith("headers:csp-"))&&caps.activeTabPassiveVersion!==1)|| (findings.some(f=>f.rule.startsWith("headers:"))&&caps.activeTabHeaderVersion!==1))fail("unsupported-host");
+      if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule.startsWith("zap:disclosure-"))&&caps.activeTabDisclosureVersion!==1)||(findings.some(f=>f.rule.startsWith("zap:cookie-"))&&caps.activeTabCookieVersion!==1)||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1)||(preview.evidence.securityFocus&&caps.activeTabHeaderVersion!==1)||(findings.some(f=>f.rule.startsWith("zap:")||f.rule.startsWith("headers:csp-"))&&caps.activeTabPassiveVersion!==1)|| (findings.some(f=>f.rule.startsWith("headers:"))&&caps.activeTabHeaderVersion!==1))fail("unsupported-host");
       else{
         stage="native-execution";
         const structured=caps.activeTabAuditReportVersion===1;

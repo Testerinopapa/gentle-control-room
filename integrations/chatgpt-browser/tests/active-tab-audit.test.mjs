@@ -512,3 +512,25 @@ test("secondary cookie evidence accepts natural same-origin POSTs, rejects unrel
  await ctx.observeSecondaryCookies(secondary);
  assert.equal(Object.keys(data).length,0);
 });
+
+
+for(const fixture of JSON.parse(readFileSync(new URL("./upstream/zap-disclosure-cases.json",import.meta.url),"utf8")).cases){
+ test("ZAP disclosure upstream: "+fixture.source+" / "+fixture.case,()=>{
+  const ctx=vm.createContext({URL,Date,JSON,chrome:{}});
+  for(const path of ["zap-passive.js","security-headers.js"])vm.runInContext(readFileSync(new URL("../extension/"+path,import.meta.url),"utf8"),ctx);
+  const result=ctx.classifySecurityHeaders([{name:"Content-Type",value:"text/html"},...fixture.headers]);
+  assert.equal(result.status,"completed");assert.equal(result.zapDisclosure.status,"completed");
+  assert.equal(result.zapDisclosure.checks.filter(c=>c.rule===fixture.rule).length,fixture.count);
+ });
+}
+test("disclosure classification retains counts only, with bounded and missing evidence states",()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL("../extension/zap-passive.js",import.meta.url),"utf8"),ctx);
+ const result=ctx.reviewZapDisclosure([{name:"Server",value:"private-product/1.2.3"},{name:"X-Powered-By",value:"private-framework"},{name:"x-aspnet-version",value:"9.8.7"},{name:"x-aspnetmvc-version",value:"6.5.4"},{name:"X-Backend-Server",value:"private-host.example"},{name:"Set-Cookie",value:"private-secret"}]);
+ assert.equal(result.status,"completed");assert.equal(result.checks.length,4);
+ assert.equal(result.aspNetVersionHeaders+result.aspNetMvcVersionHeaders,2);
+ for(const raw of ["private-product","1.2.3","private-framework","9.8.7","6.5.4","private-host","private-secret"])assert.ok(!JSON.stringify(result).includes(raw));
+ assert.equal(ctx.reviewZapDisclosure([]).status,"unavailable");
+ assert.equal(ctx.reviewZapDisclosure([{name:"Server",value:"x".repeat(8193)}]).status,"partial");
+ assert.equal(ctx.reviewZapDisclosure(Array(513).fill({name:"Server",value:"Apache"})).status,"partial");
+});

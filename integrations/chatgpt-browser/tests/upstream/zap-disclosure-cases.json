@@ -1,0 +1,167 @@
+{
+  "upstream": "https://github.com/zaproxy/zap-extensions",
+  "revision": "534a80e5a17c1c10de04f07d985190e65e51df9f",
+  "sourceRoot": "addOns/pscanrules/src/test/java/org/zaproxy/zap/extension/pscanrules/",
+  "license": "Apache-2.0; see extension/vendor/zap-LICENSE",
+  "adaptation": "Default threshold; count per fixed rule ID, not raw evidence or exact upstream alerts. Case-insensitivity case checks detection only. Bare server product names are not review findings. Header values are never exported.",
+  "cases": [
+    {
+      "source": "ServerHeaderInfoLeakScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertIfResponseHasNoRelevantHeader",
+      "headers": [],
+      "rule": "zap:disclosure-server-version",
+      "count": 0
+    },
+    {
+      "source": "ServerHeaderInfoLeakScanRuleUnitTest.java",
+      "case": "shouldRaiseAlertIfResponseHasRelevantHeader",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache/2.4.1 (Unix)"
+        }
+      ],
+      "rule": "zap:disclosure-server-version",
+      "count": 1
+    },
+    {
+      "source": "ServerHeaderInfoLeakScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertIfResponseHasRelevantContentButNoVersion",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache"
+        }
+      ],
+      "rule": "zap:disclosure-server-version",
+      "count": 0
+    },
+    {
+      "source": "XPoweredByHeaderInfoLeakScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertIfThereIsNoXPoweredBy",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache-Coyote/1.1"
+        }
+      ],
+      "rule": "zap:disclosure-powered-by",
+      "count": 0
+    },
+    {
+      "source": "XPoweredByHeaderInfoLeakScanRuleUnitTest.java",
+      "case": "shouldRaiseAnAlertIfFindsXPoweredBy",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache-Coyote/1.1"
+        },
+        {
+          "name": "X-Powered-By",
+          "value": "Servlet/3.0"
+        }
+      ],
+      "rule": "zap:disclosure-powered-by",
+      "count": 1
+    },
+    {
+      "source": "XPoweredByHeaderInfoLeakScanRuleUnitTest.java",
+      "case": "shouldRaiseOnlyOneAlertWithOneEvidenceAndOtherInfoIfFindsMultipleXPoweredBy",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache-Coyote/1.1"
+        },
+        {
+          "name": "X-Powered-By",
+          "value": "PHP/5.4"
+        },
+        {
+          "name": "X-Powered-By",
+          "value": "Servlet/3.0"
+        },
+        {
+          "name": "X-Powered-By",
+          "value": "ASP.NET"
+        }
+      ],
+      "rule": "zap:disclosure-powered-by",
+      "count": 1
+    },
+    {
+      "source": "XPoweredByHeaderInfoLeakScanRuleUnitTest.java",
+      "case": "shouldBeCaseSensitiveWhenShowingHeadersInEvidenceAndOtherInfo",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache-Coyote/1.1"
+        },
+        {
+          "name": "X-Powered-By",
+          "value": "PHP/5.4"
+        },
+        {
+          "name": "x-pOwEReD-bY",
+          "value": "Servlet/3.0"
+        }
+      ],
+      "rule": "zap:disclosure-powered-by",
+      "count": 1
+    },
+    {
+      "source": "XAspNetVersionScanRuleUnitTest.java",
+      "case": "shouldRaiseAlertWhenResponseContainsXAspNetVersionHeader",
+      "headers": [
+        {
+          "name": "X-AspNet-Version",
+          "value": "1/1.1"
+        }
+      ],
+      "rule": "zap:disclosure-aspnet-version",
+      "count": 1
+    },
+    {
+      "source": "XAspNetVersionScanRuleUnitTest.java",
+      "case": "shouldRaiseAlertWhenResponseContainsXAspNetMvcVersionHeader",
+      "headers": [
+        {
+          "name": "X-AspNetMvc-Version",
+          "value": "1/1.1"
+        }
+      ],
+      "rule": "zap:disclosure-aspnet-version",
+      "count": 1
+    },
+    {
+      "source": "XAspNetVersionScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertWhenResponseDoesNotContainsXAspNetVersionHeader",
+      "headers": [
+        {
+          "name": "dummy",
+          "value": "1/1.1"
+        }
+      ],
+      "rule": "zap:disclosure-aspnet-version",
+      "count": 0
+    },
+    {
+      "source": "XBackendServerInformationLeakScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertIfResponseHasNoRelevantHeader",
+      "headers": [],
+      "rule": "zap:disclosure-backend-server",
+      "count": 0
+    },
+    {
+      "source": "XBackendServerInformationLeakScanRuleUnitTest.java",
+      "case": "shouldRaiseAlertIfResponseHasRelevantContent",
+      "headers": [
+        {
+          "name": "X-Backend-Server",
+          "value": "developer1.webapp.scl3.mozilla.com"
+        }
+      ],
+      "rule": "zap:disclosure-backend-server",
+      "count": 1
+    }
+  ]
+}

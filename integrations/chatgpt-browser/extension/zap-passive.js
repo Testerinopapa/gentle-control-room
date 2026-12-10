@@ -89,3 +89,31 @@ function combineZapCookieCounts(main,secondary,limited=false){
   result.status=limited||main?.status==="partial"||secondary?.partial?"partial":result.assessed?"completed":visible?"no-cookie-evidence":"unavailable";
   return finalizeZapCookieCounts(result);
 }
+
+
+// Adapted from ZAP ServerHeaderInfoLeakScanRule (default threshold),
+// XPoweredByHeaderInfoLeakScanRule, XAspNetVersionScanRule and
+// XBackendServerInformationLeakScanRule at the pinned revision.
+// Only fixed header categories and counts are returned; never raw values.
+function reviewZapDisclosure(headers){
+  const result={status:"unavailable",serverHeaders:0,serverVersionHints:0,poweredByHeaders:0,aspNetVersionHeaders:0,aspNetMvcVersionHeaders:0,backendServerHeaders:0,skippedMalformed:0,checks:[]};
+  if(!Array.isArray(headers)||!headers.length)return result;
+  const fields={"server":"serverHeaders","x-powered-by":"poweredByHeaders","x-aspnet-version":"aspNetVersionHeaders","x-aspnetmvc-version":"aspNetMvcVersionHeaders","x-backend-server":"backendServerHeaders"};
+  for(const header of headers.slice(0,512)){
+    const name=typeof header?.name==="string"?header.name.toLowerCase():"";
+    if(!Object.hasOwn(fields,name))continue;
+    if(typeof header.value!=="string"||header.value.length>8192||/[\r\n]/.test(header.value)){result.skippedMalformed++;continue;}
+    result[fields[name]]++;
+    // Upstream pattern .*\d.* is intentionally a hint, not version proof.
+    if(name==="server"&&/\d/.test(header.value))result.serverVersionHints++;
+  }
+  const add=(count,rule,finding,evidence,recommendation)=>{
+    if(count)result.checks.push({rule,category:"Security",severity:"low",kind:"review",finding,evidence:count+" "+evidence,recommendation});
+  };
+  add(result.serverVersionHints,"zap:disclosure-server-version","Review server version disclosure","Server header value(s) contain digits, matching the upstream version hint. Actual software and versions are unverified.","Review the public-facing Server header and suppress unnecessary version details where supported. Confirm service compatibility.");
+  add(result.poweredByHeaders,"zap:disclosure-powered-by","Review X-Powered-By disclosure","X-Powered-By header occurrence(s) observed.","Remove unnecessary framework identification headers from public responses where supported.");
+  add(result.aspNetVersionHeaders+result.aspNetMvcVersionHeaders,"zap:disclosure-aspnet-version","Review ASP.NET version disclosure","ASP.NET or ASP.NET MVC version header occurrence(s) observed.","Review framework version header settings and suppress unnecessary version details.");
+  add(result.backendServerHeaders,"zap:disclosure-backend-server","Review backend server disclosure","X-Backend-Server header occurrence(s) observed.","Review reverse proxy and application response headers; avoid exposing internal infrastructure identifiers unnecessarily.");
+  result.status=result.skippedMalformed||headers.length>512?"partial":"completed";
+  return result;
+}
