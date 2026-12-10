@@ -480,3 +480,35 @@ test("early cookie classification is scoped to the matching response and survive
  const result=await ctx.takeSecurityHeaders(7,url,"new");
  assert.equal(result.status,"completed");assert.equal(result.zapCookies.assessed,1);assert.equal(result.zapCookies.missingSecure,0);assert.equal(result.zapCookies.missingHttpOnly,1);
 });
+
+
+test("secondary cookie evidence accepts natural same-origin POSTs, rejects unrelated documents and deduplicates",async()=>{
+ const data={};
+ const ctx=vm.createContext({URL,Date,JSON,activeAuditUrl:u=>u,approvedActiveAuditTab:async()=>true,chrome:{webRequest:{onHeadersReceived:{addListener(){}},onBeforeRequest:{addListener(){}},onCompleted:{addListener(){}}},storage:{session:{get:async k=>({[k]:data[k]}),set:async x=>Object.assign(data,x),remove:async k=>delete data[k]}}}});
+ for(const path of ["zap-passive.js","security-headers.js"])vm.runInContext(readFileSync(new URL("../extension/"+path,import.meta.url),"utf8"),ctx);
+ const url="https://example.com/",t=Date.now()+20;
+ const main={tabId:7,type:"main_frame",frameId:0,statusCode:200,method:"GET",url,requestId:"main",timeStamp:t,responseHeaders:[{name:"Content-Type",value:"text/html"}]};
+ const secondary={...main,type:"xmlhttprequest",method:"POST",documentId:"new",initiator:"https://example.com",url:url+"api?private-query=1",requestId:"post",timeStamp:t+10,responseHeaders:[{name:"Set-Cookie",value:"secret-name=secret-value; Secure; HttpOnly; SameSite=None"}]};
+ await ctx.armSecurityHeaders(7,url,"old");
+ await ctx.observeSecondaryCookies(secondary); // no correlated reload yet
+ await ctx.observeSecurityHeaders(main,"before-request");
+ await ctx.observeSecurityHeaders(main,"headers-received",true);
+ for(const [i,overrides] of [{tabId:8},{documentId:"old"},{documentId:undefined},{frameId:1},{url:"https://other.example/api"},{initiator:"https://other.example"},{method:"PUT"},{timeStamp:t-1},{documentLifecycle:"prerender"}].entries()){
+  await ctx.observeSecondaryCookies({...secondary,...overrides,requestId:"reject-"+i});
+ }
+ await ctx.observeSecondaryCookies({...secondary,documentId:"unrelated",requestId:"unrelated"});
+ await ctx.observeSecondaryCookies(secondary);
+ await ctx.observeSecondaryCookies(secondary);
+ await ctx.observeSecurityHeaders({...main,documentId:"new"},"completed");
+ const result=await ctx.takeSecurityHeaders(7,url,"new");
+ assert.equal(result.status,"completed");assert.equal(result.zapCookies.status,"completed");
+ assert.equal(result.zapCookies.mainResponses,1);assert.equal(result.zapCookies.secondaryResponses,1);
+ assert.equal(result.zapCookies.observed,1);assert.equal(result.zapCookies.assessed,1);
+ assert.equal(result.zapCookies.missingSecure,0);assert.equal(result.zapCookies.missingHttpOnly,0);
+ assert.equal(result.zapCookies.sameSiteNone,1);assert.equal(result.zapCookies.checks.length,1);
+ assert.equal(result.zapCookies.checks[0].rule,"zap:cookie-samesite");
+ for(const privateValue of ["secret-name","secret-value","private-query","requestIds","documentId","unrelated"])assert.ok(!JSON.stringify(result.zapCookies).includes(privateValue));
+ assert.equal((await ctx.takeSecurityHeaders(7,url,"new")).status,"not-captured");
+ await ctx.observeSecondaryCookies(secondary);
+ assert.equal(Object.keys(data).length,0);
+});

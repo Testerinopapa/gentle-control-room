@@ -167,8 +167,9 @@ function renderAuditReport(){
     addAuditText(target,"p","Mixed content: "+z.mixedContent.status+(Number.isInteger(z.mixedContent.examined)?" · "+z.mixedContent.examined+" resource declarations checked":""));
     addAuditText(target,"p","Response media type: "+z.contentType.status);
     const cookies=z.cookies;
-    addAuditText(target,"p","Cookie attributes: "+(cookies?.status||"not-assessed").replaceAll("-"," ")+". Only declarations on the selected response are assessed; no cookie identities are retained.");
+    addAuditText(target,"p","Cookie attributes: "+(cookies?.status||"not-assessed").replaceAll("-"," ")+". Only declarations on the selected document and eligible same-origin responses are assessed; no cookie identities are retained.");
     if(Number.isInteger(cookies?.assessed)){
+      if(Number.isInteger(cookies.secondaryResponses))addAuditText(target,"p",(cookies.mainResponses||0)+" main response · "+cookies.secondaryResponses+" eligible same-origin secondary responses inspected.");
       addAuditText(target,"p",cookies.assessed+" non-expired declarations assessed · "+cookies.skippedExpired+" expired skipped · "+cookies.skippedMalformed+" malformed skipped.");
       addAuditText(target,"p","Missing Secure: "+cookies.missingSecure+" · Missing HttpOnly: "+cookies.missingHttpOnly+" · Missing SameSite: "+cookies.missingSameSite+" · Invalid SameSite: "+cookies.invalidSameSite+" · SameSite None: "+cookies.sameSiteNone+".");
     }

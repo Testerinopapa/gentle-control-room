@@ -143,7 +143,7 @@ async function takeSecurityHeaders(tabId,url,documentId,attempt=null,navigation=
     await chrome.storage.session.remove(HEADER_AUDIT_KEY);
     const d=state.diagnostic||{};
     if(state.ambiguous)return headerUnavailable(d.code||"ambiguous-navigation",d);
-    if(state.result&&documentId&&state.documentId===documentId)return {...state.result,diagnostic:{...d,code:"captured",correlation:"document-id"}};
+    if(state.result&&documentId&&state.documentId===documentId)return {...withSecondaryCookieEvidence(state,state.result,documentId),diagnostic:{...d,code:"captured",correlation:"document-id"}};
     if(state.result||state.documentId)return headerUnavailable("document-mismatch",d);
     // Some Chromium response events omit documentId for a main-frame request.
     // Do not guess from URL alone: require the explicitly requested reload,
@@ -154,7 +154,7 @@ async function takeSecurityHeaders(tabId,url,documentId,attempt=null,navigation=
        state.beforeRequestId&&state.beforeRequestId===state.headersRequestId&&state.beforeRequestId===state.completedRequestId&&
        navigation?.type==="reload"&&Number.isFinite(navigation.timeOrigin)&&
        navigation.timeOrigin>=state.armedAt-1000&&Math.abs(navigation.timeOrigin-state.beforeRequestAt)<=5000){
-      return {...state.candidate,diagnostic:{...d,code:"captured",correlation:"reload-request-and-new-document"}};
+      return {...withSecondaryCookieEvidence(state,state.candidate,documentId),diagnostic:{...d,code:"captured",correlation:"reload-request-and-new-document"}};
     }
     return headerUnavailable(d.code==="no-response-event"&&attempt?.code==="timeout"?"no-response-event-timeout":d.code||attempt?.code||"not-captured",d);
   });
@@ -209,3 +209,62 @@ if(chrome.webRequest?.onHeadersReceived){
   catch{chrome.webRequest.onHeadersReceived.addListener(details=>{void observeSecurityHeaders(details,"headers-received").catch(()=>{});},headerRequestFilter,["responseHeaders"]);}
 }
 chrome.webRequest?.onCompleted?.addListener(details=>{void observeSecurityHeaders(details,"completed").catch(()=>{});},headerRequestFilter,["responseHeaders"]);
+
+
+// Secondary responses are observed only inside the explicitly armed reload.
+// Group by opaque browser document ID, never by URL alone. Retain bounded
+// numeric summaries and request IDs for deduplication, not raw headers/paths.
+const secondaryCookieTypes=["xmlhttprequest","script","stylesheet","image","font","media","other","ping"];
+async function observeSecondaryCookies(details){
+  if(!secondaryCookieTypes.includes(details?.type)||!["GET","POST"].includes(details.method)||
+     details.frameId!==0||!Number.isInteger(details.tabId)||details.tabId<0||
+     typeof details.documentId!=="string"||!details.documentId||details.documentId.length>128||
+     typeof details.requestId!=="string"||!details.requestId||details.requestId.length>128||
+     (details.documentLifecycle&&details.documentLifecycle!=="active")||
+     !Number.isInteger(details.statusCode)||details.statusCode<200||details.statusCode>=300||
+     !Array.isArray(details.responseHeaders)||!details.responseHeaders.length)return;
+  await headerAuditSerial(async()=>{
+    const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
+    if(!state||state.ambiguous||state.tabId!==details.tabId||!state.beforeRequestId||!state.previousDocumentId||
+       details.documentId===state.previousDocumentId||(state.documentId&&details.documentId!==state.documentId)||
+       !Number.isFinite(details.timeStamp)||details.timeStamp<state.beforeRequestAt||
+       details.timeStamp>state.until||Date.now()>state.until)return;
+    let origin;try{
+      origin=new URL(state.url).origin;
+      const u=new URL(details.url);
+      if(u.origin!==origin||u.username||u.password||details.initiator!==origin)return;
+    }catch{return;}
+    if(chrome.tabs?.get){
+      const tab=await chrome.tabs.get(state.tabId).catch(()=>null);
+      if(!tab?.active||activeAuditUrl(tab.url)!==state.url)return;
+    }else if(!await approvedActiveAuditTab(state.tabId,state.url))return;
+    const groups=state.secondaryCookies||[];
+    let group=groups.find(g=>g.documentId===details.documentId);
+    if(!group){
+      if(groups.length>=4){await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{...state,secondaryLimited:true}});return;}
+      group={documentId:details.documentId,responses:0,requestIds:[],partial:false};
+      for(const field of ZAP_COOKIE_COUNT_FIELDS)group[field]=0;
+      groups.push(group);
+    }
+    if(group.requestIds.includes(details.requestId))return;
+    if(group.responses>=200||group.observed>=1000){
+      group.partial=true;
+    }else{
+      const counts=reviewZapCookies(details.responseHeaders,true);
+      group.requestIds.push(details.requestId);group.responses++;
+      for(const field of ZAP_COOKIE_COUNT_FIELDS)group[field]+=counts[field]||0;
+      group.partial=group.partial||counts.status==="partial";
+    }
+    await chrome.storage.session.set({[HEADER_AUDIT_KEY]:{...state,secondaryCookies:groups}});
+  });
+}
+function withSecondaryCookieEvidence(state,main,documentId){
+  if(typeof combineZapCookieCounts!=="function")return main;
+  const secondary=state.secondaryCookies?.find(g=>g.documentId===documentId);
+  return {...main,zapCookies:combineZapCookieCounts(main.zapCookies,secondary,Boolean(state.secondaryLimited))};
+}
+if(chrome.webRequest?.onHeadersReceived&&typeof reviewZapCookies==="function"){
+  try{
+    chrome.webRequest.onHeadersReceived.addListener(details=>{void observeSecondaryCookies(details).catch(()=>{});},{urls:["https://*/*"],types:secondaryCookieTypes},["responseHeaders","extraHeaders"]);
+  }catch{/* main response still works; secondary visibility is unverified */}
+}

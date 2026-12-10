@@ -66,12 +66,26 @@ function reviewZapCookies(headers,visible=false,now=Date.now()){
     else if(sameSite==="none")result.sameSiteNone++;
     else if(!["lax","strict"].includes(sameSite))result.invalidSameSite++;
   }
+  result.status=result.skippedMalformed||cookies.length>200?"partial":result.assessed?"completed":"no-cookie-evidence";
+  return finalizeZapCookieCounts(result);
+}
+function finalizeZapCookieCounts(result){
+  result={...result,checks:[]};
   const add=(count,rule,finding,recommendation)=>{
     if(count)result.checks.push({rule,category:"Security",severity:"low",kind:"review",finding,evidence:count+" observed non-expired Set-Cookie declaration(s) matched this attribute review.",recommendation});
   };
   add(result.missingSecure,"zap:cookie-secure","Review cookie Secure attributes","Use Secure for cookies that should only travel over HTTPS; verify application requirements.");
   add(result.missingHttpOnly,"zap:cookie-httponly","Review cookie HttpOnly attributes","Use HttpOnly for cookies that do not require script access; verify their intended purpose.");
   add(result.missingSameSite+result.invalidSameSite+result.sameSiteNone,"zap:cookie-samesite","Review cookie SameSite attributes","Review missing, invalid or None SameSite values. Choose Lax or Strict where compatible; None can be intentional and requires Secure in modern browsers. Verify legitimate cross-site flows.");
-  result.status=result.skippedMalformed||cookies.length>200?"partial":result.assessed?"completed":"no-cookie-evidence";
   return result;
+}
+
+const ZAP_COOKIE_COUNT_FIELDS=["observed","assessed","skippedExpired","skippedMalformed","missingSecure","missingHttpOnly","missingSameSite","invalidSameSite","sameSiteNone"];
+// Count declarations, not unique stored cookies; do not retain cookie identities.
+function combineZapCookieCounts(main,secondary,limited=false){
+  const result={status:"unavailable",checks:[],scope:"main-document-and-same-origin-responses",mainResponses:main&&main.status!=="unavailable"?1:0,secondaryResponses:secondary?.responses||0};
+  for(const field of ZAP_COOKIE_COUNT_FIELDS)result[field]=(main?.[field]||0)+(secondary?.[field]||0);
+  const visible=result.mainResponses+result.secondaryResponses>0;
+  result.status=limited||main?.status==="partial"||secondary?.partial?"partial":result.assessed?"completed":visible?"no-cookie-evidence":"unavailable";
+  return finalizeZapCookieCounts(result);
 }

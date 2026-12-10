@@ -234,7 +234,7 @@ function buildAuditEngineCoverage(evidence,codexStatus){
         review:["completed","Response media type check completed with a review signal."]
       },"Requires usable response header evidence."),
       result("zap-cookies","ZAP · cookie attributes",zap.cookies?.status||"not-assessed",{
-        completed:["completed","Observed non-expired response cookie declarations reviewed."],
+        completed:["completed","Observed non-expired cookie declarations on the selected document and eligible same-origin responses reviewed."],
         partial:["partial","Some declarations were malformed or exceeded the inspection bounds."],
         "no-cookie-evidence":["insufficient-evidence","No assessable non-expired Set-Cookie declarations observed."],
         "not-assessed":["not-assessed","No cookie evidence in this report."]
@@ -310,6 +310,13 @@ async function handleActiveTabAudit(message,sender){
           if(nav?.[0]?.documentId===result[0].documentId)headerNavigation=nav[0].result;
         }catch{/* missing correlation evidence remains unavailable */}
       }
+      // Bounded passive tail for naturally occurring same-origin requests.
+      if(securityFocus&&["captured","document-id-missing"].includes(headerAttempt?.code)&&result[0].documentId){
+        await new Promise(resolve=>setTimeout(resolve,4000));
+        if(!await approvedActiveAuditTab(message.tabId,url))return {ok:false,error:"Page changed during audit."};
+        const verified=await chrome.scripting.executeScript({target,func:readHeaderReloadNavigation,args:[url]});
+        if(verified?.[0]?.documentId!==result[0].documentId||!verified[0].result)return {ok:false,error:"Document changed during audit."};
+      }
       const headers=typeof takeSecurityHeaders==="function"?await takeSecurityHeaders(message.tabId,url,result[0].documentId,headerAttempt,headerNavigation):{status:"not-captured",checks:[],diagnostic:{code:"observer-unavailable"}};
       evidence.headers=headers;
       let mixed={status:"unavailable",checks:[]};
@@ -334,6 +341,8 @@ async function handleActiveTabAudit(message,sender){
     }catch{
       if(typeof clearSecurityHeaders==="function")await clearSecurityHeaders(message.tabId).catch(()=>{});
       return {ok:false,error:"Cannot inspect this page. Check the site-specific permission in Edge. No evidence collected."};
+    }finally{
+      if(typeof clearSecurityHeaders==="function")await clearSecurityHeaders(message.tabId).catch(()=>{});
     }
   }
   if(message.type==="activeAuditCancel"){activeAuditPreview=null;if(typeof clearSecurityHeaders==="function")await clearSecurityHeaders();return {ok:true};}
