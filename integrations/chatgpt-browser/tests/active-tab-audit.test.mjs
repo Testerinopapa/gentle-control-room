@@ -208,7 +208,7 @@ test("security scope excludes existing nonsecurity findings and skips unnecessar
  assert.equal(a.ok,true);assert.equal(a.reports[0].scope,"security");assert.equal(a.reports[0].observations.length,0);
  assert.equal(a.reports[0].codexStatus,"not-needed");assert.equal(s.calls.length,0);
  const coverage=Object.fromEntries(a.reports[0].engineCoverage.map(e=>[e.id,e.status]));
- assert.equal(coverage.retire,"unavailable");assert.equal(coverage.headers,"unavailable");assert.equal(coverage.csp,"insufficient-evidence");assert.equal(coverage["zap-cookies"],"not-assessed");assert.equal(coverage.codex,"not-assessed");
+ assert.equal(coverage.retire,"unavailable");assert.equal(coverage.headers,"unavailable");assert.equal(coverage.csp,"insufficient-evidence");assert.equal(coverage["zap-cookies"],"unavailable");assert.equal(coverage.codex,"not-assessed");
 });
 
 test("single audit header workflow performs at most one normal reload and binds the new response",async()=>{
@@ -438,3 +438,45 @@ for(const fixture of JSON.parse(readFileSync(new URL("./upstream/zap-cases.json"
   }
  });
 }
+
+
+test("ZAP cookie attribute cases remain categorical and skip expired declarations",()=>{
+ const ctx=vm.createContext({Date});
+ vm.runInContext(readFileSync(new URL("../extension/zap-passive.js",import.meta.url),"utf8"),ctx);
+ const review=(...values)=>ctx.reviewZapCookies([{name:"Content-Type",value:"text/html"},...values.map(value=>({name:"Set-Cookie",value}))],true);
+ // Pinned ZAP CookieSecureFlagScanRuleUnitTest / CookieHttpOnlyScanRuleUnitTest /
+ // CookieSameSiteScanRuleUnitTest: httpsNoSecureFlag, noHttpOnlyAttribute,
+ // shouldAlertWhenNoSameSiteAttribute, shouldNotAlertOnDelete, future delete.
+ const r=review("test=123; Path=/;");
+ assert.equal(r.missingSecure,1);assert.equal(r.missingHttpOnly,1);assert.equal(r.missingSameSite,1);
+ assert.equal(r.checks.length,3);
+ const safe=review("test=123; Path=/; Secure; HttpOnly; SameSite=Lax");
+ assert.equal(safe.status,"completed");assert.equal(safe.checks.length,0);
+ const none=review("test=123; Path=/; SameSite=None");
+ assert.equal(none.sameSiteNone,1);
+ const invalid=review("test=123; Path=/; SameSite=");
+ assert.equal(invalid.invalidSameSite,1);
+ const deletion=review('test=""; Max-Age=0; Path=/');
+ assert.equal(deletion.skippedExpired,1);assert.equal(deletion.checks.length,0);
+ const future=review('test=""; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=3600; Path=/');
+ assert.equal(future.assessed,1);
+ const privateResult=review("private-cookie=private-secret; Path=/private-path; Domain=private-domain.example");
+ for(const raw of ["private-cookie","private-secret","private-path","private-domain"])assert.ok(!JSON.stringify(privateResult).includes(raw));
+ assert.equal(review().status,"no-cookie-evidence");
+ assert.equal(ctx.reviewZapCookies([{name:"Set-Cookie",value:"test=123"}],false).status,"unavailable");
+ assert.equal(review("test=123, second=456").status,"partial");
+});
+
+test("early cookie classification is scoped to the matching response and survives redacted completion",async()=>{
+ const data={};
+ const ctx=vm.createContext({URL,Date,JSON,activeAuditUrl:u=>u,approvedActiveAuditTab:async()=>true,chrome:{webRequest:{onHeadersReceived:{addListener(){}},onCompleted:{addListener(){}}},storage:{session:{get:async k=>({[k]:data[k]}),set:async x=>Object.assign(data,x),remove:async k=>delete data[k]}}}});
+ for(const path of ["zap-passive.js","security-headers.js"])vm.runInContext(readFileSync(new URL("../extension/"+path,import.meta.url),"utf8"),ctx);
+ const url="https://example.com/",event={tabId:7,type:"main_frame",frameId:0,statusCode:200,method:"GET",url,requestId:"cookie-request",timeStamp:Date.now()+20};
+ await ctx.armSecurityHeaders(7,url,"old");
+ await ctx.observeSecurityHeaders({...event,tabId:9,responseHeaders:[{name:"Set-Cookie",value:"unrelated=private"}]},"headers-received",true);
+ await ctx.observeSecurityHeaders({...event,responseHeaders:[{name:"Content-Type",value:"text/html"},{name:"Set-Cookie",value:"secret-name=secret-value; Secure"}]},"headers-received",true);
+ assert.ok(!JSON.stringify(data).includes("secret-name"));assert.ok(!JSON.stringify(data).includes("secret-value"));assert.ok(!JSON.stringify(data).includes("unrelated"));
+ await ctx.observeSecurityHeaders({...event,documentId:"new",responseHeaders:[{name:"Content-Type",value:"text/html"}]},"completed");
+ const result=await ctx.takeSecurityHeaders(7,url,"new");
+ assert.equal(result.status,"completed");assert.equal(result.zapCookies.assessed,1);assert.equal(result.zapCookies.missingSecure,0);assert.equal(result.zapCookies.missingHttpOnly,1);
+});

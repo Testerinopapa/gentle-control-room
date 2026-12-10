@@ -166,7 +166,12 @@ function renderAuditReport(){
     const z=report.zap;
     addAuditText(target,"p","Mixed content: "+z.mixedContent.status+(Number.isInteger(z.mixedContent.examined)?" · "+z.mixedContent.examined+" resource declarations checked":""));
     addAuditText(target,"p","Response media type: "+z.contentType.status);
-    addAuditText(target,"p","Cookie attributes: not assessed. Current response-header access does not reliably expose Set-Cookie.");
+    const cookies=z.cookies;
+    addAuditText(target,"p","Cookie attributes: "+(cookies?.status||"not-assessed").replaceAll("-"," ")+". Only declarations on the selected response are assessed; no cookie identities are retained.");
+    if(Number.isInteger(cookies?.assessed)){
+      addAuditText(target,"p",cookies.assessed+" non-expired declarations assessed · "+cookies.skippedExpired+" expired skipped · "+cookies.skippedMalformed+" malformed skipped.");
+      addAuditText(target,"p","Missing Secure: "+cookies.missingSecure+" · Missing HttpOnly: "+cookies.missingHttpOnly+" · Missing SameSite: "+cookies.missingSameSite+" · Invalid SameSite: "+cookies.invalidSameSite+" · SameSite None: "+cookies.sameSiteNone+".");
+    }
   }
   if(report.security){
     const security=report.security;

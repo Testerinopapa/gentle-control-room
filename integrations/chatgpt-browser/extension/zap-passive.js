@@ -28,3 +28,50 @@ function reviewZapMixedContent(expected){
   const checks=references?[{rule:"zap:mixed-content",category:"Security",severity:"low",kind:"review",finding:"Review insecure resource references",evidence:references+" explicit HTTP resource reference(s) observed in the current HTTPS document. Actual loading, upgrading or blocking was not verified.",recommendation:"Review these resource declarations in the application source and use HTTPS equivalents. Verify normal page behavior after changes."}]:[];
   return {status:elements.length>limit?"partial":"completed",examined:Math.min(elements.length,limit),httpReferences:references,checks};
 }
+
+
+// Adapted from ZAP CookieSecureFlag, CookieHttpOnly and CookieSameSite
+// scan rules at the pinned revision above. No cookie identity, value, domain,
+// path, expiry timestamp or raw header leaves this classifier.
+function reviewZapCookies(headers,visible=false,now=Date.now()){
+  const base={status:"unavailable",observed:0,assessed:0,skippedExpired:0,skippedMalformed:0,missingSecure:0,missingHttpOnly:0,missingSameSite:0,invalidSameSite:0,sameSiteNone:0,checks:[]};
+  if(!visible||!Array.isArray(headers)||!headers.length)return base;
+  const cookies=headers.filter(h=>typeof h?.name==="string"&&h.name.toLowerCase()==="set-cookie");
+  const result={...base,observed:cookies.length};
+  if(!cookies.length)return {...result,status:"no-cookie-evidence"};
+  for(const h of cookies.slice(0,200)){
+    if(typeof h.value!=="string"||h.value.length>16384){result.skippedMalformed++;continue;}
+    const parts=h.value.split(";");
+    const first=parts.shift()||"";
+    if(!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+\s*=/.test(first.trim())||/[\r\n]/.test(h.value)){
+      result.skippedMalformed++;continue;
+    }
+    // A combined header cannot be parsed reliably as independent cookies.
+    if(/,\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+\s*=/.test(h.value)){result.skippedMalformed++;continue;}
+    const attrs=new Map();
+    for(const part of parts){
+      const i=part.indexOf("=");
+      const name=(i<0?part:part.slice(0,i)).trim().toLowerCase();
+      if(["secure","httponly","samesite","max-age","expires"].includes(name))attrs.set(name,i<0?null:part.slice(i+1).trim());
+    }
+    const maxAge=attrs.get("max-age");
+    const validAge=typeof maxAge==="string"&&/^-?\d+$/.test(maxAge);
+    const expires=Date.parse(attrs.get("expires")||"");
+    if(validAge?Number(maxAge)<=0:Number.isFinite(expires)&&expires<=now){result.skippedExpired++;continue;}
+    result.assessed++;
+    if(!attrs.has("secure"))result.missingSecure++;
+    if(!attrs.has("httponly"))result.missingHttpOnly++;
+    const sameSite=attrs.get("samesite")?.toLowerCase();
+    if(!attrs.has("samesite"))result.missingSameSite++;
+    else if(sameSite==="none")result.sameSiteNone++;
+    else if(!["lax","strict"].includes(sameSite))result.invalidSameSite++;
+  }
+  const add=(count,rule,finding,recommendation)=>{
+    if(count)result.checks.push({rule,category:"Security",severity:"low",kind:"review",finding,evidence:count+" observed non-expired Set-Cookie declaration(s) matched this attribute review.",recommendation});
+  };
+  add(result.missingSecure,"zap:cookie-secure","Review cookie Secure attributes","Use Secure for cookies that should only travel over HTTPS; verify application requirements.");
+  add(result.missingHttpOnly,"zap:cookie-httponly","Review cookie HttpOnly attributes","Use HttpOnly for cookies that do not require script access; verify their intended purpose.");
+  add(result.missingSameSite+result.invalidSameSite+result.sameSiteNone,"zap:cookie-samesite","Review cookie SameSite attributes","Review missing, invalid or None SameSite values. Choose Lax or Strict where compatible; None can be intentional and requires Secure in modern browsers. Verify legitimate cross-site flows.");
+  result.status=result.skippedMalformed||cookies.length>200?"partial":result.assessed?"completed":"no-cookie-evidence";
+  return result;
+}

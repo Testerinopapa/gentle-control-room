@@ -69,7 +69,7 @@ async function armSecurityHeaders(tabId,url,previousDocumentId=null){
 }
 // Keep one bounded candidate, correlated by request ID. No raw headers,
 // request IDs, document IDs or URLs are exported in diagnostics.
-async function observeSecurityHeaders(details,stage="completed"){
+async function observeSecurityHeaders(details,stage="completed",cookieVisibility=false){
   if(!Number.isInteger(details?.tabId)||details.tabId<0||details.type!=="main_frame"||details.frameId!==0||details.method!=="GET")return;
   await headerAuditSerial(async()=>{
     const state=(await chrome.storage.session.get(HEADER_AUDIT_KEY))[HEADER_AUDIT_KEY];
@@ -115,6 +115,11 @@ async function observeSecurityHeaders(details,stage="completed"){
     }else{
       const classified=classifySecurityHeaders(details.responseHeaders);
       const sameRequest=Boolean(requestId&&state.requestId===requestId);
+      if(classified.status==="completed"){
+        // Only the already correlated early response may supply cookie evidence.
+        // Later completion events can hide Set-Cookie; retain categorical evidence only.
+        classified.zapCookies=stage==="headers-received"&&cookieVisibility&&typeof reviewZapCookies==="function"?reviewZapCookies(details.responseHeaders,true):sameRequest&&state.candidate?.zapCookies?state.candidate.zapCookies:{status:"unavailable",checks:[]};
+      }
       const candidate=classified.status==="completed"?classified:sameRequest?state.candidate:null;
       next.candidate=candidate||null;
       const doc=details.documentId&&details.documentId!==state.previousDocumentId?details.documentId:sameRequest?state.documentId:null;
@@ -197,5 +202,10 @@ async function reloadForSecurityHeaders(tabId,url,previousDocumentId){
 // Passive listeners only; no blocking, request modification or extra requests.
 const headerRequestFilter={urls:["https://*/*"],types:["main_frame"]};
 chrome.webRequest?.onBeforeRequest?.addListener(details=>{void observeSecurityHeaders(details,"before-request").catch(()=>{});},headerRequestFilter);
-chrome.webRequest?.onHeadersReceived?.addListener(details=>{void observeSecurityHeaders(details,"headers-received").catch(()=>{});},headerRequestFilter,["responseHeaders"]);
+// Chromium hides Set-Cookie unless extraHeaders is requested. No cookies API,
+// request headers or raw cookie persistence. Correlation precedes classification.
+if(chrome.webRequest?.onHeadersReceived){
+  try{chrome.webRequest.onHeadersReceived.addListener(details=>{void observeSecurityHeaders(details,"headers-received",true).catch(()=>{});},headerRequestFilter,["responseHeaders","extraHeaders"]);}
+  catch{chrome.webRequest.onHeadersReceived.addListener(details=>{void observeSecurityHeaders(details,"headers-received").catch(()=>{});},headerRequestFilter,["responseHeaders"]);}
+}
 chrome.webRequest?.onCompleted?.addListener(details=>{void observeSecurityHeaders(details,"completed").catch(()=>{});},headerRequestFilter,["responseHeaders"]);
