@@ -1,0 +1,385 @@
+{
+  "upstream": "https://github.com/mdn/mdn-http-observatory",
+  "revision": "354b442c397606fea27dc44470490c73f880c34b",
+  "license": "MPL-2.0; see extension/vendor/observatory-LICENSE",
+  "adaptation": "Original upstream test inputs and named cases; map result expectations to the extension's narrower response-only classifications.",
+  "cases": [
+    {
+      "source": "test/strict-transport-security.test.js",
+      "case": "missing",
+      "headers": [],
+      "rule": "hsts",
+      "expected": "review"
+    },
+    {
+      "source": "test/strict-transport-security.test.js",
+      "case": "header invalid",
+      "headers": [
+        {
+          "name": "strict-transport-security",
+          "value": "includeSubDomains; preload"
+        }
+      ],
+      "rule": "hsts",
+      "expected": "review"
+    },
+    {
+      "source": "test/strict-transport-security.test.js",
+      "case": "header invalid",
+      "headers": [
+        {
+          "name": "strict-transport-security",
+          "value": "max-age=15768000; includeSubDomains, max-age=15768000; includeSubDomains"
+        }
+      ],
+      "rule": "hsts",
+      "expected": "review"
+    },
+    {
+      "source": "test/strict-transport-security.test.js",
+      "case": "max age too low",
+      "headers": [
+        {
+          "name": "Strict-Transport-Security",
+          "value": "max-age=86400"
+        }
+      ],
+      "rule": "hsts",
+      "expected": "review"
+    },
+    {
+      "source": "test/strict-transport-security.test.js",
+      "case": "implemented",
+      "headers": [
+        {
+          "name": "strict-transport-security",
+          "value": "max-age=15768000; includeSubDomains; preload"
+        }
+      ],
+      "rule": "hsts",
+      "expected": "observed"
+    },
+    {
+      "source": "test/x-content-type-options.test.js",
+      "case": "checks for missing",
+      "headers": [],
+      "rule": "nosniff",
+      "expected": "review"
+    },
+    {
+      "source": "test/x-content-type-options.test.js",
+      "case": "checks header validity",
+      "headers": [
+        {
+          "name": "x-content-type-options",
+          "value": "whimsy"
+        }
+      ],
+      "rule": "nosniff",
+      "expected": "review"
+    },
+    {
+      "source": "test/x-content-type-options.test.js",
+      "case": "checks header validity",
+      "headers": [
+        {
+          "name": "x-content-type-options",
+          "value": "nosniff, nosniff"
+        }
+      ],
+      "rule": "nosniff",
+      "expected": "review"
+    },
+    {
+      "source": "test/x-content-type-options.test.js",
+      "case": "checks for nosniff",
+      "headers": [
+        {
+          "name": "x-content-type-options",
+          "value": "nosniff"
+        }
+      ],
+      "rule": "nosniff",
+      "expected": "observed"
+    },
+    {
+      "source": "test/x-content-type-options.test.js",
+      "case": "checks for nosniff",
+      "headers": [
+        {
+          "name": "x-content-type-options",
+          "value": "nosniff "
+        }
+      ],
+      "rule": "nosniff",
+      "expected": "observed"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for private referrer header",
+      "headers": [
+        {
+          "name": "Referrer-Policy",
+          "value": "no-referrer"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "observed"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for private referrer header",
+      "headers": [
+        {
+          "name": "Referrer-Policy",
+          "value": "same-origin"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "observed"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for private referrer header",
+      "headers": [
+        {
+          "name": "Referrer-Policy",
+          "value": "strict-origin"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "observed"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for private referrer header",
+      "headers": [
+        {
+          "name": "Referrer-Policy",
+          "value": "STRICT-ORIGIN"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "observed"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for private referrer header",
+      "headers": [
+        {
+          "name": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "observed"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for missing referrer header",
+      "headers": [],
+      "rule": "referrer-policy",
+      "expected": "browser-default-not-verified"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for invalid referrer header",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "whimsy"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "review"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for unsafe referrer header",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "origin"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "review"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for unsafe referrer header",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "origin-when-cross-origin"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "review"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for unsafe referrer header",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "unsafe-url"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "review"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for multiple valid referrer headers",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "origin-when-cross-origin, no-referrer, unsafe-url"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "review"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for multiple valid referrer headers",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "no-referrer, unsafe-url"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "review"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for multiple referrer headers with valid and invalid mixed",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "no-referrer, whimsy"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "observed"
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "case": "checks for multiple invalid referrer headers",
+      "headers": [
+        {
+          "name": "referrer-policy",
+          "value": "whimsy, whimsy1, whimsy2"
+        }
+      ],
+      "rule": "referrer-policy",
+      "expected": "review"
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "case": "checks for missing",
+      "headers": [],
+      "rule": "framing",
+      "expected": "review"
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "case": "checks validity",
+      "headers": [
+        {
+          "name": "x-frame-options",
+          "value": "whimsy"
+        }
+      ],
+      "rule": "framing",
+      "expected": "review"
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "case": "checks validity",
+      "headers": [
+        {
+          "name": "x-frame-options",
+          "value": "SAMEORIGIN, SAMEORIGIN"
+        }
+      ],
+      "rule": "framing",
+      "expected": "review"
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "case": "checks deny",
+      "headers": [
+        {
+          "name": "x-frame-options",
+          "value": "DENY"
+        }
+      ],
+      "rule": "framing",
+      "expected": "observed"
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "case": "checks deny",
+      "headers": [
+        {
+          "name": "x-frame-options",
+          "value": "SAMEORIGIN"
+        }
+      ],
+      "rule": "framing",
+      "expected": "observed"
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "case": "checks implemented via CSP",
+      "headers": [
+        {
+          "name": "x-frame-options",
+          "value": "DENY"
+        },
+        {
+          "name": "content-security-policy",
+          "value": "frame-ancestors https://mozilla.org"
+        }
+      ],
+      "rule": "framing",
+      "expected": "csp-directive-present-not-evaluated"
+    }
+  ],
+  "excluded": [
+    {
+      "source": "test/strict-transport-security.test.js",
+      "cases": [
+        "no https",
+        "invalid cert",
+        "preloaded"
+      ],
+      "reason": "No certificate, HTTP navigation or preload database assessment."
+    },
+    {
+      "source": "test/referrer-policy.test.js",
+      "cases": [
+        "checks for private referrer header (HTML/meta variants)"
+      ],
+      "reason": "No HTML/meta override evaluation."
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "cases": [
+        "checks allow from origin",
+        "does not obey x-frame-options in meta equiv tags"
+      ],
+      "reason": "Obsolete ALLOW-FROM is intentionally not recognized; HTML fixture outside response-only input."
+    },
+    {
+      "source": "test/x-frame-options.test.js",
+      "cases": [
+        "checks implemented via CSP"
+      ],
+      "reason": "Adapted expectation only: CSP directive presence, not effective enforcement; included below with this narrower expectation."
+    }
+  ]
+}

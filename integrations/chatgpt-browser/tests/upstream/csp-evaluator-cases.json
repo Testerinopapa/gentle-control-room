@@ -1,0 +1,86 @@
+{
+  "upstream": "https://github.com/ChromeDevTools/devtools-frontend",
+  "revision": "6c0e87f94c7aa42dcb1e49e16b79b80527218e90",
+  "sourceRoot": "front_end/third_party/csp_evaluator/package/",
+  "license": "Apache-2.0, Copyright 2016 Google Inc. All rights reserved. See extension/vendor/csp-evaluator-LICENSE (bundled upstream license).",
+  "adaptation": "Original policies and expected upstream selected check counts; extension syntax aggregates three checks and strict-policy counts one per policy. Other categories are not asserted in a case targeting a specific check.",
+  "cases": [
+    {
+      "source": "checks/parser_checks_test.ts",
+      "case": "CheckUnknownDirective",
+      "policy": "foobar-src http:",
+      "rule": "headers:csp-syntax",
+      "count": 1
+    },
+    {
+      "source": "checks/parser_checks_test.ts",
+      "case": "CheckMissingSemicolon",
+      "policy": "default-src foo.bar script-src 'none'",
+      "rule": "headers:csp-syntax",
+      "count": 1
+    },
+    {
+      "source": "checks/parser_checks_test.ts",
+      "case": "CheckInvalidKeywordForgottenSingleTicks",
+      "policy": "script-src strict-dynamic nonce-test sha256-asdf",
+      "rule": "headers:csp-syntax",
+      "count": 3
+    },
+    {
+      "source": "checks/parser_checks_test.ts",
+      "case": "CheckInvalidKeywordUnknownKeyword",
+      "policy": "script-src 'foo-bar'",
+      "rule": "headers:csp-syntax",
+      "count": 1
+    },
+    {
+      "source": "checks/parser_checks_test.ts",
+      "case": "CheckInvalidKeywordAllowsRequireTrustedTypesForScript",
+      "policy": "require-trusted-types-for 'script'",
+      "rule": "headers:csp-syntax",
+      "count": 0
+    },
+    {
+      "source": "checks/parser_checks_test.ts",
+      "case": "CheckInvalidKeywordAllowsTrustedTypesAllowDuplicateKeyword",
+      "policy": "trusted-types 'allow-duplicates' policy1",
+      "rule": "headers:csp-syntax",
+      "count": 0
+    },
+    {
+      "source": "checks/strictcsp_checks_test.ts",
+      "case": "CheckStrictDynamic",
+      "policy": "script-src foo.bar",
+      "rule": "headers:csp-strict-policy",
+      "count": 1
+    },
+    {
+      "source": "checks/strictcsp_checks_test.ts",
+      "case": "CheckStrictDynamicNotStandalone",
+      "policy": "script-src 'strict-dynamic'",
+      "rule": "headers:csp-strict-policy",
+      "count": 1
+    },
+    {
+      "source": "checks/strictcsp_checks_test.ts",
+      "case": "CheckStrictDynamicNotStandaloneDoesntFireIfNoncePresent",
+      "policy": "script-src 'strict-dynamic' 'nonce-foobar'",
+      "rule": "headers:csp-strict-policy",
+      "count": 0
+    }
+  ],
+  "excluded": [
+    {
+      "source": "checks/strictcsp_checks_test.ts",
+      "cases": [
+        "CheckUnsafeInlineFallback",
+        "CheckUnsafeInlineFallbackDoesntFireIfFallbackPresent",
+        "checkAllowlistFallback",
+        "checkAllowlistFallbackDoesntFireIfSchemeFallbackPresent",
+        "checkAllowlistFallbackDoesntFireIfURLFallbackPresent",
+        "checkAllowlistFallbackDoesntFireInAbsenceOfStrictDynamic"
+      ],
+      "reason": "Backward compatibility fallback checks not integrated."
+    }
+  ]
+}

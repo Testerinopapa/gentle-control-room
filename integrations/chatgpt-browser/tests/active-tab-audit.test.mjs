@@ -346,3 +346,28 @@ test("engine coverage distinguishes completed, partial, failed and absent eviden
  evidence.headers.cspEvaluation={status:"failed"};assert.equal(coverage().csp,"failed");
  evidence.zap.mixedContent={status:"failed"};assert.equal(coverage()["zap-mixed-content"],"failed");
 });
+
+
+// Pinned upstream cases, adapted only to the current response-only outputs.
+for(const fixture of JSON.parse(readFileSync(new URL("./upstream/observatory-cases.json",import.meta.url),"utf8")).cases){
+ test("Observatory upstream: "+fixture.source+" / "+fixture.case+" / "+fixture.headers.map(h=>h.value).join("; "),()=>{
+  const ctx=vm.createContext({URL,Date,JSON,chrome:{}});
+  vm.runInContext(readFileSync(new URL("../extension/security-headers.js",import.meta.url),"utf8"),ctx);
+  // An observed response must contain at least one header even when the tested header is absent.
+  const result=ctx.classifySecurityHeaders([{name:"Content-Type",value:"text/html"},...fixture.headers]);
+  assert.equal(result.status,"completed");
+  assert.equal(result.results[fixture.rule],fixture.expected);
+  assert.equal(result.checks.some(c=>c.rule==="headers:"+fixture.rule),fixture.expected==="review");
+ });
+}
+for(const fixture of JSON.parse(readFileSync(new URL("./upstream/csp-evaluator-cases.json",import.meta.url),"utf8")).cases){
+ test("CSP Evaluator upstream: "+fixture.case,()=>{
+  const ctx=vm.createContext({URL,Date,JSON,chrome:{}});
+  for(const path of ["vendor/csp-evaluator.js","csp-policy-review.js","security-headers.js"])vm.runInContext(readFileSync(new URL("../extension/"+path,import.meta.url),"utf8"),ctx);
+  const result=ctx.classifySecurityHeaders([{name:"Content-Type",value:"text/html"},{name:"Content-Security-Policy",value:fixture.policy}]);
+  assert.equal(result.status,"completed");
+  assert.equal(result.cspEvaluation.status,"completed");
+  assert.equal(result.cspEvaluation.checks.find(c=>c.rule===fixture.rule)?.count??0,fixture.count);
+  assert.equal(result.checks.some(c=>c.rule===fixture.rule),fixture.count>0);
+ });
+}
