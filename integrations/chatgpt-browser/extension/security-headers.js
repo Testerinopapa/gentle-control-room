@@ -54,9 +54,10 @@ function classifySecurityHeaders(headers){
   const cspEvaluation=typeof reviewObservedCsp==="function"?reviewObservedCsp(csp,reportOnly):{status:"unavailable",checks:[]};
   if(hasCsp&&cspEvaluation.status==="completed"){
     results.csp="selected-policy-checks-completed";
-    if(cspEvaluation.checks.length)checks.push({rule:"headers:csp",category:"Security",severity:"low",kind:"review",finding:"Content Security Policy hardening review",evidence:cspEvaluation.checks.length+" selected policy review categor"+(cspEvaluation.checks.length===1?"y":"ies")+" identified by CSP Evaluator. Individual policy checks only; combined enforcement not verified.",recommendation:"Review the local policy-hardening recommendations, verify effective browser policy and test changes before enforcement."});
+    for(const check of cspEvaluation.checks)checks.push({rule:check.rule,category:"Security",severity:"low",kind:"review",finding:check.category,evidence:check.count+" selected CSP review observation(s). Individual response policies only; combined enforcement not verified.",recommendation:check.recommendation});
   }
-  return {cspEvaluation,status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
+  const zapContentType=typeof reviewZapContentType==="function"?reviewZapContentType(headers):{status:"unavailable",checks:[]};
+  return {zapContentType,cspEvaluation,status:"completed",engine:"MDN HTTP Observatory (adapted response-only subset)",revision:"354b442c397606fea27dc44470490c73f880c34b",results,checks};
 }
 async function armSecurityHeaders(tabId,url,previousDocumentId=null){
   if(!(chrome.webRequest?.onHeadersReceived||chrome.webRequest?.onCompleted)||!chrome.storage?.session)return {ok:false,error:"Header observation is unavailable in this browser."};

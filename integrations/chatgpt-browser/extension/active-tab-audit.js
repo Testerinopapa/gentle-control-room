@@ -249,7 +249,16 @@ async function handleActiveTabAudit(message,sender){
       }
       const headers=typeof takeSecurityHeaders==="function"?await takeSecurityHeaders(message.tabId,url,result[0].documentId,headerAttempt,headerNavigation):{status:"not-captured",checks:[],diagnostic:{code:"observer-unavailable"}};
       evidence.headers=headers;
-      evidence.checks=[...(securityFocus?[]:evidence.checks||[]),...accessibility.checks,...headers.checks];
+      let mixed={status:"unavailable",checks:[]};
+      if(securityFocus&&typeof reviewZapMixedContent==="function"){
+        try{
+          const z=await chrome.scripting.executeScript({target,func:reviewZapMixedContent,args:[url]});
+          if(["completed","partial"].includes(z?.[0]?.result?.status)&&(!result[0].documentId||z[0].documentId===result[0].documentId))mixed=z[0].result;
+        }catch{/* unavailable is not a clean result */}
+      }
+      const contentType=headers.status==="completed"&&headers.zapContentType?headers.zapContentType:{status:"unavailable",checks:[]};
+      evidence.zap={engine:"ZAP (adapted passive subset)",revision:"534a80e5a17c1c10de04f07d985190e65e51df9f",mixedContent:mixed,contentType,cookies:{status:"not-assessed",reason:"Set-Cookie visibility is not guaranteed by current response-header access."}};
+      evidence.checks=[...(securityFocus?[]:evidence.checks||[]),...accessibility.checks,...headers.checks,...(securityFocus?[...mixed.checks,...contentType.checks]:[])];
       if(security.matchedComponents>0){
         const first=security.matches[0]?.severity;
         evidence.checks.push({rule:"retire:dependency-review",category:"Security",severity:["critical","high","medium","low"].includes(first)?first:"medium",kind:"review",finding:"Possible vulnerable JavaScript dependencies",evidence:security.matchedComponents+" component/version hint(s) matched Retire.js advisories. URL-based identification only; actual loaded versions and applicability are unverified.",recommendation:"Verify the actual installed dependency versions against the advisory database, upgrade affected dependencies to supported patched releases, and rerun the check. A URL match does not prove exploitability."});
@@ -328,7 +337,7 @@ async function handleActiveTabAudit(message,sender){
       if(preview.evidence.securityFocus&&!findings.length){codexStatus="not-needed";}
       else{
       const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
-      if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1)||(preview.evidence.securityFocus&&caps.activeTabHeaderVersion!==1)|| (findings.some(f=>f.rule.startsWith("headers:"))&&caps.activeTabHeaderVersion!==1))fail("unsupported-host");
+      if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1)||(preview.evidence.securityFocus&&caps.activeTabHeaderVersion!==1)||(findings.some(f=>f.rule.startsWith("zap:")||f.rule.startsWith("headers:csp-"))&&caps.activeTabPassiveVersion!==1)|| (findings.some(f=>f.rule.startsWith("headers:"))&&caps.activeTabHeaderVersion!==1))fail("unsupported-host");
       else{
         stage="native-execution";
         const structured=caps.activeTabAuditReportVersion===1;
@@ -368,7 +377,7 @@ async function handleActiveTabAudit(message,sender){
       fail(Object.hasOwn(messages,e?.code)?e.code:legacy[e?.message]||"unexpected-error");
     }
     const summary=preview.evidence.securityFocus?review+" security review signal(s) from the selected passive checks. Header review: "+(preview.evidence.headers?.status||"not-captured")+". Dependency review: "+(preview.evidence.security?.status||"unavailable")+". No finding is proof of exploitability; absence of findings is not proof of security.":detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
-    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,scope:preview.evidence.securityFocus?"security":"legacy",headers:preview.evidence.headers,security:preview.evidence.security,codexSummary,codexPlan,codexStatus,codexError};
+    const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,scope:preview.evidence.securityFocus?"security":"legacy",headers:preview.evidence.headers,zap:preview.evidence.zap,security:preview.evidence.security,codexSummary,codexPlan,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});

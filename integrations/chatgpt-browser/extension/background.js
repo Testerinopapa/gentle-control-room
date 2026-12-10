@@ -1,7 +1,7 @@
 "use strict";
 
 // Load deterministic evidence analysis locally in this classic MV3 worker.
-importScripts("active-tab-audit.js", "vendor/csp-evaluator.js", "csp-policy-review.js", "security-headers.js", "analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js");
+importScripts("active-tab-audit.js", "vendor/csp-evaluator.js", "csp-policy-review.js", "zap-passive.js", "security-headers.js", "analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js");
 
 // Standalone Edge extension. No native host, Windows process, remote analysis
 // provider, or privileged filesystem access is required.

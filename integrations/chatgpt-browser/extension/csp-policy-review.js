@@ -19,8 +19,8 @@ function reviewObservedCsp(enforced,reportOnly){
     }
   }catch{return {...base,status:"unavailable",enforcedPolicies:policies.length,reportOnlyPolicies:reports.length};}
   const checks=[];
-  if(counters.syntax)checks.push({category:"Policy syntax",count:counters.syntax,recommendation:"Review directive syntax and supported keywords against current browser documentation. The pinned parser may not recognize newer directives."});
-  if(counters.strictPolicy)checks.push({category:"Strict policy hardening",count:counters.strictPolicy,recommendation:"Review a nonce- or hash-based strict policy with the application owner. Test changes in report-only mode before enforcing them."});
-  if(counters.trustedTypes)checks.push({category:"Trusted Types hardening",count:counters.trustedTypes,recommendation:"Consider adopting Trusted Types for script injection sinks where supported. Validate application compatibility."});
+  if(counters.syntax)checks.push({rule:"headers:csp-syntax",category:"Policy syntax",count:counters.syntax,recommendation:"Review directive syntax and supported keywords against current browser documentation. The pinned parser may not recognize newer directives."});
+  if(counters.strictPolicy)checks.push({rule:"headers:csp-strict-policy",category:"Strict policy hardening",count:counters.strictPolicy,recommendation:"Review a nonce- or hash-based strict policy with the application owner. Test changes in report-only mode before enforcing them."});
+  if(counters.trustedTypes)checks.push({rule:"headers:csp-trusted-types",category:"Trusted Types hardening",count:counters.trustedTypes,recommendation:"Consider adopting Trusted Types for script injection sinks where supported. Validate application compatibility."});
   return {...base,status:"completed",enforcedPolicies:policies.length,reportOnlyPolicies:reports.length,checks,limitations:"Selected syntax and hardening checks on each enforced response policy independently. Combined browser enforcement, document policies, exploitability and bypass testing are not evaluated."};
 }

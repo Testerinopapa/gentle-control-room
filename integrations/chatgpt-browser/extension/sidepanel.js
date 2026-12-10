@@ -155,6 +155,13 @@ function renderAuditReport(){
       }
     }
   }
+  if(report.zap&&report.scope==="security"){
+    addAuditText(target,"h3","ZAP · adapted passive checks");
+    const z=report.zap;
+    addAuditText(target,"p","Mixed content: "+z.mixedContent.status+(Number.isInteger(z.mixedContent.examined)?" · "+z.mixedContent.examined+" resource declarations checked":""));
+    addAuditText(target,"p","Response media type: "+z.contentType.status);
+    addAuditText(target,"p","Cookie attributes: not assessed. Current response-header access does not reliably expose Set-Cookie.");
+  }
   if(report.security){
     const security=report.security;
     addAuditText(target,"h3","Security · JavaScript dependencies");

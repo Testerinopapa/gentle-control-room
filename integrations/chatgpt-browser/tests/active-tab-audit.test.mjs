@@ -292,7 +292,7 @@ test("selected upstream CSP checks run offline and redact policy values",()=>{
  assert.equal(r.cspEvaluation.reportOnlyPolicies,1);
  assert.ok(r.cspEvaluation.checks.some(c=>c.category==="Policy syntax"));
  assert.ok(r.cspEvaluation.checks.some(c=>c.category==="Trusted Types hardening"));
- assert.equal(r.checks.filter(c=>c.rule==="headers:csp").length,1);
+ assert.ok(r.checks.some(c=>c.rule==="headers:csp-trusted-types"));assert.ok(r.checks.some(c=>c.rule==="headers:csp-syntax"));assert.equal(r.checks.filter(c=>c.rule==="headers:csp").length,0);
  assert.ok(!JSON.stringify(r).includes("private-secret"));
  assert.ok(!JSON.stringify(r).includes("private-report"));
  assert.ok(!JSON.stringify(r).includes("example.invalid"));
@@ -304,4 +304,21 @@ test("selected upstream CSP checks run offline and redact policy values",()=>{
  assert.match(multiple.limitations,/independently/);
  assert.equal(ctx.reviewObservedCsp([],["default-src 'none'"]).status,"report-only");
  assert.equal(ctx.reviewObservedCsp(Array(13).fill("default-src 'none'"),[]).status,"limited");
+});
+
+test("ZAP-derived passive checks report counts only and do not access cookies",()=>{
+ const dom=new JSDOM('<!doctype html><img src="http://example.invalid/private-resource"><script src="https://example.invalid/safe"></script><a href="http://example.invalid/ordinary-link">Link</a>',{url:"https://example.com/",runScripts:"outside-only"});
+ const context=dom.getInternalVMContext();
+ vm.runInContext(readFileSync(new URL("../extension/zap-passive.js",import.meta.url),"utf8"),context);
+ Object.defineProperty(dom.window.document,"readyState",{value:"complete"});
+ const mixed=context.reviewZapMixedContent("https://example.com/");
+ assert.equal(mixed.status,"completed");assert.equal(mixed.examined,2);assert.equal(mixed.httpReferences,1);
+ assert.equal(mixed.checks[0].rule,"zap:mixed-content");
+ assert.ok(!JSON.stringify(mixed).includes("private-resource"));assert.ok(!JSON.stringify(mixed).includes("example.invalid"));
+ assert.equal(context.reviewZapMixedContent("https://other.example/").status,"unavailable");
+ assert.equal(context.reviewZapContentType([{name:"Content-Type",value:"text/html"}]).status,"observed");
+ assert.equal(context.reviewZapContentType([{name:"Set-Cookie",value:"private-cookie=secret"}]).checks[0].rule,"zap:content-type");
+ assert.ok(!JSON.stringify(context.reviewZapContentType([{name:"Set-Cookie",value:"private-cookie=secret"}])).includes("private-cookie"));
+ assert.equal(context.reviewZapContentType([]).status,"unavailable");
+ dom.window.close();
 });
