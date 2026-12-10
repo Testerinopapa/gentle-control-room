@@ -229,7 +229,9 @@ test("unified button passes explicit reload intent and removes separate header U
  assert.ok(panel.includes('scope:"security",reloadForHeaders:true'));
  assert.ok(!html.includes('id="active-audit-headers"'));
  assert.ok(!panel.includes('activeAuditArmHeaders'));
- assert.ok(html.includes("reloads the selected public page once"));
+ assert.ok(html.includes("The page normally reloads once for response headers."));
+ assert.ok(html.includes("Clicking Audit current page approves all checks and optional Codex analysis."));
+ assert.ok(!html.includes('id="active-audit-send"'));
 });
 
 test("early response headers correlate to a completed matching request and omit raw values",async()=>{
