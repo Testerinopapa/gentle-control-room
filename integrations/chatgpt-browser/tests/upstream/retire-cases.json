@@ -1,0 +1,357 @@
+{
+  "upstream": "https://github.com/RetireJS/retire.js",
+  "revision": "d85a8a0ca29f81360362993101c5072ef7556a51",
+  "license": "Apache-2.0; see extension/vendor/retire-LICENSE.md and retire-NOTICE.md",
+  "advisoryFixtureSource": "node/spec/repository.json",
+  "adaptation": "Upstream version-boundary cases use the exact upstream synthetic advisory database, not real CVE claims. Full-database cases test the actual bundled engine's version recognition and production URL-hint wrapper. Bare filename inputs are represented as URL paths for wrapper tests; no requests are made.",
+  "cases": [
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_be_vulnerable_between",
+      "mode": "uri",
+      "input": "https://ajax.googleapis.com/ajax/libs/jquery/1.8.1/jquery.min.js",
+      "database": "synthetic",
+      "vulnerable": true
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_be_vulnerable_before",
+      "mode": "uri",
+      "input": "https://ajax.googleapis.com/ajax/libs/jquery/1.6.1/jquery.min.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_be_vulnerable_at",
+      "mode": "uri",
+      "input": "https://ajax.googleapis.com/ajax/libs/jquery/1.9.0/jquery.min.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_be_vulnerable_above",
+      "mode": "uri",
+      "input": "https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_be_vulnerable_before",
+      "mode": "uri",
+      "input": "https://ajax.googleapis.com/ajax/libs/jquery/1.4/jquery.min.js",
+      "database": "synthetic",
+      "vulnerable": true
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "uri",
+      "input": "https://example.com/assets/svelte-890f984e77ad.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "uri",
+      "input": "https://example.com/assets/vue-7951fbedcefd.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "uri",
+      "input": "https://example.com/_app/immutable/chunks/svelte-890f984e77ad.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "uri",
+      "input": "https://example.com/svelte@890f984e77ad/index.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "uri",
+      "input": "https://example.com/npm/vue@7951fbedcefd",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "uri",
+      "input": "https://example.com/vue/7951fbedcefd/vue.min.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "uri",
+      "input": "https://example.com/7951fbedcefd/jquery.min.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "uri",
+      "input": "https://cdn.jsdelivr.net/npm/svelte@3.0.0/index.mjs",
+      "database": "bundled",
+      "versions": [
+        "svelte@3.0.0"
+      ]
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "uri",
+      "input": "https://cdn.jsdelivr.net/npm/vue@2.6.10",
+      "database": "bundled",
+      "versions": [
+        "vue@2.6.10"
+      ]
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "uri",
+      "input": "https://cdn.jsdelivr.net/npm/vue@3.0.0-beta.1",
+      "database": "bundled",
+      "versions": [
+        "vue@3.0.0-beta.1"
+      ]
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "uri",
+      "input": "https://cdnjs.cloudflare.com/ajax/libs/vue/2.6.10/vue.min.js",
+      "database": "bundled",
+      "versions": [
+        "vue@2.6.10"
+      ]
+    },
+    {
+      "source": "node/spec/tests/uriscan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "uri",
+      "input": "https://ajax.googleapis.com/ajax/libs/jquery/1.12.4/jquery.min.js",
+      "database": "bundled",
+      "versions": [
+        "jquery@1.12.4"
+      ]
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_be_vulnerable_between",
+      "mode": "filename",
+      "input": "jquery-1.8.1.js",
+      "database": "synthetic",
+      "vulnerable": true
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_be_vulnerable_before",
+      "mode": "filename",
+      "input": "jquery-1.6.1.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_be_vulnerable_at",
+      "mode": "filename",
+      "input": "jquery-1.9.0.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_be_vulnerable_above",
+      "mode": "filename",
+      "input": "jquery-1.9.1.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_be_vulnerable_before",
+      "mode": "filename",
+      "input": "jquery-1.4.js",
+      "database": "synthetic",
+      "vulnerable": true
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_be_vulnerable_at_final",
+      "mode": "filename",
+      "input": "jquery-1.6.0.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_be_vulnerable_at_rc",
+      "mode": "filename",
+      "input": "jquery-1.6.0-rc.1.js",
+      "database": "synthetic",
+      "vulnerable": true
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_be_vulnerable_at_patched_rc",
+      "mode": "filename",
+      "input": "jquery-1.6.0-rc.1.1.js",
+      "database": "synthetic",
+      "vulnerable": false
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "filename",
+      "input": "svelte-890f984e77ad.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "filename",
+      "input": "vue-7951fbedcefd.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "filename",
+      "input": "vue-7951fbedcefd.min.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "filename",
+      "input": "jquery-3e4f5a6b7c8d.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "filename",
+      "input": "bootstrap-4f3a2b1c.min.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_not_interpret_hash_as_version",
+      "mode": "filename",
+      "input": "/assets/vue-7951fbedcefd.js",
+      "database": "bundled",
+      "versions": []
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "filename",
+      "input": "svelte-3.0.0.js",
+      "database": "bundled",
+      "versions": [
+        "svelte@3.0.0"
+      ]
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "filename",
+      "input": "svelte@3.0.0.min.js",
+      "database": "bundled",
+      "versions": [
+        "svelte@3.0.0"
+      ]
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "filename",
+      "input": "vue-2.6.10.js",
+      "database": "bundled",
+      "versions": [
+        "vue@2.6.10"
+      ]
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "filename",
+      "input": "vue-2.6.10.min.js",
+      "database": "bundled",
+      "versions": [
+        "vue@2.6.10"
+      ]
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "filename",
+      "input": "vue-3.0.0-beta.1.js",
+      "database": "bundled",
+      "versions": [
+        "vue@3.0.0-beta.1"
+      ]
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "filename",
+      "input": "jquery-1.12.4.min.js",
+      "database": "bundled",
+      "versions": [
+        "jquery@1.12.4"
+      ]
+    },
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "case": "should_still_detect_real_version",
+      "mode": "filename",
+      "input": "jquery-3.0.0-rc1.js",
+      "database": "bundled",
+      "versions": [
+        "jquery@3.0.0-rc1"
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "source": "node/spec/tests/filenamescan.spec.ts",
+      "cases": [
+        "should_be_vulnerable_between_linux_path",
+        "should_be_vulnerable_between_windows_path",
+        "should_be_vulnerable_when_path_matches_uri_linux",
+        "should_be_vulnerable_when_path_matches_uri_win",
+        "Windows backslash hash path"
+      ],
+      "reason": "Local filesystem paths are outside the browser URL-hint scope."
+    },
+    {
+      "source": "node/spec/tests",
+      "cases": [
+        "content, hash-of-file, CLI and filesystem scanning"
+      ],
+      "reason": "No resource content reads or filesystem scanning in the extension."
+    }
+  ]
+}

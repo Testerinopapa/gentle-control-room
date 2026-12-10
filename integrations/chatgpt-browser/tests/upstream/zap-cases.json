@@ -1,0 +1,148 @@
+{
+  "upstream": "https://github.com/zaproxy/zap-extensions",
+  "revision": "534a80e5a17c1c10de04f07d985190e65e51df9f",
+  "sourceRoot": "addOns/pscanrules/src/test/java/org/zaproxy/zap/extension/pscanrules/",
+  "license": "Apache-2.0; Copyright 2017 and 2019 The ZAP Development Team; see extension/vendor/zap-LICENSE",
+  "adaptation": "Reuse original response headers and HTML snippets. Translate upstream alert counts to categorical review signals; this adapter deliberately does not reproduce ZAP risk, confidence, raw evidence or alert-reference subtypes.",
+  "cases": [
+    {
+      "source": "ContentTypeMissingScanRuleUnitTest.java",
+      "case": "shoudNotAlertIfContentTypePresentInResponse",
+      "mode": "content-type",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache-Coyote/1.1"
+        },
+        {
+          "name": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "name": "Content-Length",
+          "value": "13"
+        },
+        {
+          "name": "Content-Type",
+          "value": "text/html;charset=ISO-8859-1"
+        }
+      ],
+      "alerts": 0
+    },
+    {
+      "source": "ContentTypeMissingScanRuleUnitTest.java",
+      "case": "shouldAlertIfContentTypePresentButEmptyInResponse",
+      "mode": "content-type",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache-Coyote/1.1"
+        },
+        {
+          "name": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "name": "Content-Length",
+          "value": "13"
+        },
+        {
+          "name": "Content-Type",
+          "value": ""
+        }
+      ],
+      "alerts": 1
+    },
+    {
+      "source": "ContentTypeMissingScanRuleUnitTest.java",
+      "case": "shouldAlertIfContentTypeNotPresentInResponse",
+      "mode": "content-type",
+      "headers": [
+        {
+          "name": "Server",
+          "value": "Apache-Coyote/1.1"
+        },
+        {
+          "name": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "name": "Content-Length",
+          "value": "13"
+        }
+      ],
+      "alerts": 1
+    },
+    {
+      "source": "MixedContentScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertIfHttpsResourceContainsNoMixedContent",
+      "mode": "mixed-content",
+      "url": "https://example.com/",
+      "html": "<script src=\"https://example.com/script.js\"></script>",
+      "alerts": 0,
+      "references": 0
+    },
+    {
+      "source": "MixedContentScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertIfHttpsResourceIsEmpty",
+      "mode": "mixed-content",
+      "url": "https://example.com/",
+      "html": "",
+      "alerts": 0,
+      "references": 0
+    },
+    {
+      "source": "MixedContentScanRuleUnitTest.java",
+      "case": "shouldNotRaiseAlertIfHttpsResourceContainsMixedContentInUnknownAttribute",
+      "mode": "mixed-content",
+      "url": "https://example.com/",
+      "html": "<tag unknown=\"http://example.com/file\" />",
+      "alerts": 0,
+      "references": 0
+    },
+    {
+      "source": "MixedContentScanRuleUnitTest.java",
+      "case": "shouldRaiseMediumAlertIfHttpsResourceContainsMixedContentInScriptTag",
+      "mode": "mixed-content",
+      "url": "https://example.com/",
+      "html": "<script src=\"http://example.com/script.js\"></script>",
+      "alerts": 1,
+      "references": 1
+    },
+    {
+      "source": "MixedContentScanRuleUnitTest.java",
+      "case": "shouldRaiseOneAlertForMultipleMixedContent",
+      "mode": "mixed-content",
+      "url": "https://example.com/",
+      "html": "<script src=\"http://example.com/script.js\"></script>\n<img src=\"http://example.com/image.png\" />",
+      "alerts": 1,
+      "references": 2
+    }
+  ],
+  "excluded": [
+    {
+      "source": "ContentTypeMissingScanRuleUnitTest.java",
+      "cases": [
+        "shouldNotAlertIfResponseBodyIsEmpty"
+      ],
+      "reason": "The header classifier has no response body; authorized completed-document scope only."
+    },
+    {
+      "source": "MixedContentScanRuleUnitTest.java",
+      "cases": [
+        "shouldNotRaiseAlertIfHttpResource",
+        "shouldNotRaiseAlertForNonHtmlContent",
+        "shouldRaiseLowAlertIfHttpsResourceContainsMixedContentInKnownAttributes",
+        "shouldNotRaiseAlertIfHttpsResourceContainsMixedContentInActionAndFormActionAttributesWhenInHighAlertThreshold"
+      ],
+      "reason": "HTTP/non-HTML responses, arbitrary tag attributes, form actions and alert thresholds are outside the selected explicit HTTPS DOM resource rules."
+    },
+    {
+      "source": "both Java files",
+      "cases": [
+        "alert tags and example alerts"
+      ],
+      "reason": "ZAP metadata is not part of the adapted engine."
+    }
+  ]
+}

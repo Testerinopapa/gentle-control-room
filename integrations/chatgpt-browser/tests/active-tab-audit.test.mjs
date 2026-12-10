@@ -371,3 +371,70 @@ for(const fixture of JSON.parse(readFileSync(new URL("./upstream/csp-evaluator-c
   assert.equal(result.checks.some(c=>c.rule===fixture.rule),fixture.count>0);
  });
 }
+
+
+// Retire.js fixtures: exact upstream synthetic database for range expectations;
+// actual bundled database for hash and version recognition. No external requests.
+const retireUpstream=JSON.parse(readFileSync(new URL("./upstream/retire-cases.json",import.meta.url),"utf8"));
+const retireTestRepo=JSON.parse(readFileSync(new URL("./upstream/retire-test-repository.json",import.meta.url),"utf8"));
+for(const fixture of retireUpstream.cases){
+ test("Retire.js upstream: "+fixture.case+" / "+fixture.input,()=>{
+  const url="https://example.com/";
+  const dom=new JSDOM('<html><head><title>Fixture</title></head><body>A public fixture with enough content to pass the minimum content check for this audit.</body></html>',{url});
+  try{
+   const document=dom.window.document;
+   Object.defineProperty(document,"readyState",{value:"complete"});
+   Object.defineProperty(document.body,"innerText",{value:document.body.textContent});
+   const resource=fixture.mode==="uri"?fixture.input:new URL(fixture.input,url).href;
+   const ctx=vm.createContext({URL,document,location:dom.window.location,window:dom.window,performance:{getEntriesByType:()=>[{initiatorType:"script",name:resource}]}});
+   for(const file of ["retire.js","retire-repository.js"])vm.runInContext(readFileSync(new URL("../extension/vendor/"+file,import.meta.url),"utf8"),ctx);
+   vm.runInContext(source,ctx);
+   if(fixture.database==="synthetic")ctx.GcrRetireRepository=retireTestRepo;
+   const engine=ctx.GcrRetire,catalog=ctx.GcrRetireRepository;
+   const recognized=fixture.mode==="uri"?engine.scanUri(fixture.input,catalog):engine.scanFileName(fixture.input,catalog,fixture.database==="bundled");
+   const result=ctx.runActiveRetire(url);
+   assert.equal(result.status,"completed");
+   assert.equal(result.scannedScriptUrls,1);
+   assert.equal(result.failedScriptUrls,0);
+   if(fixture.database==="synthetic"){
+    assert.equal(recognized.some(r=>r.vulnerabilities?.length>0),fixture.vulnerable);
+    assert.equal(result.matches.length>0,fixture.vulnerable);
+   }else{
+    assert.deepEqual(Array.from(recognized,r=>r.component+"@"+r.version),fixture.versions);
+    // The upstream recognition test does not assert advisory presence.
+    // Compare the wrapper against the recognized vulnerable components, not
+    // against the mere presence of a version or a fabricated CVE expectation.
+    if(fixture.versions.length===0)assert.equal(result.matches.length,0);
+    else for(const match of recognized.filter(r=>r.vulnerabilities?.length>0)){
+     assert.ok(result.matches.some(r=>r.component===match.component&&r.version===match.version));
+    }
+   }
+   assert.ok(!JSON.stringify(result).includes(resource));
+  }finally{dom.window.close();}
+ });
+}
+for(const fixture of JSON.parse(readFileSync(new URL("./upstream/zap-cases.json",import.meta.url),"utf8")).cases){
+ test("ZAP upstream: "+fixture.case,()=>{
+  if(fixture.mode==="content-type"){
+   const ctx=vm.createContext({});
+   vm.runInContext(readFileSync(new URL("../extension/zap-passive.js",import.meta.url),"utf8"),ctx);
+   const result=ctx.reviewZapContentType(fixture.headers);
+   assert.equal(result.status,fixture.alerts?"review":"observed");
+   assert.equal(result.checks.length,fixture.alerts);
+   if(fixture.alerts)assert.equal(result.checks[0].rule,"zap:content-type");
+  }else{
+   const dom=new JSDOM(fixture.html,{url:fixture.url,runScripts:"outside-only"});
+   try{
+    const ctx=dom.getInternalVMContext();
+    vm.runInContext(readFileSync(new URL("../extension/zap-passive.js",import.meta.url),"utf8"),ctx);
+    Object.defineProperty(dom.window.document,"readyState",{value:"complete"});
+    const result=ctx.reviewZapMixedContent(fixture.url);
+    assert.equal(result.status,"completed");
+    assert.equal(result.httpReferences,fixture.references);
+    assert.equal(result.checks.length,fixture.alerts);
+    if(fixture.alerts)assert.equal(result.checks[0].rule,"zap:mixed-content");
+    assert.ok(!JSON.stringify(result).includes("http://example.com/"));
+   }finally{dom.window.close();}
+  }
+ });
+}
