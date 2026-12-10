@@ -2041,7 +2041,8 @@ test("website audit appears on eligible public pages, not ChatGPT",async()=>{
  vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();
  assert.equal(doc.getElementById("active-audit-section").hidden,false);
- assert.equal(doc.getElementById("active-audit-preview").hidden,true);
+ assert.equal(doc.getElementById("active-audit-preview"),null);
+ assert.equal(doc.getElementById("active-audit-send"),null);
  assert.equal(doc.getElementById("prepare-codex").disabled,true);
  }finally{dom.window.close();}
 });
@@ -2797,4 +2798,34 @@ test("standalone sidebar renders saved audit without a dashboard",async()=>{
  assert.equal(doc.getElementById("audit-report-controls").hidden,false);
  assert.match(doc.getElementById("audit-report").textContent,/Saved structural findings/);
  }finally{dom.window.close();}
+});
+
+test("one trusted audit click captures and approves the same snapshot; failures stop submission",async()=>{
+ for(const scenario of ["success","denied","capture-failed","tab-changed","untrusted"]){
+  const dom=new JSDOM(markup),doc=dom.window.document,messages=[];
+  let url="https://example.com/";
+  try{
+   const ctx=vm.createContext({URL,document:doc,setInterval(){},chrome:{permissions:{request:async()=>scenario!=="denied"},tabs:{query:async()=>[{id:9,url}],onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
+    if(m.type==="activeAuditPreview"){
+     messages.push(JSON.parse(JSON.stringify(m)));
+     if(scenario==="tab-changed")url="https://example.com/other";
+     return scenario==="capture-failed"?{ok:false,error:"Capture failed."}:{ok:true,id:"single-use-snapshot"};
+    }
+    if(m.type==="activeAuditAnalyze"){messages.push(JSON.parse(JSON.stringify(m)));return {ok:true,reports:[]};}
+    if(m.type==="activeAuditReadHistory")return {ok:true,reports:[]};
+    return {ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."};
+   }}}});
+   vm.runInContext(panelSource,ctx);await tick();
+   assert.equal(doc.getElementById("active-audit-capture").disabled,false);
+   assert.equal(doc.getElementById("active-audit-send"),null);
+   await ctx.auditCurrentPage({isTrusted:scenario!=="untrusted"});
+   if(scenario==="success"){
+    assert.equal(messages.length,2);
+    assert.deepEqual(messages[1],{type:"activeAuditAnalyze",id:"single-use-snapshot",approved:true});
+    assert.match(doc.getElementById("active-audit-status").textContent,/Audit complete/);
+   }else{
+    assert.ok(!messages.some(m=>m.type==="activeAuditAnalyze"));
+   }
+  }finally{dom.window.close();}
+ }
 });

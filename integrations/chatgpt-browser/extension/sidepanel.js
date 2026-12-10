@@ -85,12 +85,10 @@ fixButton?.addEventListener("click",async()=>{
  finally{fixButton.disabled=false;}
 });
 
-const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status"),auditPreviewNode=document.getElementById("active-audit-preview"),auditEvidence=document.getElementById("active-audit-evidence"),auditSend=document.getElementById("active-audit-send"),auditCancel=document.getElementById("active-audit-cancel");
-let auditId=null;
-function clearActivePreview(){auditId=null;auditPreviewNode.hidden=true;auditEvidence.textContent="";}
-captureButton?.addEventListener("click",async event=>{
-  if(!event.isTrusted)return;
-  clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Running security checks (one normal page reload for headers)…";
+const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status");
+async function auditCurrentPage(event){
+  if(!event.isTrusted||captureButton.dataset.auditRunning==="true"||captureButton.disabled)return;
+  captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Running security checks (one normal page reload for headers)…";
   try{
     const selected=displayedAuditTab;
     if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
@@ -100,21 +98,24 @@ captureButton?.addEventListener("click",async event=>{
     const granted=await requestAuditSiteAccess(origin);
     if(!granted)throw Error("Site access was not granted. Nothing was collected.");
     const tab=await activeTab();
-    if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin)
-      throw Error("The active page does not match the approved site, or Edge still withholds access. No evidence collected.");
-    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url,scope:"security",reloadForHeaders:true});if(!r?.ok)throw Error(r?.error||"Capture failed.");
-    auditId=r.id;auditEvidence.textContent=JSON.stringify(r.evidence,null,2);auditPreviewNode.hidden=false;auditStatus.textContent="Review captured checks. Codex receives numeric metrics, rule IDs, severity, review status and affected-node counts; no page text or element paths.";
-  }catch(e){auditStatus.textContent=e.message;}
+    if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin||(selected.url&&tab.url!==selected.url))
+      throw Error("The active page does not match the approved page, or Edge still withholds access. No evidence collected.");
+    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url,scope:"security",reloadForHeaders:true});
+    if(!r?.ok||typeof r.id!=="string")throw Error(r?.error||"Capture failed.");
+    // This same trusted click authorizes the single-use capture. The worker
+    // still validates sender, freshness, tab, URL and explicit approval.
+    const current=await activeTab();
+    if(current?.id!==tab.id||current.url!==tab.url){
+      throw Error("The approved page changed. Audit stopped.");
+    }
+    auditStatus.textContent="Preparing report and optional Codex summary…";
+    const result=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id:r.id,approved:true});
+    if(!result?.ok)throw Error(result?.error||"Analysis failed.");
+    showAuditReports(result.reports||[],true);auditStatus.textContent="Audit complete. Report saved below.";
+  }catch(e){auditStatus.textContent=e.message||"Audit failed.";}
   finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
-});
-auditCancel?.addEventListener("click",()=>{clearActivePreview();void chrome.runtime.sendMessage({type:"activeAuditCancel"});auditStatus.textContent="Cancelled. No evidence sent.";});
-auditSend?.addEventListener("click",async event=>{
-  if(!event.isTrusted||!auditId)return;
-  const id=auditId;clearActivePreview();captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Preparing report and optional Codex summary…";
-  try{const r=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id,approved:true});if(!r?.ok)throw Error(r?.error||"Analysis failed.");auditStatus.textContent="Audit complete. Report saved below.";showAuditReports(r.reports||[],true);}
-  catch(e){auditStatus.textContent=e.message;}
-  finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
-});
+}
+captureButton?.addEventListener("click",auditCurrentPage);
 
 function addAuditText(parent,tag,value){
   const node=document.createElement(tag);node.textContent=String(value??"");parent.appendChild(node);return node;
