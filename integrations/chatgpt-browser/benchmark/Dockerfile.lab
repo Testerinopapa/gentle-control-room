@@ -3,7 +3,9 @@
 FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /benchmark
 COPY . .
-RUN mvn -B -DskipTests package && test -s target/benchmark.war
+# This is a pinned detached checkout, not an upstream formatting job.
+# Spotless ratchets against origin/master and would rewrite source during package.
+RUN mvn -B -Dspotless.skip=true -DskipTests package && test -s target/benchmark.war
 
 FROM tomcat:9.0-jdk17-temurin
 RUN rm -rf /usr/local/tomcat/webapps/*
