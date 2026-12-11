@@ -1,7 +1,7 @@
 "use strict";
 
 // Load deterministic evidence analysis locally in this classic MV3 worker.
-importScripts("active-tab-audit.js", "vendor/csp-evaluator.js", "csp-policy-review.js", "zap-passive.js", "security-headers.js", "analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js");
+importScripts("active-tab-audit.js", "vendor/csp-evaluator.js", "csp-policy-review.js", "zap-passive.js", "security-headers.js", "analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js", "project-loop.js");
 
 // Standalone Edge extension. No native host, Windows process, remote analysis
 // provider, or privileged filesystem access is required.
@@ -1370,6 +1370,9 @@ async function runWebsiteAudit(message,sender){
   finally{if(analysisRunning===job)analysisRunning=null;}
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if(["projectLoopStart","projectLoopStop","projectLoopRead"].includes(message?.type)){
+    handleProjectLoop(message,sender).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"Auto Run failed.").slice(0,300)}));return true;
+  }
   if(["activeAuditPreview","activeAuditAnalyze","activeAuditCancel","activeAuditReadHistory"].includes(message?.type)){
     handleActiveTabAudit(message,sender).then(respond).catch(()=>respond({ok:false,error:"Active tab audit failed."}));return true;
   }

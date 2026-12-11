@@ -251,3 +251,32 @@ document.getElementById("audit-download")?.addEventListener("click",event=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
   const a=document.createElement("a");a.href=url;a.download="website-audit-"+report.id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
+
+const loopButton=document.getElementById("project-loop-button"),loopStatus=document.getElementById("project-loop-status");
+let loopState=null,loopRequest=false,loopReadBusy=false;
+function renderProjectLoop(state){
+ loopState=state;
+ const active=state&&["ready","submitting","waiting"].includes(state.phase);
+ loopButton.textContent=active?"Stop Auto Run":"Start Auto Run";
+ loopButton.disabled=loopRequest;
+ loopStatus.textContent=state?state.message+" · "+state.steps+" continued steps":"Continue the open project until it is done, blocked or needs human testing.";
+}
+async function refreshProjectLoop(){
+ if(!loopButton||loopRequest||loopReadBusy)return;
+ loopReadBusy=true;
+ try{const r=await chrome.runtime.sendMessage({type:"projectLoopRead"});if(!loopRequest&&r?.ok)renderProjectLoop(r.state);}
+ catch{}finally{loopReadBusy=false;}
+}
+loopButton?.addEventListener("click",async event=>{
+ if(!event.isTrusted||loopRequest)return;
+ loopRequest=true;loopButton.disabled=true;
+ try{
+  const active=loopState&&["ready","submitting","waiting"].includes(loopState.phase);
+  const tab=active?null:await activeTab();
+  const r=await chrome.runtime.sendMessage(active?{type:"projectLoopStop"}:{type:"projectLoopStart",tabId:tab?.id});
+  if(!r?.ok)throw Error(r?.error||"Auto Run could not start.");
+  renderProjectLoop(r.state);
+ }catch(e){loopStatus.textContent=e.message;}
+ finally{loopRequest=false;loopButton.disabled=false;}
+});
+if(loopButton){void refreshProjectLoop();setInterval(()=>void refreshProjectLoop(),5000);}

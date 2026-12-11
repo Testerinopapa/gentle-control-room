@@ -45,6 +45,7 @@ jobs:
           node --check integrations/chatgpt-browser/extension/background.js
           node --check integrations/chatgpt-browser/extension/content.js
           node --check integrations/chatgpt-browser/extension/sidepanel.js
+          node --check integrations/chatgpt-browser/extension/project-loop.js
           node --check integrations/chatgpt-browser/extension/codex-report.js
           node --check integrations/chatgpt-browser/extension/auto-analyze.js
           node --check integrations/chatgpt-browser/extension/repository-review.js
@@ -69,6 +70,8 @@ jobs:
         run: node --test integrations/chatgpt-browser/tests/stage2-live-github.test.mjs
       - name: Browser extension tests
         run: node --test integrations/chatgpt-browser/tests/extension.test.mjs
+      - name: Project Auto Run regressions
+        run: node --test integrations/chatgpt-browser/tests/project-loop.test.mjs
       - name: Codex evidence review tests
         run: node --test integrations/chatgpt-browser/tests/codex-evidence.test.mjs
       - name: Code edit review evidence tests
