@@ -67,3 +67,13 @@ test("pauses when the user intervenes or an approval control appears",async()=>{
  h.seed();h.setSnapshot({approval:true});await h.run.projectLoopTick();
  assert.equal(h.get().phase,"paused");assert.equal(h.sent.length,0);
 });
+
+test("continuation prompt requests plain English without weakening verification or the status protocol",()=>{
+ const h=harness(),token="00000000-0000-0000-0000-000000000001";
+ const prompt=h.run.projectLoopPrompt(token);
+ assert.match(prompt,/nontechnical project owner/);
+ assert.match(prompt,/Omit code snippets, file paths, commit IDs/);
+ assert.match(prompt,/run available automated checks/);
+ assert.match(prompt,/Keep all technical work and checks intact/);
+ assert.match(prompt,new RegExp("GCR_LOOP "+token+" STATUS"));
+});
