@@ -6,6 +6,9 @@ COPY . .
 # This is a pinned detached checkout, not an upstream formatting job.
 # Spotless ratchets against origin/master and would rewrite source during package.
 RUN mvn -B -Dspotless.skip=true -DskipTests package && test -s target/benchmark.war
+# Use the exact HSQLDB dependency packaged by the upstream application.
+RUN mkdir /tmp/benchmark-war && cd /tmp/benchmark-war && jar xf /benchmark/target/benchmark.war && \
+    set -- WEB-INF/lib/hsqldb-*.jar && test "$#" -eq 1 && test -f "$1" && cp "$1" /tmp/benchmark-hsqldb.jar
 
 FROM tomcat:9.0-jdk17-temurin
 RUN rm -rf /usr/local/tomcat/webapps/*
@@ -16,5 +19,11 @@ COPY --from=build /benchmark/src/config/remote/context.xml /usr/local/tomcat/con
 RUN keytool -genkeypair -alias tomcat -keyalg RSA -keysize 2048 -validity 7 -storetype PKCS12 -keystore /usr/local/tomcat/conf/benchmark-lab.p12 -storepass changeit -keypass changeit -dname CN=benchmark -ext SAN=dns:benchmark && \
     sed -i 's|keystoreFile="../../.keystore"|keystoreFile="/usr/local/tomcat/conf/benchmark-lab.p12" keystoreType="PKCS12"|' /usr/local/tomcat/conf/server.xml && \
     grep -q 'benchmark-lab.p12' /usr/local/tomcat/conf/server.xml
+COPY --from=build /tmp/benchmark-hsqldb.jar /opt/benchmark-hsqldb.jar
+RUN mkdir -p /opt/benchmark-db
+# Upstream deploy profile starts org.hsqldb.Server before Tomcat. Keep the
+# database private to the app container and wait for it to listen.
+COPY --from=build /benchmark/src/config/build.xml /opt/upstream-build.xml
 EXPOSE 8443
-CMD ["catalina.sh","run"]
+CMD ["bash","-ec","java -cp /opt/benchmark-hsqldb.jar org.hsqldb.Server --address 127.0.0.1 --database.0 file:/opt/benchmark-db/benchmark.db --dbname.0 benchmarkDataBase & db=$!; for i in {1..60}; do kill -0 \"$db\"; if (echo >/dev/tcp/127.0.0.1/9001) 2>/dev/null; then exec catalina.sh run; fi; sleep 1; done; echo 'Benchmark database did not start' >&2; exit 1"]
+
