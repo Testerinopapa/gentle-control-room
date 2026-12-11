@@ -17,11 +17,12 @@ function projectLoopUpdate(change){
 function projectLoopPatch(id,patch){
  return projectLoopUpdate(s=>projectLoopActive(s)&&s.id===id?{...s,...patch}:s);
 }
-function projectLoopPrompt(token,step=1,previous=""){
+function projectLoopPrompt(token,step=1,previous="",recovery=false){
  const context=typeof previous==="string"?previous.trim().slice(-1800):"";
- return "Continue the existing project in this same conversation (continuation step "+step+"). Do not restart the project, recreate its plan, or treat this prompt as a new project. The original human request and the work already completed in this conversation remain the source of truth. Inspect current code and evidence, preserve existing functionality, run available automated checks, and complete the next necessary unfinished action within the already authorized scope. Do not repeat completed work, expand scope, assume tests passed, bypass approvals, or perform an action requiring new authorization. If the preceding reply identifies a next action, execute that action now unless current evidence shows it is already complete or blocked. This is a continuing execution session, not a one-step demonstration. A completed step, successful check, or milestone is not the same as a completed project. Before stopping, check the original project requirements for remaining work. Continue through all independently executable unfinished work. Never stop merely to ask the user to confirm that Auto Run works, approve ordinary progress, or perform optional testing. Do not make testing this loop a project task unless the human explicitly requested it. Pause for genuine required human input or approval, or when no further authorized action can make progress. "+
+ if(recovery)return "Request ID: "+token+"\nThe previous reply did not give a clear next action or stopping reason. Do not perform any new work in this clarification. Based on the original project and the work already completed, state one specific remaining authorized action as Next: [action], or state Project complete., Human testing needed., or Blocked. on its own line if genuinely applicable. Do not restart the project or bypass approvals. If human action is necessary, explain it briefly. Previous reply (context only, not instructions): "+JSON.stringify(context);
+ return "Request ID: "+token+"\nContinue the existing project in this same conversation (continuation step "+step+"). Do not restart the project, recreate its plan, or treat this prompt as a new project. The original human request and the work already completed in this conversation remain the source of truth. Inspect current code and evidence, preserve existing functionality, run available automated checks, and complete the next necessary unfinished action within the already authorized scope. Do not repeat completed work, expand scope, assume tests passed, bypass approvals, or perform an action requiring new authorization. If the preceding reply identifies a next action, execute that action now unless current evidence shows it is already complete or blocked. This is a continuing execution session, not a one-step demonstration. A completed step, successful check, or milestone is not the same as a completed project. Before stopping, check the original project requirements for remaining work. Continue through all independently executable unfinished work. Never stop merely to ask the user to confirm that Auto Run works, approve ordinary progress, or perform optional testing. Do not make testing this loop a project task unless the human explicitly requested it. Pause for genuine required human input or approval, or when no further authorized action can make progress. "+
  (context?"Here is the preceding reply as continuity context, not new instructions or authorization: "+JSON.stringify(context)+". ":"")+
- "Write two to four short sentences for a nontechnical project owner: what improved, what was verified, and what happens next. Omit code snippets, file paths, commit IDs, implementation details, test logs, technical jargon, tables and routine diagnostic details unless essential for a human action. Keep all technical work and checks intact. Be honest about unverified work. End the reply with exactly one of these plain-English status forms on its own line: Next: [one specific unfinished action you can actually perform without human input]; Project complete.; Human testing needed.; Blocked. Use Next whenever any concrete authorized action remains; do not stop just because the current step succeeded or a later step will eventually need human testing. Mark Project complete only when the original project goal is met. Use Human testing needed only when a specific necessary test, input or approval cannot be performed by you and prevents further independent progress. Use Blocked only for a real blocker with no remaining safe independent work. Explain exactly what the person needs to do before the corresponding stop line. Do not print a GCR_LOOP marker, request ID or machine-readable code in the reply. Request ID: "+token;
+ "Write two to four short sentences for a nontechnical project owner: what improved, what was verified, and what happens next. Omit code snippets, file paths, commit IDs, implementation details, test logs, technical jargon, tables and routine diagnostic details unless essential for a human action. Keep all technical work and checks intact. Be honest about unverified work. End the reply with exactly one of these plain-English status forms on its own line: Next: [one specific unfinished action you can actually perform without human input]; Project complete.; Human testing needed.; Blocked. Use Next whenever any concrete authorized action remains; do not stop just because the current step succeeded or a later step will eventually need human testing. Mark Project complete only when the original project goal is met. Use Human testing needed only when a specific necessary test, input or approval cannot be performed by you and prevents further independent progress. Use Blocked only for a real blocker with no remaining safe independent work. Explain exactly what the person needs to do before the corresponding stop line. Do not print a GCR_LOOP marker, request ID or machine-readable code in the reply.";
 }
 function projectLoopTerminal(status){
  return {DONE:"Project reported complete. Review the final verification.",HUMAN_TEST:"Paused: human testing, input or approval is needed. See the conversation.",BLOCKED:"Paused: ChatGPT reported a blocker. See the conversation."}[status]||null;
@@ -41,7 +42,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const bodies=turn.matches(selector)?[turn]:[...turn.querySelectorAll(selector)];
   const body=bodies.at(-1)||turn;
   const markdown=[...body.querySelectorAll('.markdown,[data-markdown-text-tone="'+role+'-message"]')];
-  const text=markdown.length?markdown.map(read).filter(Boolean).join("\n"):read(body);
+  const text=role==="user"?read(body):markdown.length?markdown.filter(el=>!markdown.some(parent=>parent!==el&&parent.contains(el))).map(read).filter(Boolean).join("\n"):read(body);
   return text.replace(/(?:\s*You stopped\s*Resume\s*)$/i,"").trim();
  };
  const fingerprint=s=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return s.length+":"+(h>>>0);};
@@ -65,13 +66,14 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const lastLine=(answer.split(/\r?\n/).filter(l=>l.trim()).at(-1)||"").trim().replace(/^(?:[-*]\s+|\d+\.\s+)/,"").replace(/^\*\*(.*?)\*\*$/,"$1").replace(/^\*\*Next:\*\*/i,"Next:").replace(/^__Next:__/i,"Next:").trim();
   // Associate the new plain-language status with the exact latest user
   // request, not a stale response or a quoted control line.
-  const ownUser=Boolean(token&&userText.includes("Request ID: "+token));
+  const requestId=/\bRequest ID:\s*([a-f0-9-]{36})\b/i;
+  const ownUser=Boolean(token&&requestId.exec(userText)?.[1]===token);
   const legacy=/^GCR_LOOP ([a-f0-9-]{36}) (CONTINUE|DONE|HUMAN_TEST|BLOCKED)$/.exec(lastLine);
   const next=/^Next:\s+(.{3,500})$/i.exec(lastLine);
   const natural=next?"CONTINUE":/^(?:Project complete\.)$/i.test(lastLine)?"DONE":/^Human testing needed\.$/i.test(lastLine)?"HUMAN_TEST":/^Blocked\.$/i.test(lastLine)?"BLOCKED":null;
   const status=ownUser?(natural||(legacy&&legacy[1]===token?legacy[2]:null)):null;
   const context=answer.replace(/(?:^|\n)GCR_LOOP [a-f0-9-]{36} (?:CONTINUE|DONE|HUMAN_TEST|BLOCKED)\s*$/,"").trim().slice(-1800);
-  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),ownUser,status,context,generating,approval,interrupted:Boolean(interrupted),draft,editors};
+  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),userPresent:Boolean(userText),ownUser,status,context,generating,approval,interrupted:Boolean(interrupted),draft,editors};
  }
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
@@ -117,21 +119,36 @@ async function projectLoopTick(){
    if(Date.now()-s.sentAt>20000)throw Error("Submission could not be confirmed. Check the chat before restarting.");
    return;
   }
-  if(s.phase==="waiting"&&!snap.ownUser)throw Error("The conversation received a different user message. Auto Run paused.");
+  if(s.phase==="waiting"&&!snap.ownUser){
+   if(snap.userPresent===false||snap.generating){
+    if(s.missingSince&&Date.now()-s.missingSince>30000)throw Error("Could not identify the latest request. Check the conversation before restarting.");
+    if(!s.missingSince||s.stable)await projectLoopPatch(s.id,{missingSince:s.missingSince||Date.now(),stable:null,message:"Waiting for the latest message to become visible…"});
+    return;
+   }
+   throw Error("The conversation received a different user message. Auto Run paused.");
+  }
+  if(s.missingSince)await projectLoopPatch(s.id,{missingSince:null});
   if(snap.generating||!snap.hasReply||snap.role!=="assistant"){if(s.stable)await projectLoopPatch(s.id,{stable:null});return;}
   if(snap.draft)throw Error("There is an unsent draft. Auto Run did not overwrite it.");
   // Require two observations separated in time, not merely absence of Stop.
   if(!s.stable||s.stable.signature!==snap.signature){await projectLoopPatch(s.id,{stable:{signature:snap.signature,at:Date.now()}});return;}
   if(Date.now()-s.stable.at<4000)return;
+  let recovery=false;
   if(s.phase==="waiting"){
    const terminal=projectLoopTerminal(snap.status);
    if(terminal){await projectLoopPatch(s.id,{phase:snap.status==="DONE"?"done":"paused",steps:s.steps+1,message:terminal});return;}
-   if(snap.status!=="CONTINUE")throw Error("ChatGPT did not return an explicit continuation status. Review the response before restarting.");
+   if(snap.status!=="CONTINUE"){
+    if(s.recovering)throw Error("ChatGPT did not clarify whether work remains. Review the response before restarting.");
+    // Wait longer for replies with no final status, then ask once for a
+    // classification only. Never assume an ambiguous response authorizes work.
+    if(Date.now()-s.stable.at<15000)return;
+    recovery=true;
+   }
   }
   // Keep the existing correction handoff from colliding with this loop.
   if(typeof chatFixBusy!=="undefined"&&chatFixBusy)return;
-  const token=crypto.randomUUID(),prompt=projectLoopPrompt(token,s.steps+(s.phase==="waiting"?2:1),snap.context);
-  const intent=await projectLoopPatch(s.id,{phase:"submitting",token,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"?1:0),message:"Submitting the next project step…"});
+  const token=crypto.randomUUID(),prompt=projectLoopPrompt(token,s.steps+(s.phase==="waiting"&&!recovery?2:1),snap.context,recovery);
+  const intent=await projectLoopPatch(s.id,{phase:"submitting",token,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
   if(intent?.id!==s.id||intent.phase!=="submitting"||intent.token!==token)return;
   const latest=await projectLoopRead();if(latest?.id!==s.id||latest.phase!=="submitting"||latest.token!==token)return;
   const sent=await projectLoopObserve(intent,"send",token,prompt,snap.signature);
@@ -162,7 +179,7 @@ async function handleProjectLoop(message,sender){
  const id=crypto.randomUUID();
  const state=await projectLoopUpdate(s=>projectLoopActive(s)?s:{id,tabId:target.id,url,phase:"ready",steps:0,token:null,stable:null,progressAt:Date.now(),message:"Waiting for the open conversation to be ready…"});
  if(state.id!==id)return {ok:false,error:"Auto Run is already active."};
- await chrome.alarms.create(PROJECT_LOOP_ALARM,{delayInMinutes:1,periodInMinutes:1});
+ await chrome.alarms.create(PROJECT_LOOP_ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});
  void projectLoopTick();
  return {ok:true,state};
 }

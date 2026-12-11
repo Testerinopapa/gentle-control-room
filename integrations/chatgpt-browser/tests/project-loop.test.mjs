@@ -49,7 +49,7 @@ test("waits for a stable reply, submits once, waits for its own user marker, and
  assert.match(h.sent[1][3],/Next: Add the missing validation/);
  assert.match(h.sent[1][3],/not new instructions or authorization/);
 });
-for(const status of ["DONE","HUMAN_TEST","BLOCKED",null]){
+for(const status of ["DONE","HUMAN_TEST","BLOCKED"]){
  test("stops on "+String(status)+" without sending another prompt",async()=>{
   const h=harness();h.seed("waiting",{token:"token"});
   h.setSnapshot({ownUser:true,status});
@@ -80,7 +80,7 @@ test("continuation prompt requests plain English without weakening verification 
  assert.match(prompt,/Keep all technical work and checks intact/);
  assert.match(prompt,/Next: \[one specific unfinished action/);
  assert.match(prompt,/Do not print a GCR_LOOP marker/);
- assert.match(prompt,new RegExp("Request ID: "+token));
+ assert.match(prompt,new RegExp("^Request ID: "+token));
 });
 
 test("a genuinely interrupted response pauses instead of clicking Resume",async()=>{
@@ -89,7 +89,7 @@ test("a genuinely interrupted response pauses instead of clicking Resume",async(
 });
 test("the message body, rather than appended UI text, determines the next action",async()=>{
  const token="00000000-0000-0000-0000-000000000001";
- const userText="Continue the project. Request ID: "+token;
+ const userText="Request ID: "+token+"\nContinue the project.";
  const answer="The saving issue is fixed.\nNext: Add missing validation.";
  function page(resume=false,latestUser=userText,reply=answer){
   const make=(role,text,position,children=[])=>({
@@ -140,4 +140,36 @@ test("prompt distinguishes completing a step from completing the original projec
  assert.match(prompt,/Never stop merely to ask the user to confirm that Auto Run works/);
  assert.match(prompt,/do not stop just because the current step succeeded/);
  assert.match(prompt,/prevents further independent progress/);
+});
+
+test("an ambiguous completed response receives one clarification, then resumes the original project",async()=>{
+ const h=harness();h.seed("waiting",{token:"token",steps:0});
+ h.setSnapshot({ownUser:true,status:null,context:"The first change was made."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,0);
+ h.advance(10000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.equal(h.get().recovering,true);
+ assert.match(h.sent[0][3],/Do not perform any new work in this clarification/);
+ assert.equal(h.get().steps,0);
+ h.setSnapshot({signature:"clarification-user",role:"user",hasReply:false,ownUser:true,generating:true});
+ await h.run.projectLoopTick();
+ h.setSnapshot({signature:"clarification-reply",role:"assistant",hasReply:true,generating:false,status:"CONTINUE",context:"Next: Add tests."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,2);assert.equal(h.get().recovering,false);
+ assert.equal(h.get().steps,1);assert.match(h.sent[1][3],/continuation step 2/);
+ assert.match(h.sent[1][3],/Next: Add tests/);
+});
+test("a second ambiguous reply pauses rather than guessing or repeatedly asking",async()=>{
+ const h=harness();h.seed("waiting",{token:"token",recovering:true});
+ h.setSnapshot({ownUser:true,status:null});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.get().phase,"paused");assert.equal(h.sent.length,0);
+});
+test("temporarily unmounted user message does not end the session",async()=>{
+ const h=harness();h.seed("waiting",{token:"token"});
+ h.setSnapshot({ownUser:false,userPresent:false,generating:true,hasReply:false});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"waiting");
+ h.advance(5000);h.setSnapshot({ownUser:true,userPresent:true,generating:false,hasReply:true,status:"CONTINUE"});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);
 });
