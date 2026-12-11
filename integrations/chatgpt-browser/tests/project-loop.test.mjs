@@ -8,11 +8,15 @@ function harness(){
  let serial=0;
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
- let archive=[{raw:JSON.stringify(report)}];
+ let archive=[{raw:JSON.stringify(report)}],historyKeys=[ref],liveKeys=[],analyses=0;
+ let analyzedReport=report;
  const sent=[];
  const ctx=vm.createContext({
   Date:{now:()=>time},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
-  chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:[ref]}],autoDigest:async()=>"history",
+  chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:historyKeys}],autoDigest:async()=>"history",
+  probeAutoTab:async()=>({ok:true,keys:liveKeys}),passiveCommitKeys:s=>s.keys,analysisRunning:null,fixBusy:false,
+  ensureAutoTab:async()=>({token:"analysis-token"}),rememberAuto:async(_s,p)=>({seen:p.seen}),autoPatchState:async()=>{},
+  runBackgroundAnalysis:async()=>{analyses++;const raw=JSON.stringify(analyzedReport);archive=[{raw},...archive];return {ok:true,raw,analyzed:[ref],observed:[ref]};},
   chrome:{storage:{local:{get:async()=>({})},session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
    tabs:{get:async id=>({id,url:"https://chatgpt.com/c/project"})},
    scripting:{executeScript:async ({args})=>{if(args[1]==="send"){sent.push(args);return [{result:{clicked:true}}];}return [{result:snapshot}];}},
@@ -20,9 +24,9 @@ function harness(){
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
  vm.runInContext(source,ctx);
- const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports})",ctx);
+ const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports,projectLoopProject,projectLoopPrepare})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+ return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
@@ -201,4 +205,22 @@ test("each subsequent prompt uses fresh analysis rather than repeating a stale f
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.match(h.sent[1][3],/Duplicate IDs are rejected/);
  assert.equal(h.sent[1][3].includes("Duplicate book IDs are accepted"),false);
+});
+
+test("missing conversation history reuses an archived report matched by a live commit reference",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([h.ref]);h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();
+ assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);assert.equal(h.analysisCount(),0);
+});
+test("Start Auto Run prepares a missing analysis automatically and continues the same project",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);
+ h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();
+ assert.equal(h.analysisCount(),1);assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+});
+test("no matching analysis never selects an unrelated latest report",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([{raw:JSON.stringify({...h.report,tasks:[],codeAssessment:{criteria:[]}})}]);
+ assert.equal(await h.run.projectLoopProject({id:7,url:"https://chatgpt.com/c/project"}),null);
 });

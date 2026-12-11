@@ -256,7 +256,7 @@ const loopButton=document.getElementById("project-loop-button"),loopStatus=docum
 let loopState=null,loopRequest=false,loopReadBusy=false;
 function renderProjectLoop(state){
  loopState=state;
- const active=state&&["ready","submitting","waiting"].includes(state.phase);
+ const active=state&&["preparing","ready","submitting","waiting"].includes(state.phase);
  loopButton.textContent=active?"Stop Auto Run":"Start Auto Run";
  loopButton.disabled=loopRequest;
  loopStatus.textContent=state?state.message+" · "+state.steps+" continued steps":"Continue the open project until it is done, blocked or needs human testing.";
@@ -271,7 +271,7 @@ loopButton?.addEventListener("click",async event=>{
  if(!event.isTrusted||loopRequest)return;
  loopRequest=true;loopButton.disabled=true;
  try{
-  const active=loopState&&["ready","submitting","waiting"].includes(loopState.phase);
+  const active=loopState&&["preparing","ready","submitting","waiting"].includes(loopState.phase);
   const tab=active?null:await activeTab();
   const r=await chrome.runtime.sendMessage(active?{type:"projectLoopStop"}:{type:"projectLoopStart",tabId:tab?.id});
   if(!r?.ok)throw Error(r?.error||"Auto Run could not start.");

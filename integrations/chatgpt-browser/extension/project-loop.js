@@ -4,7 +4,7 @@
 const PROJECT_LOOP_KEY="gcrProjectLoopV1",PROJECT_LOOP_ALARM="gcrProjectLoopV1";
 const PROJECT_LOOP_TIMEOUT=30*60*1000;
 let projectLoopBusy=false,projectLoopWrites=Promise.resolve();
-const projectLoopActive=s=>s&&["ready","submitting","waiting"].includes(s.phase);
+const projectLoopActive=s=>s&&["preparing","ready","submitting","waiting"].includes(s.phase);
 async function projectLoopRead(){return (await chrome.storage.session.get(PROJECT_LOOP_KEY))[PROJECT_LOOP_KEY]||null;}
 function projectLoopUpdate(change){
  const task=projectLoopWrites.then(async()=>{
@@ -28,11 +28,12 @@ function projectLoopRefs(item){return (Array.isArray(item?.evidence)?item.eviden
 function projectLoopReports(archive){
  return archive.flatMap(entry=>{try{const r=JSON.parse(entry.raw);return r.schema==="codeanalyzer.work-report.v1"?[r]:[];}catch{return [];}});
 }
-function projectLoopBind(reports,keys){
+function projectLoopBind(reports,keys,allowMissing=false){
  const seen=new Set(keys.map(k=>String(k).toLowerCase()));
  const projects=new Set();
  for(const r of reports)for(const item of [...(r.tasks||[]),...(r.findings||[]),...(r.codeAssessment?.criteria||[])])
   for(const ref of projectLoopRefs(item))if(seen.has(ref))projects.add(ref.split("@")[0]);
+ if(!projects.size&&allowMissing)return null;
  if(projects.size!==1)throw Error(projects.size?"This chat contains multiple analyzed projects. Open a conversation for one project.":"No saved analysis matches this conversation. Analyze coding activity first.");
  return [...projects][0];
 }
@@ -72,10 +73,48 @@ async function projectLoopArchive(){
 async function projectLoopProject(target){
  const url=autoChatUrl(target.url);
  if(!url)throw Error("Open the analyzed project conversation.");
- const records=await autoHistory(),historyId=await autoDigest(url);
+ const historyId=await autoDigest(url);
+ const records=await autoHistory();
  const keys=records.find(e=>e.id===historyId)?.seen||[];
- // A conversation's own analyzed commit history, not another tab's latest report.
- return projectLoopBind(await projectLoopArchive(),keys);
+ const reports=await projectLoopArchive();
+ // First use the durable conversation history. Older or imported reports
+ // may not have this association; use exact live commit references next.
+ const saved=projectLoopBind(reports,keys,true);
+ if(saved)return saved;
+ const snapshot=await probeAutoTab(target.id).catch(()=>null);
+ const live=snapshot?.ok?passiveCommitKeys(snapshot):[];
+ const project=projectLoopBind(reports,[...keys,...live],true);
+ if(project)return project;
+ return null;
+}
+async function projectLoopPrepare(s){
+ const target=await chrome.tabs.get(s.tabId);
+ if(chatFixUrl(target.url)!==s.url)throw Error("The project conversation was closed or changed.");
+ let project=await projectLoopProject(target);
+ if(!project){
+  if(analysisRunning||(typeof fixBusy!=="undefined"&&fixBusy)){
+   await projectLoopPatch(s.id,{message:"Waiting for the current analysis to finish…"});return;
+  }
+  if(s.analysisAttempted)throw Error("Automatic analysis could not associate a saved report with this conversation. Check its GitHub commit references.");
+  const intent=await projectLoopPatch(s.id,{analysisAttempted:true,message:"No matching report yet. Analyzing this project automatically…"});
+  if(intent?.id!==s.id||intent.phase!=="preparing")return;
+  const auto=await ensureAutoTab(target);
+  // The user-started loop authorizes this existing analysis workflow only
+  // for its pinned conversation. Silent delivery avoids switching tabs.
+  const latest=await projectLoopRead();
+  if(latest?.id!==s.id||latest.phase!=="preparing")return;
+  const result=await runBackgroundAnalysis(target.id,target.url,false,null,null,true);
+  if(!result?.ok)throw Error(result?.error||"Automatic project analysis failed.");
+  if(auto){
+   const saved=await rememberAuto(auto,{seen:[...result.analyzed,...result.observed],batch:null,attempts:0,retryAt:0});
+   await autoPatchState(target.id,auto.token,{seen:saved.seen,status:"Latest report saved.",candidate:null,batch:null,attempts:0,retryAt:0});
+  }
+  project=projectLoopBind(projectLoopReports([{raw:result.raw}]),result.analyzed);
+ }
+ const current=await chrome.tabs.get(s.tabId);
+ if(chatFixUrl(current.url)!==s.url)throw Error("The project conversation changed during analysis.");
+ projectLoopEvidence(await projectLoopArchive(),project);
+ await projectLoopPatch(s.id,{project,phase:"ready",stable:null,progressAt:Date.now(),message:"Continuing analyzed project: "+project+" · waiting for the conversation…"});
 }
 function projectLoopPrompt(token,step=1,previous="",recovery=false,analysis){
  if(!analysis?.repository)throw Error("No analyzed project selected.");
@@ -171,12 +210,16 @@ async function projectLoopTick(){
  let s;
  try{
   s=await projectLoopRead();if(!projectLoopActive(s))return;
-  if(!s.project)throw Error("Restart Auto Run from the analyzed project conversation.");
   const snap=await projectLoopObserve(s);
   if(snap.error)throw Error(snap.error);
   if(snap.interrupted&&!snap.generating){await projectLoopPatch(s.id,{phase:"paused",message:"ChatGPT was stopped. Resume the response manually, then start Auto Run again."});return;}
   if(snap.approval){await projectLoopPatch(s.id,{phase:"paused",message:"Human approval is required. Check the conversation."});return;}
   if(Date.now()-s.progressAt>PROJECT_LOOP_TIMEOUT)throw Error("No completed step within 30 minutes. Check the conversation before restarting.");
+  if(s.phase==="preparing"){
+   if(snap.generating||snap.draft||!snap.hasReply||snap.role!=="assistant")return;
+   await projectLoopPrepare(s);return;
+  }
+  if(!s.project)throw Error("Restart Auto Run from the analyzed project conversation.");
   if(s.phase==="submitting"){
    // The durable intent precedes the click. Never retry a lost receipt.
    if(snap.ownUser){await projectLoopPatch(s.id,{phase:"waiting",seenUser:true,stable:null,progressAt:Date.now(),message:"Waiting for ChatGPT to finish this step…"});return;}
@@ -241,9 +284,8 @@ async function handleProjectLoop(message,sender){
   target=chooseChatFixTarget(tabs,"");url=target.url;
  }
  if(projectLoopBusy||(typeof chatFixBusy!=="undefined"&&chatFixBusy))return {ok:false,error:"Previous operation is finishing. Try again."};
- const project=await projectLoopProject(target);
  const id=crypto.randomUUID();
- const state=await projectLoopUpdate(s=>projectLoopActive(s)?s:{id,tabId:target.id,url,project,phase:"ready",steps:0,token:null,stable:null,progressAt:Date.now(),message:"Continuing analyzed project: "+project+" · waiting for the conversation…"});
+ const state=await projectLoopUpdate(s=>projectLoopActive(s)?s:{id,tabId:target.id,url,project:null,phase:"preparing",steps:0,token:null,stable:null,progressAt:Date.now(),message:"Finding the analysis for this conversation…"});
  if(state.id!==id)return {ok:false,error:"Auto Run is already active."};
  await chrome.alarms.create(PROJECT_LOOP_ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});
  void projectLoopTick();

@@ -107,7 +107,7 @@ function requestNativeCodex(message,job,timeoutMs=195_000,onProgress=null){
     try{port.postMessage(message);}catch(e){finish(e);}
   });
 }
-async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null){
+async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic){
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null};
   analysisRunning=job;
@@ -141,7 +141,7 @@ async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapsh
     const formatted=formatActionableReport(result.output,payload);
     formatted.report=attachGitHubVerification(reconcileCodeChangeUnits(formatted.report,payload),response.data.githubVerification);
     const raw=buildCodeAnalyzerReport(formatted.report);
-    const saved=await storeAnalyzedReport(raw,automatic,allowed);
+    const saved=await storeAnalyzedReport(raw,silent,allowed);
     if(!saved.ok)throw Error(saved.error||"Could not save report.");
     const counts=evidence.commitCount+" commits · "+d.sourceFiles.length+" source files · "+(d.unavailable||0)+" unavailable";
     // Deduplicate only source-backed commit keys included in the submission.
