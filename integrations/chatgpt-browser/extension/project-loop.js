@@ -87,32 +87,77 @@ async function projectLoopProject(target){
  if(project)return project;
  return null;
 }
+// A repository URL supplied by the user is enough to identify a project.
+// Commit references discovered in a chat may identify it too; do not invent
+// conversation attribution from subsequent repository history.
+function projectLoopRepositoryFrom(snapshot,keys=[]){
+ const projects=new Set();
+ const add=value=>{
+  if(typeof value!=="string")return;
+  const repo=value.trim().toLowerCase();
+  if(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/.test(repo)&&!repo.split("/").some(p=>p==="."||p==="..")&&!["orgs","users","topics","features","settings","marketplace","search","sponsors"].includes(repo.split("/")[0]))projects.add(repo);
+ };
+ for(const key of keys){const commit=projectLoopCommit({commit:key});if(commit)add(commit.split("@")[0]);}
+ for(const message of snapshot?.messages||[]){
+  if(message.role==="user"){
+   for(const repo of message.github?.repositories||[])add(repo);
+  }
+  if(message.role==="assistant"||message.role==="user")
+   for(const ref of message.github?.commits||[]){
+    const commit=projectLoopCommit({commit:ref.repository+"@"+ref.sha});if(commit)add(commit.split("@")[0]);
+   }
+ }
+ if(projects.size>1)throw Error("Multiple repositories are referenced. Open a conversation for just the project you want to continue.");
+ return [...projects][0]||null;
+}
+async function projectLoopRepository(target){
+ const id=await autoDigest(autoChatUrl(target.url));
+ const history=(await autoHistory()).find(e=>e.id===id)?.seen||[];
+ const live=await probeAutoTab(target.id).catch(()=>null);
+ const project=projectLoopRepositoryFrom(live?.ok?live:null,history);
+ if(project)return project;
+ // Reuse the existing bounded conversation scanner, which restores scroll.
+ await chrome.scripting.executeScript({target:{tabId:target.id},files:["live-archiver-reader.js"]});
+ const results=await chrome.scripting.executeScript({target:{tabId:target.id},func:async()=>globalThis.GcrLiveArchiverReader?.testRead()});
+ const scan=results?.[0]?.result;
+ if(!scan?.ok)throw Error(scan?.error||"Could not read the project conversation.");
+ return projectLoopRepositoryFrom(scan,history);
+}
 async function projectLoopPrepare(s){
  const target=await chrome.tabs.get(s.tabId);
  if(chatFixUrl(target.url)!==s.url)throw Error("The project conversation was closed or changed.");
+ const permitted=async()=>{
+  const state=await projectLoopRead();
+  const tab=await chrome.tabs.get(s.tabId).catch(()=>null);
+  return state?.id===s.id&&state.phase==="preparing"&&chatFixUrl(tab?.url)===s.url;
+ };
  let project=await projectLoopProject(target);
  if(!project){
-  if(analysisRunning||(typeof fixBusy!=="undefined"&&fixBusy)){
-   await projectLoopPatch(s.id,{message:"Waiting for the current analysis to finish…"});return;
+  project=await projectLoopRepository(target);
+  if(!project)throw Error("No repository identified. Put the project's GitHub repository URL in this conversation and start Auto Run again. A commit link is not required.");
+  if(!await permitted())return;
+  // Exact repository match is safe even when no analyzed commit is visible.
+  const reports=await projectLoopArchive();
+  let existing=null;
+  try{existing=projectLoopEvidence(reports,project);}catch{}
+  if(!existing){
+   if(analysisRunning||(typeof fixBusy!=="undefined"&&fixBusy)){
+    await projectLoopPatch(s.id,{message:"Waiting for the current analysis to finish…"});return;
+   }
+   if(s.analysisAttempted)throw Error("Repository analysis did not produce usable findings. Check repository access and retry.");
+   const intent=await projectLoopPatch(s.id,{analysisAttempted:true,message:"Analyzing repository "+project+" directly…"});
+   if(intent?.id!==s.id||intent.phase!=="preparing"||!await permitted())return;
+   const list=await repositoryReviewList(project);
+   if(!await permitted())return;
+   const window=reviewWindow(list.shas,null,list.more);
+   if(!window)throw Error("No commits available in the identified repository.");
+   const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
+   // Existing repository review has its own provenance, real source patches,
+   // and no invented association with conversation requests.
+   await runRepositoryReview(project,window,await readCodeAnalyzerArchive(latest),permitted);
   }
-  if(s.analysisAttempted)throw Error("Automatic analysis could not associate a saved report with this conversation. Check its GitHub commit references.");
-  const intent=await projectLoopPatch(s.id,{analysisAttempted:true,message:"No matching report yet. Analyzing this project automatically…"});
-  if(intent?.id!==s.id||intent.phase!=="preparing")return;
-  const auto=await ensureAutoTab(target);
-  // The user-started loop authorizes this existing analysis workflow only
-  // for its pinned conversation. Silent delivery avoids switching tabs.
-  const latest=await projectLoopRead();
-  if(latest?.id!==s.id||latest.phase!=="preparing")return;
-  const result=await runBackgroundAnalysis(target.id,target.url,false,null,null,true);
-  if(!result?.ok)throw Error(result?.error||"Automatic project analysis failed.");
-  if(auto){
-   const saved=await rememberAuto(auto,{seen:[...result.analyzed,...result.observed],batch:null,attempts:0,retryAt:0});
-   await autoPatchState(target.id,auto.token,{seen:saved.seen,status:"Latest report saved.",candidate:null,batch:null,attempts:0,retryAt:0});
-  }
-  project=projectLoopBind(projectLoopReports([{raw:result.raw}]),result.analyzed);
  }
- const current=await chrome.tabs.get(s.tabId);
- if(chatFixUrl(current.url)!==s.url)throw Error("The project conversation changed during analysis.");
+ if(!await permitted())return;
  projectLoopEvidence(await projectLoopArchive(),project);
  await projectLoopPatch(s.id,{project,phase:"ready",stable:null,progressAt:Date.now(),message:"Continuing analyzed project: "+project+" · waiting for the conversation…"});
 }
