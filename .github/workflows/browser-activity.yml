@@ -75,6 +75,8 @@ jobs:
         run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs integrations/chatgpt-browser/tests/auto-analyze.test.mjs integrations/chatgpt-browser/tests/repository-review.test.mjs integrations/chatgpt-browser/tests/remediation.test.mjs
       - name: Active tab audit consent tests
         run: node --test integrations/chatgpt-browser/tests/active-tab-audit.test.mjs
+      - name: OWASP vulnerability benchmark inventory checks
+        run: node --test integrations/chatgpt-browser/tests/benchmark-baseline.test.mjs
       - name: Native messaging host self-test
         run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test
       - name: Isolated remediation Git branch smoke test

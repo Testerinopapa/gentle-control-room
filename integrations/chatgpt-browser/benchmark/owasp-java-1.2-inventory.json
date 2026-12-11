@@ -1,0 +1,78 @@
+{
+  "source": {
+    "repository": "https://github.com/OWASP-Benchmark/BenchmarkJava",
+    "revision": "1357c9b0250a5d39558e1ded1dac609d63b18318",
+    "path": "expectedresults-1.2.csv",
+    "gitBlob": "f23eeced4626da5597a1e182942d43e874c3a53f",
+    "version": "1.2",
+    "scorecard": "https://github.com/OWASP-Benchmark/BenchmarkUtils"
+  },
+  "categories": [
+    {
+      "category": "pathtraver",
+      "cwe": 22,
+      "positive": 133,
+      "negative": 135
+    },
+    {
+      "category": "cmdi",
+      "cwe": 78,
+      "positive": 126,
+      "negative": 125
+    },
+    {
+      "category": "xss",
+      "cwe": 79,
+      "positive": 246,
+      "negative": 209
+    },
+    {
+      "category": "sqli",
+      "cwe": 89,
+      "positive": 272,
+      "negative": 232
+    },
+    {
+      "category": "ldapi",
+      "cwe": 90,
+      "positive": 27,
+      "negative": 32
+    },
+    {
+      "category": "crypto",
+      "cwe": 327,
+      "positive": 130,
+      "negative": 116
+    },
+    {
+      "category": "hash",
+      "cwe": 328,
+      "positive": 129,
+      "negative": 107
+    },
+    {
+      "category": "weakrand",
+      "cwe": 330,
+      "positive": 218,
+      "negative": 275
+    },
+    {
+      "category": "trustbound",
+      "cwe": 501,
+      "positive": 83,
+      "negative": 43
+    },
+    {
+      "category": "securecookie",
+      "cwe": 614,
+      "positive": 36,
+      "negative": 31
+    },
+    {
+      "category": "xpathi",
+      "cwe": 643,
+      "positive": 15,
+      "negative": 20
+    }
+  ]
+}

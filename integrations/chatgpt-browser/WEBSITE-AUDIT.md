@@ -75,3 +75,6 @@ The existing authorized reload also observes naturally occurring same-origin HTT
 
 ### Response-header information disclosure (0.9.87 / MVP 05A–05B)
 Adapted pinned ZAP ServerHeaderInfoLeakScanRule (default threshold, digit-based version hint), XPoweredByHeaderInfoLeakScanRule, XAspNetVersionScanRule and XBackendServerInformationLeakScanRule. Twelve selected upstream test inputs are retained in tests/upstream/zap-disclosure-cases.json (Apache-2.0; existing ZAP license). One main-response review per rule, fixed header categories and numeric counts only; no server strings, versions, internal hostnames or raw header values retained or transmitted. Bare Server product names do not generate a finding at the chosen default threshold. A digit is only a hint, not proof of software version. Secondary response disclosure, stack traces, HTML comments and broader fingerprinting are deferred. Native host capability activeTabDisclosureVersion:1 allows the four new rule IDs. No added permissions or requests; existing audit button unchanged.
+
+### Vulnerability-first development track
+The passive rule roadmap is paused after MVP 05B. See [OWASP Benchmark integration](benchmark/README.md) for the pinned external ground truth and capability inventory. Runtime audit behavior is unchanged. No benchmark detection score exists until actual isolated lab cases are executed.
