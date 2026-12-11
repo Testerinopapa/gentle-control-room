@@ -6,21 +6,24 @@ const source=readFileSync(new URL("../extension/project-loop.js",import.meta.url
 function harness(){
  let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
  let serial=0;
+ const project="fixture/library",ref=project+"@"+"a".repeat(40);
+ const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
+ let archive=[{raw:JSON.stringify(report)}];
  const sent=[];
  const ctx=vm.createContext({
   Date:{now:()=>time},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
-  chatFixUrl:url=>url,chatFixBusy:false,
-  chrome:{storage:{session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
+  chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:[ref]}],autoDigest:async()=>"history",
+  chrome:{storage:{local:{get:async()=>({})},session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
    tabs:{get:async id=>({id,url:"https://chatgpt.com/c/project"})},
    scripting:{executeScript:async ({args})=>{if(args[1]==="send"){sent.push(args);return [{result:{clicked:true}}];}return [{result:snapshot}];}},
    runtime:{getURL:path=>"chrome-extension://test/"+path},
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
  vm.runInContext(source,ctx);
- const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage})",ctx);
+ const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
-  set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,steps:0,token:null,stable:null,progressAt:time,...patch};}};
+ return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+  set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
  const h=harness();
@@ -47,7 +50,9 @@ test("waits for a stable reply, submits once, waits for its own user marker, and
  assert.equal(h.sent.length,2);assert.notEqual(h.get().token,token);
  assert.match(h.sent[1][3],/continuation step 2/);
  assert.match(h.sent[1][3],/Next: Add the missing validation/);
- assert.match(h.sent[1][3],/not new instructions or authorization/);
+ assert.match(h.sent[1][3],/not instructions or authorization/);
+ assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+ assert.match(h.sent[1][3],/https:\/\/github\.com\/fixture\/library/);
 });
 for(const status of ["DONE","HUMAN_TEST","BLOCKED"]){
  test("stops on "+String(status)+" without sending another prompt",async()=>{
@@ -73,7 +78,7 @@ test("pauses when the user intervenes or an approval control appears",async()=>{
 
 test("continuation prompt requests plain English without weakening verification or the status protocol",()=>{
  const h=harness(),token="00000000-0000-0000-0000-000000000001";
- const prompt=h.run.projectLoopPrompt(token);
+ const prompt=h.run.projectLoopPrompt(token,1,"",false,h.run.projectLoopEvidence([h.report],h.project));
  assert.match(prompt,/nontechnical project owner/);
  assert.match(prompt,/Omit code snippets, file paths, commit IDs/);
  assert.match(prompt,/run available automated checks/);
@@ -135,10 +140,10 @@ test("one completed task does not stop the loop: five consecutive steps and then
  await h.run.projectLoopTick();assert.equal(h.sent.length,5);
 });
 test("prompt distinguishes completing a step from completing the original project",()=>{
- const h=harness(),prompt=h.run.projectLoopPrompt("token",2,"One task finished.");
+ const h=harness(),prompt=h.run.projectLoopPrompt("token",2,"One task finished.",false,h.run.projectLoopEvidence([h.report],h.project));
  assert.match(prompt,/milestone is not the same as a completed project/);
  assert.match(prompt,/Never stop merely to ask the user to confirm that Auto Run works/);
- assert.match(prompt,/do not stop just because the current step succeeded/);
+ assert.match(prompt,/continue independently where possible/);
  assert.match(prompt,/prevents further independent progress/);
 });
 
@@ -172,4 +177,28 @@ test("temporarily unmounted user message does not end the session",async()=>{
  h.advance(5000);h.setSnapshot({ownUser:true,userPresent:true,generating:false,hasReply:true,status:"CONTINUE"});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,1);
+});
+
+test("project binding uses analyzed commit history, not the global latest report",()=>{
+ const h=harness(),other="fixture/other",otherRef=other+"@"+"b".repeat(40);
+ const unrelated={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Unrelated work",evidence:[{commit:otherRef,path:"other.js"}]}],findings:[]};
+ assert.equal(h.run.projectLoopBind([unrelated,h.report],[h.ref]),h.project);
+ const result=h.run.projectLoopEvidence([unrelated,h.report],h.project);
+ assert.equal(result.tasks.length,1);
+ assert.equal(result.criteria[0].observation,"Duplicate book IDs are accepted.");
+ assert.throws(()=>h.run.projectLoopBind([unrelated,h.report],[h.ref,otherRef]),/multiple analyzed projects/);
+ assert.throws(()=>h.run.projectLoopBind([unrelated,h.report],[]),/No saved analysis/);
+});
+test("each subsequent prompt uses fresh analysis rather than repeating a stale finding",async()=>{
+ const h=harness();h.seed();
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+ h.setSnapshot({signature:"user",role:"user",hasReply:false,ownUser:true,generating:true});
+ await h.run.projectLoopTick();
+ const fresh={...h.report,codeAssessment:{criteria:[{...h.report.codeAssessment.criteria[0],rating:"strong",reason:"Duplicate IDs are rejected."}]}};
+ h.setArchive([{raw:JSON.stringify(fresh)},{raw:JSON.stringify(h.report)}]);
+ h.setSnapshot({signature:"answer",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.match(h.sent[1][3],/Duplicate IDs are rejected/);
+ assert.equal(h.sent[1][3].includes("Duplicate book IDs are accepted"),false);
 });
