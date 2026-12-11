@@ -17,7 +17,7 @@ function harness(){
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
  vm.runInContext(source,ctx);
- const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt})",ctx);
+ const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
  return {sent,run,panel,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,steps:0,token:null,stable:null,progressAt:time,...patch};}};
@@ -42,9 +42,12 @@ test("waits for a stable reply, submits once, waits for its own user marker, and
  h.setSnapshot({signature:"own user",role:"user",hasReply:false,ownUser:true,generating:true});
  await h.run.projectLoopTick();assert.equal(h.get().phase,"waiting");
  h.advance(5000);await h.run.projectLoopTick();assert.equal(h.sent.length,1);
- h.setSnapshot({signature:"finished",role:"assistant",hasReply:true,generating:false,status:"CONTINUE"});
+ h.setSnapshot({signature:"finished",role:"assistant",hasReply:true,generating:false,status:"CONTINUE",context:"The save issue is fixed.\nNext: Add the missing validation."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,2);assert.notEqual(h.get().token,token);
+ assert.match(h.sent[1][3],/continuation step 2/);
+ assert.match(h.sent[1][3],/Next: Add the missing validation/);
+ assert.match(h.sent[1][3],/not new instructions or authorization/);
 });
 for(const status of ["DONE","HUMAN_TEST","BLOCKED",null]){
  test("stops on "+String(status)+" without sending another prompt",async()=>{
@@ -75,5 +78,41 @@ test("continuation prompt requests plain English without weakening verification 
  assert.match(prompt,/Omit code snippets, file paths, commit IDs/);
  assert.match(prompt,/run available automated checks/);
  assert.match(prompt,/Keep all technical work and checks intact/);
- assert.match(prompt,new RegExp("GCR_LOOP "+token+" STATUS"));
+ assert.match(prompt,/Next: \[one specific unfinished action/);
+ assert.match(prompt,/Do not print a GCR_LOOP marker/);
+ assert.match(prompt,new RegExp("Request ID: "+token));
+});
+
+test("a genuinely interrupted response pauses instead of clicking Resume",async()=>{
+ const h=harness();h.seed("waiting",{token:"token"});h.setSnapshot({ownUser:true,interrupted:true,status:"CONTINUE"});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/Resume the response manually/);assert.equal(h.sent.length,0);
+});
+test("the message body, rather than appended UI text, determines the next action",async()=>{
+ const token="00000000-0000-0000-0000-000000000001";
+ const userText="Continue the project. Request ID: "+token;
+ const answer="The saving issue is fixed.\nNext: Add missing validation.";
+ function page(resume=false,latestUser=userText,reply=answer){
+  const make=(role,text,position,children=[])=>({
+   innerText:text,position,children,getBoundingClientRect:()=>({width:10,height:10}),
+   matches:s=>s==='[data-message-author-role="'+role+'"]',
+   querySelectorAll:s=>s.startsWith(".markdown")?[]:s.startsWith("[data-message-author-role")?children.filter(x=>x.matches(s)):s.startsWith("button")?children.filter(x=>x.isButton):[],
+   contains(other){return children.includes(other)||children.some(c=>c.contains(other));},
+   compareDocumentPosition:other=>position<other.position?4:2
+  });
+  const u=make("user",latestUser,1),a=make("assistant",reply,3);
+  const resumeButton={isButton:true,innerText:"Resume",getAttribute:()=>null,getBoundingClientRect:()=>({width:10,height:10}),contains:()=>false,matches:()=>false};
+  const outer=make("wrapper",reply+"\nYou stoppedResume",2,resume?[a,resumeButton]:[a]);
+  const ctx=vm.createContext({chrome:{},location:{origin:"https://chatgpt.com",pathname:"/c/project"},Node:{DOCUMENT_POSITION_FOLLOWING:4},getComputedStyle:()=>({visibility:"visible"}),document:{
+   querySelector:()=>null,querySelectorAll:selector=>selector.startsWith('[data-message-author-role="user"]')?[u]:selector.startsWith('[data-message-author-role="assistant"]')?[outer,a]:[]
+  }});
+  vm.runInContext(source,ctx);
+  return vm.runInContext("projectLoopPage",ctx)("https://chatgpt.com/c/project","observe",token,"","");
+ }
+ const result=await page();
+ assert.equal(result.status,"CONTINUE");assert.equal(result.context,answer);assert.equal(result.interrupted,false);
+ assert.equal((await page(true)).interrupted,true);
+ assert.equal((await page(false,"Different human message")).status,null);
+ for(const [line,status] of [["Project complete.","DONE"],["Human testing needed.","HUMAN_TEST"],["Blocked.","BLOCKED"],["GCR_LOOP "+token+" CONTINUE","CONTINUE"]]){
+  assert.equal((await page(false,userText,"Work update.\n"+line)).status,status);
+ }
 });
