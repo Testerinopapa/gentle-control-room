@@ -111,8 +111,33 @@ test("the message body, rather than appended UI text, determines the next action
  const result=await page();
  assert.equal(result.status,"CONTINUE");assert.equal(result.context,answer);assert.equal(result.interrupted,false);
  assert.equal((await page(true)).interrupted,true);
+ for(const line of ["**Next:** Add validation.","- **Next:** Add validation.","**Next: Add validation.**","1. Next: Add validation."]){assert.equal((await page(false,userText,"Work update.\n"+line)).status,"CONTINUE");}
  assert.equal((await page(false,"Different human message")).status,null);
  for(const [line,status] of [["Project complete.","DONE"],["Human testing needed.","HUMAN_TEST"],["Blocked.","BLOCKED"],["GCR_LOOP "+token+" CONTINUE","CONTINUE"]]){
   assert.equal((await page(false,userText,"Work update.\n"+line)).status,status);
  }
+});
+
+test("one completed task does not stop the loop: five consecutive steps and then a real human testing boundary",async()=>{
+ const h=harness();h.seed();
+ for(let i=1;i<=5;i++){
+  if(i===1){await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();}
+  assert.equal(h.sent.length,i);
+  assert.match(h.sent[i-1][3],new RegExp("continuation step "+i));
+  h.setSnapshot({signature:"user-"+i,role:"user",hasReply:false,ownUser:true,generating:true,status:null});
+  await h.run.projectLoopTick();
+  h.setSnapshot({signature:"reply-"+i,role:"assistant",hasReply:true,generating:false,status:i===5?"HUMAN_TEST":"CONTINUE",context:"Completed task "+i+".\n"+(i===5?"Human testing needed.":"Next: Implement task "+(i+1)+".")});
+  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ }
+ assert.equal(h.get().phase,"paused");
+ assert.equal(h.get().steps,5);
+ assert.equal(h.sent.length,5);
+ await h.run.projectLoopTick();assert.equal(h.sent.length,5);
+});
+test("prompt distinguishes completing a step from completing the original project",()=>{
+ const h=harness(),prompt=h.run.projectLoopPrompt("token",2,"One task finished.");
+ assert.match(prompt,/milestone is not the same as a completed project/);
+ assert.match(prompt,/Never stop merely to ask the user to confirm that Auto Run works/);
+ assert.match(prompt,/do not stop just because the current step succeeded/);
+ assert.match(prompt,/prevents further independent progress/);
 });
