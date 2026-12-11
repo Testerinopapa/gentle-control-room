@@ -39,11 +39,13 @@ jobs:
     tests:
       - name: vulnerable-case-response-observed
         type: url
+        operator: 'and'
         url: https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00087
         responseHeaderRegex: '(?is)^HTTP/\S+ 200\b.*\nSet-Cookie:\s*SomeCookie='
         onFail: error
       - name: safe-case-response-observed
         type: url
+        operator: 'and'
         url: https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00016
         responseHeaderRegex: '(?is)^HTTP/\S+ 200\b.*\nSet-Cookie:\s*SomeCookie='
         onFail: error
