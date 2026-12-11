@@ -1,0 +1,67 @@
+# Official ZAP Automation Framework: only two pinned upstream lab cases.
+env:
+  contexts:
+    - name: benchmark-cookie-lab
+      urls:
+        - https://benchmark:8443/benchmark
+      includePaths:
+        - 'https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest000(16|87)'
+  parameters:
+    failOnError: true
+    failOnWarning: true
+    continueOnFailure: false
+    progressToStdout: true
+jobs:
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+      disableAllRules: true
+    rules:
+      - id: 10011
+        threshold: medium
+  - type: requestor
+    name: execute-known-cookie-cases
+    requests:
+      - name: BenchmarkTest00087
+        url: https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00087
+        method: POST
+        headers:
+          - 'Content-Type: application/x-www-form-urlencoded'
+        data: ''
+        responseCode: 200
+      - name: BenchmarkTest00016
+        url: https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00016
+        method: POST
+        headers:
+          - 'Content-Type: application/x-www-form-urlencoded'
+        data: ''
+        responseCode: 200
+    tests:
+      - name: vulnerable-case-response-observed
+        type: url
+        url: https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00087
+        responseHeaderRegex: '(?is)^HTTP/\S+ 200\b.*\nSet-Cookie:\s*SomeCookie='
+        onFail: error
+      - name: safe-case-response-observed
+        type: url
+        url: https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00016
+        responseHeaderRegex: '(?is)^HTTP/\S+ 200\b.*\nSet-Cookie:\s*SomeCookie='
+        onFail: error
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 3
+    tests:
+      - name: CWE-614 true positive BenchmarkTest00087
+        type: alert
+        scanRuleId: 10011
+        url: 'https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00087'
+        method: POST
+        action: passIfPresent
+        onFail: error
+      - name: CWE-614 true negative BenchmarkTest00016
+        type: alert
+        scanRuleId: 10011
+        url: 'https://benchmark:8443/benchmark/securecookie-00/BenchmarkTest00016'
+        method: POST
+        action: passIfAbsent
+        onFail: error

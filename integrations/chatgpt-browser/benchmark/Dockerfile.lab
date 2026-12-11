@@ -1,0 +1,18 @@
+# Build the unmodified, pinned upstream OWASP Benchmark application.
+# Build has dependency-download access; run only on an internal Docker network.
+FROM maven:3.9.9-eclipse-temurin-17 AS build
+WORKDIR /benchmark
+COPY . .
+RUN mvn -B -DskipTests package && test -s target/benchmark.war
+
+FROM tomcat:9.0-jdk17-temurin
+RUN rm -rf /usr/local/tomcat/webapps/*
+COPY --from=build /benchmark/target/benchmark.war /usr/local/tomcat/webapps/benchmark.war
+COPY --from=build /benchmark/src/config/remote/server.xml /usr/local/tomcat/conf/server.xml
+COPY --from=build /benchmark/src/config/remote/context.xml /usr/local/tomcat/conf/context.xml
+# Lab-only certificate. Do not reuse it elsewhere.
+RUN keytool -genkeypair -alias tomcat -keyalg RSA -keysize 2048 -validity 7 -storetype PKCS12 -keystore /usr/local/tomcat/conf/benchmark-lab.p12 -storepass changeit -keypass changeit -dname CN=benchmark -ext SAN=dns:benchmark && \
+    sed -i 's|keystoreFile="../../.keystore"|keystoreFile="/usr/local/tomcat/conf/benchmark-lab.p12" keystoreType="PKCS12"|' /usr/local/tomcat/conf/server.xml && \
+    grep -q 'benchmark-lab.p12' /usr/local/tomcat/conf/server.xml
+EXPOSE 8443
+CMD ["catalina.sh","run"]
