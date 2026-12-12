@@ -324,3 +324,12 @@ test("preparation status describes the actual wait instead of claiming analysis 
  await h.run.projectLoopTick();assert.match(h.get().message,/finish its current reply/);
  h.setSnapshot({generating:false,hasReply:false,role:"user"});await h.run.projectLoopTick();assert.match(h.get().message,/completed project reply/);
 });
+
+test("plain-English replies preserve a verified commit link for subsequent coding analysis",()=>{
+ const h=harness(),analysis=h.run.projectLoopEvidence([h.report],h.project);
+ const prompt=h.run.projectLoopPrompt("token",2,"Next: Fix data.",false,analysis);
+ assert.match(prompt,/Markdown link labeled Changes saved/);
+ assert.match(prompt,/verified full GitHub commit URL/);
+ assert.match(prompt,/never invent one/);
+ assert.match(prompt,/before the final status line/);
+});
