@@ -1314,15 +1314,7 @@ async function codeAnalyzerSync(message,sender) {
       if(!validCodeAnalyzerEntry(saved))return null;
       const entry={id:crypto.randomUUID(),raw:saved.raw};
       const archive=boundedCodeAnalyzerArchive([entry,...await readCodeAnalyzerArchive(saved)]);
-      const updates={[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive};
-    if(context?.key&&context.repositories?.length){
-      const prior=(await chrome.storage.local.get(CONVERSATION_REPORTS))[CONVERSATION_REPORTS];
-      const index=boundedConversationReports([{...entry,key:context.key,repositories:context.repositories},...(Array.isArray(prior)?prior:[])]);
-      if(!index.some(e=>e.id===id&&e.key===context.key))throw Error("Could not retain the conversation analysis.");
-      updates[CONVERSATION_REPORTS]=index;
-    }
-    if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
-    await chrome.storage.local.set(updates);
+      await chrome.storage.local.set({[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive});
       return entry;
     });
     if(!entry)return {ok:false,error:"No saved report in this extension. Import a downloaded JSON or analyze once."};
@@ -1369,7 +1361,16 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true,cont
     const archive=boundedCodeAnalyzerArchive([entry,...await readCodeAnalyzerArchive(previous)]);
     // Update both keys together; no report is acknowledged before storage.
     if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
-    await chrome.storage.local.set({[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive});
+    const updates={[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive};
+    if(context?.key&&context.repositories?.length){
+      const prior=(await chrome.storage.local.get(CONVERSATION_REPORTS))[CONVERSATION_REPORTS];
+      const index=boundedConversationReports([{...entry,key:context.key,repositories:context.repositories},...(Array.isArray(prior)?prior:[])]);
+      if(!index.some(e=>e.id===id&&e.key===context.key))throw Error("Could not retain the conversation analysis.");
+      updates[CONVERSATION_REPORTS]=index;
+    }
+    if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
+    await chrome.storage.local.set(updates);
+
   });
   return {ok:true,id,...await deliverCodeAnalyzerReport(id,silent)};
 }

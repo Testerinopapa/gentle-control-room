@@ -236,9 +236,11 @@ test("a repository URL in older loaded history can identify the project",async()
  const h=harness();h.setHistory([]);h.setLive([]);h.setScan([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
  await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
 });
-test("missing identity never reviews an unrelated repository or sends a generic prompt",async()=>{
+test("missing identity continues only the pinned conversation, never reviews an unrelated report",async()=>{
  const h=harness();h.setHistory([]);h.setLive([]);h.setAnalyzed(null);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/could not find commit evidence/);assert.equal(h.analysisCount(),0);assert.equal(h.sent.length,0);
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);assert.equal(h.sent[0][3].includes("Duplicate book IDs are accepted"),false);
 });
 test("multiple project identities are ambiguous and assistant-only repository suggestions are not authorization",()=>{
  const h=harness(),other="fixture/other";
@@ -254,12 +256,25 @@ test("the exact Analyze result works with no chat commit links and no matching g
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Library project analysis/);assert.match(h.sent[0][3],/Finish borrowing workflow/);assert.match(h.sent[0][3],/Borrowers cannot return books/);assert.match(h.sent[0][3],/Implement returns/);
 });
-test("legacy missing association runs the same Analyze workflow and consumes its exact result",async()=>{
+test("missing legacy report never invokes commit-dependent analysis; later exact analysis is consumed",async()=>{
  const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.sharedCount(),1);assert.equal(h.analysisCount(),0);
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.sharedCount(),0);assert.equal(h.analysisCount(),0);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.match(h.sent[0][3],/No matching saved analysis/);
+ h.setSnapshot({signature:"user",role:"user",hasReply:false,ownUser:true,generating:true});
+ await h.run.projectLoopTick();
+ h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});
+ h.setSnapshot({signature:"reply",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.match(h.sent[1][3],/Duplicate book IDs are accepted/);assert.equal(h.get().project,h.project);
 });
 test("direct analysis with multiple repositories never chooses one arbitrarily",async()=>{
  const h=harness();h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project,"fixture/other"]});h.seed("preparing",{project:null});
  await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/multiple repositories/);assert.equal(h.sent.length,0);
+});
+
+test("repository review errors do not prevent a context-only continuation",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.setAnalyzed(null);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
 });
