@@ -52,3 +52,50 @@ test("a previously unavailable patch can be analyzed on a bounded retry",async()
  assert.ok([...h.local.values()][0][0].seen.includes("owner/repo@"+sha));
  h.advance(600000);await h.poll();h.advance(60000);await h.poll();assert.equal(h.runs(),2);
 });
+
+
+function historyReviewFixture(){
+ const evidenceSource=readFileSync(new URL("../extension/codex-evidence.js",import.meta.url),"utf8");
+ const reportSource=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8");
+ const key="owner/repo@"+sha,requests=[];
+ let denied=false,failAt=0,patchSize=10,extraFiles=0;
+ const ctx=vm.createContext({chrome:{},TextEncoder,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,
+ fetchExplicitCommit:async(repository,sha)=>({status:"retrieved",repository,sha,files:Array.from({length:extraFiles+1},(_,i)=>({path:"src/file"+i+".js",patch:"@@ -0,0 +1 @@\n+"+"x".repeat(patchSize)}))}),
+ send:async message=>{
+   const p=JSON.parse(message.evidence);requests.push(p);
+   if(failAt===requests.length)return {ok:false,error:"Bridge failed"};
+   return {ok:true,output:JSON.stringify({version:1,summary:"Batch reviewed",limitations:[],findings:[],actions:[],tasks:[]})};
+ }});
+ vm.runInContext(evidenceSource+"\n"+reportSource+"\n"+source,ctx);
+ vm.runInContext("requestNativeCodex=async(message)=>send(message)",ctx);
+ const run=vm.runInContext("reviewHistoryBatches",ctx);
+ const plan=messages=>ctx.GcrCodexEvidence.planHistoryBatches({ok:true,truncated:false,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:messages.length},messages});
+ const allowed=async()=>{if(denied)throw Error("Consent revoked");};
+ const msgs=[{key:"u1",role:"user",text:"Original goal "+"z".repeat(42000)},{key:"a1",role:"assistant",text:"Saved https://github.com/owner/repo/commit/"+sha},{key:"u2",role:"user",text:"New requirement"},{key:"a2",role:"assistant",text:"Finished"}];
+ return {run:(p=plan(msgs),progress)=>run(p,{},allowed,progress),plan,requests,msgs,key,deny:()=>{denied=true;},fail:n=>{failAt=n;},size:(n,f)=>{patchSize=n;extraFiles=f;}};
+}
+test("history reviews submit every batch in chronological order including context-only batches",async()=>{
+ const h=historyReviewFixture(),result=await h.run();
+ assert.ok(result.coverage.completedBatches>1);
+ assert.equal(result.coverage.completedBatches,result.coverage.batches);
+ assert.deepEqual(Array.from(result.analyzed),[h.key]);
+ assert.equal(h.requests[0].historyBatch.index,1);
+ const all=h.requests.flatMap(p=>p.historyBatch.records.filter(r=>r.kind==="text"));
+ assert.equal(all.filter(r=>r.messageKey==="u1").map(r=>r.text).join(""),h.msgs[0].text);
+ assert.ok(all.some(r=>r.text==="Finished"));
+});
+test("oversized combined history evidence reviews every source file separately",async()=>{
+ const h=historyReviewFixture();h.size(22000,7);
+ const result=await h.run();
+ const files=h.requests.flatMap(p=>Object.values(p.commits).flatMap(c=>c.files.map(f=>f.path)));
+ assert.equal(new Set(files).size,8);
+ assert.ok(h.requests.length>result.coverage.batches);
+ assert.equal(result.coverage.completedBatches,result.coverage.batches);
+});
+test("a failed or revoked batch stops further submissions without returning complete coverage",async()=>{
+ const h=historyReviewFixture();h.fail(2);
+ await assert.rejects(h.run(),/Bridge failed/);assert.equal(h.requests.length,2);
+ const h2=historyReviewFixture();
+ await assert.rejects(h2.run(undefined,i=>{if(i===2)h2.deny();}),/Consent revoked/);
+ assert.equal(h2.requests.length,1);
+});

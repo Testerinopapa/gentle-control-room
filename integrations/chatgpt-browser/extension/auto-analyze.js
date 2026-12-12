@@ -112,6 +112,76 @@ function requestNativeCodex(message,job,timeoutMs=195_000,onProgress=null){
     try{port.postMessage(message);}catch(e){finish(e);}
   });
 }
+
+// Execute all chronological batches through the existing read-only bridge.
+// Consent is rechecked before each request and accepting each result.
+// Publication is separate: no partial run can be marked complete here.
+async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
+  if(!Array.isArray(plan?.batches)||!plan.batches.length||plan.coverage?.batches!==plan.batches.length)
+    throw Error("Invalid full-history batch plan.");
+  const reports=[],analyzed=new Set(),unavailable=new Set();
+  let completed=0,submissions=0,hasSourceLink=false;
+  const isSource=path=>/\.(?:[cm]?[jt]sx?|py|cs|rs|go|java|kt|rb|php|cpp|c|h|sql|ps1|sh|html|css|xaml)$/i.test(path);
+  const submit=async evidence=>{
+    const payload=JSON.parse(evidence.json);
+    await requireConsent();
+    const result=await requestNativeCodex({type:"codex_analyze",version:1,approved:true,evidence:evidence.json},job);
+    const problem=codexResponseProblem(result);
+    if(problem)throw Error(problem);
+    await requireConsent();
+    const formatted=formatActionableReport(result.output,payload);
+    const report=reconcileCodeChangeUnits(formatted.report,payload);
+    for(const [key,commit] of Object.entries(payload.commits))
+      if(commit.files?.some(f=>typeof f.patch==="string"&&f.patch.trim()))analyzed.add(key);
+    if(payload.conversationCorrelation.requests.some(r=>r.candidateCommits.some(c=>
+      c.evidence==="commit_link_in_assistant_reply"&&payload.commits[c.commit]?.files?.some(f=>isSource(f.path)&&f.patch?.trim()))))hasSourceLink=true;
+    reports.push({batch:payload.historyBatch.index,report});submissions++;
+  };
+  for(const [i,batch] of plan.batches.entries()){
+    if(batch.index!==i+1)throw Error("History batch order changed.");
+    await requireConsent();onProgress(i+1,plan.batches.length);
+    const commits=Object.create(null),events=[];
+    for(const key of batch.commitKeys){
+      const [repository,sha]=key.split("@");
+      if(!REPOSITORY.test(repository||"")||!COMMIT_SHA.test(sha||"")||key!==repository+"@"+sha)
+        throw Error("Invalid history commit reference.");
+      await requireConsent();
+      let commit;
+      try{commit=await fetchExplicitCommit(repository,sha);}
+      catch{unavailable.add(key);continue;}
+      await requireConsent();
+      if(commit?.status!=="retrieved"||!Array.isArray(commit.files)||!commit.files.length){
+        unavailable.add(key);continue;
+      }
+      commits[key]={...commit,repository,sha};
+      events.push({type:"github_commit_ref",repository,commitSha:sha,discovery:"conversation_scan"});
+    }
+    let combined;
+    try{combined=GcrCodexEvidence.buildHistoryBatch(batch,{commits,events});}
+    catch(e){if(!/too large for a single Codex review/.test(String(e?.message)))throw e;}
+    if(combined)await submit(combined);
+    else{
+      // Review all original text first, then each linked source file.
+      // No patch is silently removed to fit the bridge's input limit.
+      await submit(GcrCodexEvidence.buildHistoryBatch(batch,{}));
+      for(const [key,commit] of Object.entries(commits)){
+        const linkBatch={index:batch.index,records:batch.records.filter(r=>r.kind==="commit-reference"&&r.commit===key),commitKeys:[key]};
+        for(const file of commit.files){
+          await requireConsent();
+          await submit(GcrCodexEvidence.buildHistoryBatch(linkBatch,{
+            commits:{[key]:{...commit,files:[file]}},events:events.filter(e=>e.repository+"@"+e.commitSha===key)
+          }));
+        }
+      }
+    }
+    completed++;
+  }
+  await requireConsent();
+  if(!hasSourceLink)throw Error("Full history reviewed, but no retrieved source patch linked to an assistant reply. No report saved.");
+  return {reports,analyzed:[...analyzed],unavailable:[...unavailable].filter(k=>!analyzed.has(k)),
+    coverage:{...plan.coverage,completedBatches:completed,submissions}};
+}
+
 async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null};
