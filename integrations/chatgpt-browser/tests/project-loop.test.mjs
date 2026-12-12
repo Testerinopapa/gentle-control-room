@@ -9,11 +9,13 @@ function harness(){
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
  let archive=[{raw:JSON.stringify(report)}],historyKeys=[ref],liveKeys=[],liveMessages=[],scanMessages=[],analyses=0;
- let analyzedReport=report;
+ let analyzedReport=report,direct=null,sharedAnalyses=0;
  const sent=[];
  const ctx=vm.createContext({
   Date:{now:()=>time},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
   chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:historyKeys}],autoDigest:async()=>"history",
+  readConversationAnalysis:async()=>direct,
+  runBackgroundAnalysis:async(_id,_url,_automatic,_token,_snapshot,_silent,permitted)=>{if(!await permitted())throw Error("Stopped");sharedAnalyses++;if(!analyzedReport)throw Error("Analyze coding activity could not find commit evidence.");direct={raw:JSON.stringify(analyzedReport),repositories:[project]};return {ok:true};},
   probeAutoTab:async()=>({ok:true,keys:liveKeys,messages:liveMessages}),passiveCommitKeys:s=>s.keys,analysisRunning:null,fixBusy:false,
   ensureAutoTab:async()=>({token:"analysis-token"}),rememberAuto:async(_s,p)=>({seen:p.seen}),autoPatchState:async()=>{},
   repositoryReviewList:async()=>({shas:["a".repeat(40)],more:false}),reviewWindow:shas=>({head:shas[0],shas}),
@@ -25,9 +27,9 @@ function harness(){
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
  vm.runInContext(source,ctx);
- const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports,projectLoopProject,projectLoopPrepare,projectLoopRepositoryFrom})",ctx);
+ const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports,projectLoopProject,projectLoopPrepare,projectLoopRepositoryFrom,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+ return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
@@ -235,11 +237,29 @@ test("a repository URL in older loaded history can identify the project",async()
  await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
 });
 test("missing identity never reviews an unrelated repository or sends a generic prompt",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/A commit link is not required/);assert.equal(h.analysisCount(),0);assert.equal(h.sent.length,0);
+ const h=harness();h.setHistory([]);h.setLive([]);h.setAnalyzed(null);h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/could not find commit evidence/);assert.equal(h.analysisCount(),0);assert.equal(h.sent.length,0);
 });
 test("multiple project identities are ambiguous and assistant-only repository suggestions are not authorization",()=>{
  const h=harness(),other="fixture/other";
  assert.throws(()=>h.run.projectLoopRepositoryFrom({messages:[{role:"user",github:{repositories:[h.project,other]}}]}),/Multiple repositories/);
  assert.equal(h.run.projectLoopRepositoryFrom({messages:[{role:"assistant",github:{repositories:[other]}}]}),null);
+});
+
+test("the exact Analyze result works with no chat commit links and no matching global archive",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);
+ const direct={...h.report,summary:"Library project analysis",tasks:[{title:"Finish borrowing workflow",objective:"Add returns",evidence:[{turn:1}]}],findings:[{id:"f1",title:"Return button missing",observation:"Borrowers cannot return books.",evidence:[{turn:1}]}],recommendations:[{findingId:"f1",title:"Implement returns",priority:"high",validation:"Test returns"}]};
+ h.setDirect({raw:JSON.stringify(direct),repositories:[h.project]});
+ h.seed("preparing",{project:null});await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Library project analysis/);assert.match(h.sent[0][3],/Finish borrowing workflow/);assert.match(h.sent[0][3],/Borrowers cannot return books/);assert.match(h.sent[0][3],/Implement returns/);
+});
+test("legacy missing association runs the same Analyze workflow and consumes its exact result",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.sharedCount(),1);assert.equal(h.analysisCount(),0);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+});
+test("direct analysis with multiple repositories never chooses one arbitrarily",async()=>{
+ const h=harness();h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project,"fixture/other"]});h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/multiple repositories/);assert.equal(h.sent.length,0);
 });

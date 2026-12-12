@@ -37,42 +37,59 @@ function projectLoopBind(reports,keys,allowMissing=false){
  if(projects.size!==1)throw Error(projects.size?"This chat contains multiple analyzed projects. Open a conversation for one project.":"No saved analysis matches this conversation. Analyze coding activity first.");
  return [...projects][0];
 }
-function projectLoopEvidence(reports,project){
- const belongs=item=>{
+function projectLoopEvidence(reports,project,direct=null){
+ const belongs=(item,report)=>{
   const refs=projectLoopRefs(item);
-  return refs.length>0&&refs.every(k=>k.startsWith(project+"@"));
+  return refs.length?refs.every(k=>k.startsWith(project+"@")):report===direct;
  };
  const clean=(value,max=300)=>typeof value==="string"?value.trim().slice(0,max):"";
  const evidence=item=>(item.evidence||[]).filter(e=>projectLoopCommit(e)?.startsWith(project+"@")).slice(0,3).map(e=>({commit:projectLoopCommit(e),path:clean(e.path,200)}));
  const criteria=[],dimensions=new Set(),tasks=[],findings=[],recommendations=[],seenTasks=new Set(),seenFindings=new Set();
  for(const r of reports){
   for(const c of r.codeAssessment?.criteria||[]){
-   if(!belongs(c)||dimensions.has(c.dimension)||!["strong","mixed","weak"].includes(c.rating))continue;
+   if(!belongs(c,r)||dimensions.has(c.dimension)||!["strong","mixed","weak"].includes(c.rating))continue;
    dimensions.add(c.dimension);
    criteria.push({dimension:clean(c.dimension,50),rating:c.rating,observation:clean(c.reason,500),evidence:evidence(c)});
   }
   for(const t of r.tasks||[]){
    const title=clean(t.title,150);
-   if(tasks.length>=4||!title||!belongs(t)||seenTasks.has(title))continue;
-   seenTasks.add(title);tasks.push({title,objective:clean(t.objective),status:clean(t.status,40),verification:clean(t.verification),blocker:clean(t.blocker),evidence:evidence(t)});
+   if(tasks.length>=8||!title||!belongs(t,r)||seenTasks.has(title))continue;
+   seenTasks.add(title);tasks.push({title,objective:clean(t.objective,500),implementation:clean(t.implementation,500),status:clean(t.status,40),verification:clean(t.verification),blocker:clean(t.blocker),evidence:evidence(t)});
   }
   for(const f of r.findings||[]){
    const title=clean(f.title,150);
-   if(findings.length>=4||!title||!belongs(f)||seenFindings.has(title))continue;
-   seenFindings.add(title);findings.push({title,observation:clean(f.observation),impact:clean(f.impact),evidence:evidence(f)});
-   for(const rec of r.recommendations||[])if(rec.findingId===f.id&&recommendations.length<3)recommendations.push({title:clean(rec.title,150),validation:clean(rec.validation)});
+   if(findings.length>=5||!title||!belongs(f,r)||seenFindings.has(title))continue;
+   seenFindings.add(title);findings.push({title,kind:clean(f.kind,40),observation:clean(f.observation,500),impact:clean(f.impact),evidence:evidence(f)});
+   for(const rec of r.recommendations||[])if(rec.findingId===f.id&&recommendations.length<5)recommendations.push({title:clean(rec.title,150),priority:clean(rec.priority,40),validation:clean(rec.validation,500)});
   }
  }
- if(!criteria.length&&!tasks.length&&!findings.length)throw Error("No project-specific analysis remains available. Run Analyze coding activity.");
- return {repository:project,criteria:criteria.sort((a,b)=>({weak:0,mixed:1,strong:2}[a.rating]-{weak:0,mixed:1,strong:2}[b.rating])).slice(0,6),tasks,findings,recommendations};
+ if(!criteria.length&&!tasks.length&&!findings.length&&!direct?.summary)throw Error("No project-specific analysis remains available. Run Analyze coding activity.");
+ return {repository:project,...(direct?{summary:clean(direct.summary,1000),approach:direct.approachAssessment?.criteria?.slice(0,5).map(c=>({dimension:clean(c.dimension,50),rating:clean(c.rating,40),reason:clean(c.reason,400)})),limitations:(direct.limitations||[]).slice(0,4).map(l=>clean(l,300))}:{}),criteria:criteria.sort((a,b)=>({weak:0,mixed:1,strong:2}[a.rating]-{weak:0,mixed:1,strong:2}[b.rating])).slice(0,6),tasks,findings,recommendations};
 }
 async function projectLoopArchive(){
  const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
  return projectLoopReports(await readCodeAnalyzerArchive(latest));
 }
+async function projectLoopDirect(url){
+ const entry=await readConversationAnalysis(url);
+ if(!entry)return null;
+ if(entry.repositories.length!==1)throw Error("This analysis contains multiple repositories. Open a conversation for one project.");
+ const report=projectLoopReports([entry])[0];
+ if(!report)throw Error("The saved conversation report is invalid.");
+ return {project:entry.repositories[0],report};
+}
+async function projectLoopContext(url,project){
+ const saved=await projectLoopDirect(url);
+ if(saved&&saved.project!==project)throw Error("The analyzed project changed. Start Auto Run again.");
+ const reports=await projectLoopArchive(),direct=saved?.report||null;
+ const merged=direct?[direct,...reports.filter(r=>JSON.stringify(r)!==JSON.stringify(direct))].sort((a,b)=>(Date.parse(b.createdAt)||0)-(Date.parse(a.createdAt)||0)):reports;
+ return projectLoopEvidence(merged,project,direct);
+}
 async function projectLoopProject(target){
  const url=autoChatUrl(target.url);
  if(!url)throw Error("Open the analyzed project conversation.");
+ const direct=await projectLoopDirect(url);
+ if(direct)return direct.project;
  const historyId=await autoDigest(url);
  const records=await autoHistory();
  const keys=records.find(e=>e.id===historyId)?.seen||[];
@@ -134,12 +151,24 @@ async function projectLoopPrepare(s){
  let project=await projectLoopProject(target);
  if(!project){
   project=await projectLoopRepository(target);
-  if(!project)throw Error("No repository identified. Put the project's GitHub repository URL in this conversation and start Auto Run again. A commit link is not required.");
+  if(!project){
+   // No old provenance link: use the same Analyze coding activity pipeline,
+   // not a second independent repository-discovery requirement.
+   if(analysisRunning||(typeof fixBusy!=="undefined"&&fixBusy)){await projectLoopPatch(s.id,{message:"Waiting for the current analysis to finish…"});return;}
+   if(s.analysisAttempted)throw Error("The conversation analysis did not identify a project.");
+   const intent=await projectLoopPatch(s.id,{analysisAttempted:true,message:"Running Analyze coding activity for this conversation…"});
+   if(intent?.id!==s.id||intent.phase!=="preparing"||!await permitted())return;
+   const result=await runBackgroundAnalysis(target.id,target.url,false,null,null,true,permitted);
+   if(!result?.ok)throw Error(result?.error||"Analyze coding activity failed.");
+   const direct=await projectLoopDirect(s.url);
+   if(!direct)throw Error("Analysis completed but did not identify a repository.");
+   project=direct.project;
+  }
   if(!await permitted())return;
   // Exact repository match is safe even when no analyzed commit is visible.
   const reports=await projectLoopArchive();
   let existing=null;
-  try{existing=projectLoopEvidence(reports,project);}catch{}
+  try{existing=await projectLoopContext(s.url,project);}catch{}
   if(!existing){
    if(analysisRunning||(typeof fixBusy!=="undefined"&&fixBusy)){
     await projectLoopPatch(s.id,{message:"Waiting for the current analysis to finish…"});return;
@@ -158,7 +187,7 @@ async function projectLoopPrepare(s){
   }
  }
  if(!await permitted())return;
- projectLoopEvidence(await projectLoopArchive(),project);
+ await projectLoopContext(s.url,project);
  await projectLoopPatch(s.id,{project,phase:"ready",stable:null,progressAt:Date.now(),message:"Continuing analyzed project: "+project+" · waiting for the conversation…"});
 }
 function projectLoopPrompt(token,step=1,previous="",recovery=false,analysis){
@@ -299,7 +328,7 @@ async function projectLoopTick(){
   }
   // Keep the existing correction handoff from colliding with this loop.
   if(typeof chatFixBusy!=="undefined"&&chatFixBusy)return;
-  const analysis=projectLoopEvidence(await projectLoopArchive(),s.project);
+  const analysis=await projectLoopContext(s.url,s.project);
   const token=crypto.randomUUID(),prompt=projectLoopPrompt(token,s.steps+(s.phase==="waiting"&&!recovery?2:1),snap.context,recovery,analysis);
   const intent=await projectLoopPatch(s.id,{phase:"submitting",token,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
   if(intent?.id!==s.id||intent.phase!=="submitting"||intent.token!==token)return;
