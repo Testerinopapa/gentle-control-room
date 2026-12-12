@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gentle Control Room — ChatGPT Activity",
-  "version": "0.9.119",
+  "version": "0.9.120",
   "description": "Automatically analyzes ChatGPT coding conversations with explicit GitHub commit evidence using signed-in Codex. Disable the extension to stop.",
   "permissions": [
     "activeTab",
@@ -21,6 +21,7 @@
   "background": {
     "service_worker": "background.js"
   },
+  "optional_permissions": ["tabs"],
   "optional_host_permissions": ["https://*/*"],
   "host_permissions": [
     "https://chatgpt.com/*",
