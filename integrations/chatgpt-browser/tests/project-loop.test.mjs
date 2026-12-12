@@ -5,7 +5,7 @@ import vm from "node:vm";
 import {JSDOM} from "jsdom";
 const source=readFileSync(new URL("../extension/project-loop.js",import.meta.url),"utf8");
 function harness(){
- let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
+ let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,replyComplete:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
  let serial=0;
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
@@ -505,5 +505,36 @@ test("Auto Run reads zero-sized display:contents wrappers but rejects a hidden t
   const hidden=await page(url,"observe",token,"","");
   assert.equal(hidden.hasReply,false);assert.equal(hidden.status,null);
   assert.equal((await page(url,"send",token,"Must not send",r.signature)).notClicked,true);
+ }finally{dom.window.close();}
+});
+
+test("interim commentary cannot trigger clarification even after a long quiet period",async()=>{
+ const h=harness();h.seed("waiting",{token:"token"});
+ h.setSnapshot({ownUser:true,status:null,replyComplete:false,context:"I'll inspect the repository now."});
+ await h.run.projectLoopTick();h.advance(120000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,0);assert.equal(h.get().stable,null);
+ assert.match(h.get().message,/completed reply controls/);
+ h.setSnapshot({replyComplete:true});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);
+ h.advance(10000);await h.run.projectLoopTick();assert.equal(h.sent.length,1);
+ assert.match(h.sent[0][3],/Do not perform any new work in this clarification/);
+});
+test("explicit final project status still continues without a completed-response action",async()=>{
+ const h=harness();h.seed("waiting",{token:"token"});
+ h.setSnapshot({ownUser:true,status:"CONTINUE",replyComplete:false,context:"Progress: Fixed the defect.\nNext: Test validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.equal(h.sent.length,1);
+});
+test("only latest assistant turn completion controls count",async()=>{
+ const token="00000000-0000-0000-0000-000000000001",url="https://chatgpt.com/c/project";
+ const dom=new JSDOM('<main data-thread-find-target="conversation"><article data-turn="assistant">Old reply<button data-testid="copy-turn-action-button">Copy</button></article><article data-turn="user">Request ID: '+token+'</article><article data-turn="assistant"><div data-message-author-role="assistant">Checking the repository.</div></article></main>',{url,runScripts:"outside-only"});
+ try{
+  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};
+  w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  assert.equal((await page(url,"observe",token,"","")).replyComplete,false);
+  const latest=w.document.querySelectorAll('article[data-turn="assistant"]')[1];
+  latest.insertAdjacentHTML("beforeend",'<button data-testid="copy-turn-action-button">Copy</button>');
+  assert.equal((await page(url,"observe",token,"","")).replyComplete,true);
+  latest.querySelector("button").hidden=true;
+  assert.equal((await page(url,"observe",token,"","")).replyComplete,false);
  }finally{dom.window.close();}
 });
