@@ -308,3 +308,40 @@ test("cumulative planner refuses sampled history, incomplete retrieval and dupli
  assert.throws(()=>plan(historyInput([...messages,messages[0]])),/duplicate/);
  assert.throws(()=>plan(historyInput([...messages,{role:"tool",key:"tool",text:"private"}])),/Invalid/);
 });
+
+
+test("full-history batch payload preserves complete fragments and original turn IDs",()=>{
+ const messages=Array.from({length:45},(_,i)=>[{role:"user",key:"u"+i,text:"Question "+i},{role:"assistant",key:"a"+i,text:"Reply "+i+" "+ "x".repeat(1100)}]).flat();
+ const result=plan(historyInput(messages));
+ const actual=result.batches.flatMap(batch=>{
+   const built=context.GcrCodexEvidence.buildHistoryBatch(batch,{});
+   const payload=JSON.parse(built.json);
+   assert.equal(payload.historyBatch.index,batch.index);
+   assert.equal(payload.conversationCorrelation.requests[0].turn,batch.records[0].turn);
+   assert.equal(payload.conversationCorrelation.requests.at(-1).turn,batch.records.at(-1).turn);
+   assert.equal(built.commitCount,0);
+   return payload.historyBatch.records.filter(r=>r.kind==="text");
+ });
+ assert.deepEqual(Array.from(actual,r=>r.text),messages.map(m=>m.text));
+});
+test("batch payload preserves metadata-only explicit links and excludes unrelated patches",()=>{
+ const key="example/repo@"+"a".repeat(40),foreign="example/repo@"+"c".repeat(40);
+ const data=example();
+ data.events=[key,foreign].map(k=>({type:"github_commit_ref",discovery:"conversation_scan",repository:"example/repo",commitSha:k.split("@")[1]}));
+ data.commits[foreign]={...data.commits[key],sha:foreign.split("@")[1]};
+ const batch={index:7,records:[{kind:"commit-reference",turn:82,role:"assistant",messageKey:"assistant:old",commit:key}],commitKeys:[key]};
+ const payload=JSON.parse(context.GcrCodexEvidence.buildHistoryBatch(batch,data).json);
+ assert.equal(payload.codeChangeUnits[0].turns[0],82);
+ assert.equal(payload.conversationCorrelation.requests[0].candidateCommits[0].evidence,"commit_link_in_assistant_reply");
+ assert.deepEqual(Object.keys(payload.commits),[key]);
+ assert.equal(payload.analysis.tasks.length,0);
+ assert.equal(payload.historyBatch.records[0].messageKey,"assistant:old");
+ assert.throws(()=>context.GcrCodexEvidence.buildHistoryBatch({...batch,commitKeys:[foreign]},data),/reference mismatch/);
+});
+test("history batch payload refuses oversized code evidence instead of dropping source patches",()=>{
+ const data=example(),key="example/repo@"+"a".repeat(40);
+ data.events=[{type:"github_commit_ref",discovery:"conversation_scan",repository:"example/repo",commitSha:key.split("@")[1]}];
+ data.commits[key].files[0].patch="x".repeat(151000);
+ const batch={index:1,records:[{kind:"commit-reference",turn:1,role:"assistant",messageKey:"a",commit:key}],commitKeys:[key]};
+ assert.throws(()=>context.GcrCodexEvidence.buildHistoryBatch(batch,data),/too large/);
+});

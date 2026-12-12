@@ -209,9 +209,76 @@ function planHistoryBatches(history) {
     uniqueCommits:allCommits.size,batches:batches.length}};
 }
 
+
+// Adapt each planned batch to the existing native Codex evidence contract.
+// Original turn IDs survive even when a single turn spans several batches.
+// Excerpts aid the existing report validator; the complete fragments remain
+// authoritative and are included verbatim in historyBatch.records.
+function historyBatchCorrelation(batch,commits){
+  const groups=new Map();
+  for(const record of batch.records){
+    if(!groups.has(record.turn))groups.set(record.turn,{user:[],assistant:[],refs:new Map()});
+    const group=groups.get(record.turn);
+    if(record.kind==="text")group[record.role].push(record.text);
+    else if(Object.hasOwn(commits,record.commit)){
+      const previous=group.refs.get(record.commit);
+      if(!previous||record.role==="assistant")group.refs.set(record.commit,record.role);
+    }
+  }
+  const requests=[...groups].map(([turn,g])=>{
+    const request=boundedExcerpt(g.user.join("\n"),700),reply=boundedExcerpt(g.assistant.join("\n"),1200);
+    const candidateCommits=[...g.refs].map(([commit,role])=>({commit,
+      evidence:role==="assistant"?"commit_link_in_assistant_reply":"commit_link_in_user_request",
+      confidence:"explicit_reference_not_authorship"}));
+    return {turn,request:request.text||"[Request text in another batch]",
+      assistantReported:reply.text||null,
+      contextOmitted:true,scope:candidateCommits.some(r=>r.evidence==="commit_link_in_assistant_reply")?"commit-linked":"context-only",
+      candidateCommits,matchTruncated:false};
+  });
+  const matched=new Set(requests.flatMap(r=>r.candidateCommits.map(c=>c.commit)));
+  return {available:true,capturedAt:null,scanMayBeIncomplete:true,requests,
+    matchedRequests:requests.filter(r=>r.candidateCommits.length).length,
+    unmatchedCommits:Object.keys(commits).filter(k=>!matched.has(k)).length,
+    limitation:"This is one chronological history batch. Excerpts are navigation aids; read all historyBatch.records. Original turn numbers are stable across batches. Missing context belongs to other batches, not invented evidence."};
+}
+function buildHistoryBatch(batch,exported){
+  const encoder=new TextEncoder();
+  if(!Number.isSafeInteger(batch?.index)||batch.index<1||!Array.isArray(batch.records)||!batch.records.length||
+      !Array.isArray(batch.commitKeys)||batch.commitKeys.length>8||encoder.encode(JSON.stringify(batch)).length>40000)
+    throw Error("Invalid cumulative history batch.");
+  const refs=new Set(),messages=new Map();
+  for(const r of batch.records){
+    if(!Number.isSafeInteger(r?.turn)||r.turn<0||!["user","assistant"].includes(r.role)||
+        typeof r.messageKey!=="string"||!r.messageKey||r.messageKey.length>200)throw Error("Invalid history record.");
+    let message=messages.get(r.messageKey);
+    if(!message){message={key:r.messageKey,role:r.role,text:"",github:{commits:[]},turn:r.turn};messages.set(r.messageKey,message);}
+    if(message.role!==r.role||message.turn!==r.turn)throw Error("Conflicting history record identity.");
+    if(r.kind==="text"){
+      if(typeof r.text!=="string"||!r.text.length||!Number.isSafeInteger(r.start)||r.start<0||
+          !Number.isSafeInteger(r.end)||r.end-r.start!==r.text.length||r.text.length>4000)
+        throw Error("Invalid history text fragment.");
+      message.text+=r.text;
+    }else if(r.kind==="commit-reference"&&typeof r.commit==="string"&&CORRELATION_KEY.test(r.commit)){
+      refs.add(r.commit);
+      const [repository,sha]=r.commit.split("@");message.github.commits.push({repository,sha});
+    }else throw Error("Invalid history record.");
+  }
+  if(refs.size!==batch.commitKeys.length||batch.commitKeys.some(k=>!refs.has(k))||new Set(batch.commitKeys).size!==refs.size)
+    throw Error("History batch reference mismatch.");
+  // Never import unrelated repository history, tasks, or cached patches.
+  // Source evidence must have an explicit reference in this batch.
+  const commits=Object.fromEntries(Object.entries(exported?.commits||{}).filter(([k])=>refs.has(k)));
+  const events=(exported?.events||[]).filter(e=>e?.type==="github_commit_ref"&&e.discovery==="conversation_scan"&&refs.has(String(e.repository).toLowerCase()+"@"+String(e.commitSha).toLowerCase()));
+  const data={analysis:{tasks:[],patterns:[],coverage:{historyBatch:batch.index},
+    limitations:["One batch of full-history analysis, not the entire conversation. Read every historyBatch record, including context-only fragments. Use exact original turn numbers and only supplied retrieved patches. Do not treat absent patches as verified changes."]},commits,events};
+  const snapshot={messages:[...messages.values()],truncated:true,coverage:{verifiedComplete:false}};
+  return globalThis.GcrCodexEvidence.build(data,snapshot,batch);
+}
+
 globalThis.GcrCodexEvidence = Object.freeze({
+  buildHistoryBatch,
   planHistoryBatches,
-  build(exported, snapshot = null) {
+  build(exported, snapshot = null, historyBatch = null) {
     if (!exported?.analysis || !Array.isArray(exported.analysis.tasks) ||
         !Array.isArray(exported.analysis.patterns) || !exported.commits ||
         typeof exported.commits !== "object")
@@ -250,7 +317,7 @@ globalThis.GcrCodexEvidence = Object.freeze({
         }))
       };
     }
-    const conversationCorrelation = correlateConversation(snapshot, commits);
+    const conversationCorrelation = historyBatch ? historyBatchCorrelation(historyBatch, commits) : correlateConversation(snapshot, commits);
     // Context-only reviews are useful when no task boundary/commit event was
     // captured; they must never claim verified source edits.
     if (!exported.analysis.tasks.length && !Object.keys(commits).length &&
@@ -292,6 +359,7 @@ globalThis.GcrCodexEvidence = Object.freeze({
       },
       commits,
       conversationCorrelation,
+      ...(historyBatch ? {historyBatch:{index:historyBatch.index,records:historyBatch.records,commitKeys:historyBatch.commitKeys}} : {}),
       codeChangeUnits,
       evidenceCoverage: {
         retrievedPatchCommits: Object.keys(commits).length,
