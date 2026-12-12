@@ -923,21 +923,15 @@ async function testConversationGitHub(tabId, passiveSnapshot = null) {
     // analysis and Auto Run continue using their existing passive snapshots.
     let structured;
     try{
-      await chrome.scripting.executeScript({target:{tabId},files:["structured-conversation-reader.js"]});
+      await chrome.scripting.executeScript({target:{tabId},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
       const result=await chrome.scripting.executeScript({target:{tabId},
         func:async expected=>globalThis.GcrStructuredConversationReader?.read(expected),args:[tab.url]});
       structured=result?.[0]?.result;
-    }catch{/* A private endpoint or injection failure must not break Analyze. */}
+    }catch{/* Report the structured retrieval failure; never start scrolling. */}
     const current=await chrome.tabs.get(tabId);
     if(current.url!==tab.url)throw Error("TEST: conversation changed during retrieval.");
-    if(structured?.ok&&structured.messages?.some(m=>m.role==="assistant"&&m.github?.commits?.length))rendered=structured;
-    if(!rendered){
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["live-archiver-reader.js"] });
-    const results = await chrome.scripting.executeScript({ target: { tabId },
-      func: async () => globalThis.GcrLiveArchiverReader?.testRead() });
-    rendered=results?.[0]?.result;
-    if(rendered?.ok)rendered.coverage={...rendered.coverage,structuredFallback:structured?.ok?"no-assistant-commit-links":structured?.reason||"unavailable"};
-    }
+    if(!structured?.ok)throw Error("Structured history retrieval failed: "+(structured?.reason||"unavailable")+". No scrolling performed.");
+    rendered=structured;
   }
   if (!rendered?.ok || !Array.isArray(rendered.messages) || rendered.messages.length > 160)
     throw Error(rendered?.error || "TEST: could not scan the current ChatGPT tab. Reload it and retry.");

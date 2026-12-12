@@ -46,8 +46,16 @@ function setup(html, transport = fetch, structuredPages = null) {
   ctx.importScripts = (...names) => names.forEach(name=>vm.runInContext(source(name),ctx));
   vm.runInContext(source("background.js"), ctx);
   return { requests, raw, injected, pageRequests, storageAccesses: () => storageAccesses,
-    send: () => new Promise(resolve => listener({ type: "testCodexGitHub", tabId: 9 },
-      { url: "chrome-extension://diagnostic/sidepanel.html" }, resolve)),
+    send: async () => {
+      if(!structuredPages){
+        dom.window.eval(source("live-archiver-reader.js"));
+        const snapshot=await dom.window.GcrLiveArchiverReader.testRead(true);
+        ctx.fixtureSnapshot=snapshot;
+        try{return await vm.runInContext("testConversationGitHub(9, fixtureSnapshot)",ctx);}
+        catch(e){return {ok:false,error:String(e?.message||e)};}
+      }
+      return new Promise(resolve => listener({type:"testCodexGitHub",tabId:9},{url:"chrome-extension://diagnostic/sidepanel.html"},resolve));
+    },
     build: response => ctx.GcrCodexEvidence.build(response.data, response.snapshot),
     close: () => dom.window.close() };
 }
@@ -156,13 +164,13 @@ test("structured current-chat pages feed actual Stage 2 evidence without invokin
   assert.equal(h.storageAccesses(),0);
  }finally{h.close();}
 });
-test("structured endpoint denial retains the existing DOM fallback",async()=>{
+test("structured endpoint denial never invokes the DOM reader or GitHub retrieval",async()=>{
  const sha=shas[0],h=setup(turn("user","u","Fix")+turn("assistant","a",'<a href="'+href(sha)+'">Commit</a>'),async()=>new Response("",{status:403}),[{status:403}]);
  try{
-  const r=await h.send();assert.equal(r.ok,true,r.error);
-  assert.equal(r.snapshot.coverage.structuredFallback,"http-403");
-  assert.ok(h.injected.includes("live-archiver-reader.js"));
-  assert.equal(r.diagnostics.discovered,1);
+  const r=await h.send();assert.equal(r.ok,false);
+  assert.match(r.error,/http-403.*No scrolling performed/);
+  assert.ok(!h.injected.includes("live-archiver-reader.js"));
+  assert.equal(h.requests.length,0);
   assert.equal(h.storageAccesses(),0);
  }finally{h.close();}
 });

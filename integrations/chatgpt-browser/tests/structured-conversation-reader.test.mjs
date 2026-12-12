@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+const vendor=readFileSync(new URL("../extension/third_party/clarinet.js",import.meta.url),"utf8");
 const source=readFileSync(new URL("../extension/structured-conversation-reader.js",import.meta.url),"utf8");
 const id="12345678-abcd-1234-abcd-123456789abc",url="https://chatgpt.com/c/"+id;
 const link="https://github.com/owner/repo/commit/"+"a".repeat(40);
@@ -9,13 +10,15 @@ const msg=(id,role,text,extra={})=>({id,author:{role},recipient:"all",content:{c
 const flat=(messages,has_previous_page=false,start_cursor="older")=>({conversation_id:id,messages,page_info:{has_previous_page,start_cursor}});
 function setup(pages){
  const calls=[];const location={href:url};
- const context=vm.createContext({URL,Date,AbortController,setTimeout,clearTimeout,location,fetch:async(path,options)=>{
+ const context=vm.createContext({URL,Date,AbortController,TextDecoder,setTimeout,clearTimeout,location,fetch:async(path,options)=>{
   calls.push({path,options});
   if(path==="/api/auth/session")return {ok:true,status:200,text:async()=>JSON.stringify({accessToken:"fixture-only-token"})};
   const page=pages.shift();if(!page)throw Error("Unexpected request");
   if(typeof page==="function")return page(location);
   return {ok:!page.status||page.status===200,status:page.status||200,text:async()=>JSON.stringify(page)};
  }});
+ context.self=context;
+ vm.runInContext(vendor,context);
  vm.runInContext(source,context);
  return {read:expected=>context.GcrStructuredConversationReader.read(expected||url),calls,location};
 }
@@ -66,7 +69,7 @@ test("old assistant evidence survives later user-only commit lists",async()=>{
  const r=await h.read();assert.equal(r.ok,true);assert.ok(r.messages.some(m=>m.key==="assistant:original-assistant"&&m.github.commits[0].url===link));
 });
 
-const oversized=()=>({ok:true,status:200,text:async()=>"x".repeat(16000001)});
+const oversized=()=>({ok:true,status:200,body:{getReader:()=>({read:async()=>({done:false,value:{byteLength:128*1024*1024+1}}),cancel:async()=>{},releaseLock(){}})}});
 test("oversized initial response retries smaller pages and still reads the complete conversation",async()=>{
  const h=setup([oversized,flat([msg("u2","user","Proceed"),msg("a2","assistant","Done")],true,"cursor-1"),
  flat([msg("u1","user","Fix"),msg("a1","assistant",link)])]);
@@ -99,4 +102,22 @@ test("oversized non-paginated legacy response reports its distinct limitation",a
 });
 test("rate limiting after a size reduction is not retried",async()=>{
  const h=setup([oversized,{status:429}]);const r=await h.read();assert.equal(r.reason,"http-429");assert.equal(h.calls.length,3);
+});
+
+test("large streamed tool data is discarded while real visible commits survive",async()=>{
+ const giant="z".repeat(17000000);
+ const fixture=JSON.stringify(flat([msg("u","user","Fix"),msg("tool","tool",giant),msg("a","assistant",link)]));
+ const bytes=new TextEncoder().encode(fixture);
+ let offset=0;
+ const h=setup([()=>({ok:true,status:200,body:{getReader:()=>({
+ read:async()=>offset>=bytes.length?{done:true}:{done:false,value:bytes.subarray(offset,offset+=65536)},
+ cancel:async()=>{},releaseLock(){}
+ })}})]);
+ const r=await h.read();assert.equal(r.ok,true);assert.equal(r.messages.length,2);
+ assert.equal(r.messages[1].github.commits[0].url,link);assert.equal(r.coverage.sizeReductions,0);
+ assert.equal(JSON.stringify(r).includes("zzzzzzzzzz"),false);
+});
+test("malformed or incomplete large response never returns partial evidence",async()=>{
+ const h=setup([()=>({ok:true,status:200,text:async()=>JSON.stringify(flat([msg("u","user","Fix"),msg("a","assistant",link)])).slice(0,-1)})]);
+ const r=await h.read();assert.equal(r.ok,false);assert.equal(r.messages,undefined);
 });
