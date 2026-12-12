@@ -251,7 +251,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
  if(mode==="observe")return publicState(state);
- if(mode!=="send"||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||state.draft||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent."};
+ if(!["send","sendExisting"].includes(mode)||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||(mode==="send"&&state.draft)||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent.",notClicked:true};
  const editor=state.editors[0];
  // The generated request is inserted once. Rich-text editors may represent
  // line breaks as blocks or nonbreaking spaces; compare normalized text.
@@ -277,7 +277,11 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   }
   return null;
  };
- editor.focus();document.execCommand("insertText",false,prompt);
+ if(mode==="sendExisting"){
+  if(!matches(editor))return {error:"The existing draft is not the verified Auto Run prompt. Nothing sent.",notClicked:true};
+ }else{
+  editor.focus();document.execCommand("insertText",false,prompt);
+ }
  let reason="Send button not enabled yet.";
  for(let i=0;i<40;i++){
   await new Promise(r=>setTimeout(r,i===0?1000:300));
@@ -292,7 +296,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   // One verified click only. Receipt is checked by the state machine.
   send.click();return {clicked:true};
  }
- return {error:reason+" Draft left intact; no automatic retry."};
+ return {error:reason+" Draft left intact. Stop and restart Auto Run to retry its verified draft.",notClicked:true};
 }
 async function projectLoopObserve(s,mode="observe",token=s.token,prompt="",expected=""){
  const tab=await chrome.tabs.get(s.tabId);
@@ -300,6 +304,18 @@ async function projectLoopObserve(s,mode="observe",token=s.token,prompt="",expec
  const result=await chrome.scripting.executeScript({target:{tabId:s.tabId},func:projectLoopPage,args:[s.url,mode,token,prompt,expected]});
  if(!result[0]?.result)throw Error("Could not inspect the project conversation.");
  return result[0].result;
+}
+// An explicit restart can reuse the exact unsent draft from an earlier
+// confirmed no-click result. Unknown receipts and human drafts are never retried.
+async function projectLoopSubmit(s,token,prompt,signature,existing=false){
+ const latest=await projectLoopRead();
+ if(latest?.id!==s.id||latest.phase!=="submitting"||latest.token!==token)return;
+ const sent=await projectLoopObserve(latest,existing?"sendExisting":"send",token,prompt,signature);
+ if(!sent.clicked){
+  await projectLoopPatch(s.id,{phase:"paused",retryableDraft:sent.notClicked===true,message:String(sent.error||"Unconfirmed submission. Check the conversation.").slice(0,300)});
+  return;
+ }
+ await projectLoopPatch(s.id,{sentAt:Date.now(),pendingDraft:null,retryableDraft:false,message:"Step submitted. Waiting for the conversation to acknowledge it…"});
 }
 async function projectLoopTick(){
  if(projectLoopBusy)return;
@@ -313,12 +329,32 @@ async function projectLoopTick(){
   if(snap.approval){await projectLoopPatch(s.id,{phase:"paused",message:"Human approval is required. Check the conversation."});return;}
   if(Date.now()-s.progressAt>PROJECT_LOOP_TIMEOUT)throw Error("No completed step within 30 minutes. Check the conversation before restarting.");
   if(s.phase==="preparing"){
-   if(snap.generating||snap.draft||!snap.hasReply||snap.role!=="assistant")return;
+   if(snap.generating){
+    if(s.message!=="Waiting for ChatGPT to finish its current reply…")await projectLoopPatch(s.id,{message:"Waiting for ChatGPT to finish its current reply…"});
+    return;
+   }
+   if(snap.draft){
+    const pending=s.pendingDraft;
+    if(!s.retryableDraft||!pending?.prompt||pending.signature!==snap.signature){
+     await projectLoopPatch(s.id,{phase:"paused",message:"An existing draft is blocking Auto Run. Clear the composer once, then start Auto Run again. Nothing was overwritten."});
+     return;
+    }
+    if(!snap.hasReply||snap.role!=="assistant"){await projectLoopPatch(s.id,{phase:"paused",message:"The conversation changed. Clear the old draft before starting again."});return;}
+    const intent=await projectLoopPatch(s.id,{phase:"submitting",token:pending.token,sentAt:Date.now(),retryableDraft:false,progressAt:Date.now(),message:"Sending the verified existing Auto Run draft…"});
+    if(intent?.id===s.id&&intent.phase==="submitting")await projectLoopSubmit(intent,pending.token,pending.prompt,pending.signature,true);
+    return;
+   }
+   if(!snap.hasReply||snap.role!=="assistant"){
+    if(s.message!=="Waiting for a completed project reply to appear…")await projectLoopPatch(s.id,{message:"Waiting for a completed project reply to appear…"});
+    return;
+   }
+   // A discarded previous draft is no longer eligible for recovery.
+   if(s.pendingDraft)await projectLoopPatch(s.id,{pendingDraft:null,retryableDraft:false});
    await projectLoopPrepare(s);return;
   }
   if(s.phase==="submitting"){
    // The durable intent precedes the click. Never retry a lost receipt.
-   if(snap.ownUser){await projectLoopPatch(s.id,{phase:"waiting",seenUser:true,stable:null,progressAt:Date.now(),message:"Waiting for ChatGPT to finish this step…"});return;}
+   if(snap.ownUser){await projectLoopPatch(s.id,{phase:"waiting",pendingDraft:null,retryableDraft:false,seenUser:true,stable:null,progressAt:Date.now(),message:"Waiting for ChatGPT to finish this step…"});return;}
    if(Date.now()-s.sentAt>20000)throw Error("Submission could not be confirmed. Check the chat before restarting.");
    return;
   }
@@ -352,13 +388,9 @@ async function projectLoopTick(){
   if(typeof chatFixBusy!=="undefined"&&chatFixBusy)return;
   const analysis=await projectLoopContext(s.url,s.project);
   const token=crypto.randomUUID(),prompt=projectLoopPrompt(token,s.steps+(s.phase==="waiting"&&!recovery?2:1),snap.context,recovery,analysis);
-  const intent=await projectLoopPatch(s.id,{phase:"submitting",project:s.project||analysis.repository||null,token,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
+  const intent=await projectLoopPatch(s.id,{phase:"submitting",project:s.project||analysis.repository||null,token,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
   if(intent?.id!==s.id||intent.phase!=="submitting"||intent.token!==token)return;
-  const latest=await projectLoopRead();if(latest?.id!==s.id||latest.phase!=="submitting"||latest.token!==token)return;
-  const sent=await projectLoopObserve(intent,"send",token,prompt,snap.signature);
-  if(!sent.clicked)throw Error(sent.error||"Unconfirmed submission. Check the conversation.");
-  // Wait for the exact user marker on the next tick, never send twice.
-  await projectLoopPatch(s.id,{sentAt:Date.now(),message:"Step submitted. Waiting for the conversation to acknowledge it…"});
+  await projectLoopSubmit(intent,token,prompt,snap.signature);
  }catch(e){if(s)await projectLoopPatch(s.id,{phase:"paused",message:String(e?.message||"Auto Run paused.").slice(0,300)});}
  finally{projectLoopBusy=false;}
 }
@@ -381,7 +413,11 @@ async function handleProjectLoop(message,sender){
  }
  if(projectLoopBusy||(typeof chatFixBusy!=="undefined"&&chatFixBusy))return {ok:false,error:"Previous operation is finishing. Try again."};
  const id=crypto.randomUUID();
- const state=await projectLoopUpdate(s=>projectLoopActive(s)?s:{id,tabId:target.id,url,project:null,phase:"preparing",steps:0,token:null,stable:null,progressAt:Date.now(),message:"Finding the analysis for this conversation…"});
+ const state=await projectLoopUpdate(s=>{
+  if(projectLoopActive(s))return s;
+  const retry=s?.phase==="paused"&&s.url===url&&s.tabId===target.id&&s.retryableDraft===true&&s.pendingDraft;
+  return {id,tabId:target.id,url,project:retry?s.project:null,phase:"preparing",steps:retry?s.steps:0,token:null,stable:null,progressAt:Date.now(),pendingDraft:retry?s.pendingDraft:null,retryableDraft:Boolean(retry),recovering:retry?Boolean(s.recovering):false,message:"Checking the conversation and composer…"};
+ });
  if(state.id!==id)return {ok:false,error:"Auto Run is already active."};
  await chrome.alarms.create(PROJECT_LOOP_ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});
  void projectLoopTick();

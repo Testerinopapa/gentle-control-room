@@ -9,7 +9,7 @@ function harness(){
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
  let archive=[{raw:JSON.stringify(report)}],historyKeys=[ref],liveKeys=[],liveMessages=[],scanMessages=[],analyses=0;
- let analyzedReport=report,direct=null,sharedAnalyses=0;
+ let analyzedReport=report,direct=null,sharedAnalyses=0,sendResult={clicked:true};
  const sent=[];
  const ctx=vm.createContext({
   Date:{now:()=>time},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
@@ -22,14 +22,14 @@ function harness(){
   runRepositoryReview:async(repo,_window,_archive,permitted)=>{if(repo!==project||!await permitted())throw Error("Wrong project or stopped");analyses++;const raw=JSON.stringify({...analyzedReport,projectReview:{repository:project}});archive=[{raw},...archive];return {head:"a".repeat(40)};},
   chrome:{storage:{local:{get:async()=>({})},session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
    tabs:{get:async id=>({id,url:"https://chatgpt.com/c/project"})},
-   scripting:{executeScript:async ({args,files})=>{if(files)return [];if(!args)return [{result:{ok:true,messages:scanMessages}}];if(args[1]==="send"){sent.push(args);return [{result:{clicked:true}}];}return [{result:snapshot}];}},
+   scripting:{executeScript:async ({args,files})=>{if(files)return [];if(!args)return [{result:{ok:true,messages:scanMessages}}];if(["send","sendExisting"].includes(args[1])){sent.push(args);return [{result:sendResult}];}return [{result:snapshot}];}},
    runtime:{getURL:path=>"chrome-extension://test/"+path},
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
  vm.runInContext(source,ctx);
  const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports,projectLoopProject,projectLoopPrepare,projectLoopRepositoryFrom,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+ return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
@@ -295,4 +295,32 @@ test("composer submission waits for rich text and the actual Send control, never
  const snap=await page("https://chatgpt.com/c/project","observe",token,"","");
  const result=await page("https://chatgpt.com/c/project","send",token,prompt,snap.signature);
  assert.equal(result.clicked,true);assert.equal(typed,1);assert.equal(clicked,1);assert.equal(wrong,0);
+});
+
+test("preparing with a leftover draft pauses immediately rather than hanging at analysis lookup",async()=>{
+ const h=harness();h.seed("preparing",{project:null});h.setSnapshot({draft:true});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/Clear the composer once/);assert.equal(h.sent.length,0);assert.equal(h.analysisCount(),0);
+});
+test("a known no-click draft is retried on explicit restart, never inserted twice",async()=>{
+ const h=harness();h.seed();h.setSendResult({error:"Composer Send button not enabled.",notClicked:true});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.get().phase,"paused");assert.equal(h.get().retryableDraft,true);
+ const original=h.sent[0][3],token=h.get().token;
+ h.setSnapshot({draft:true});h.setSendResult({clicked:true});
+ const r=await h.run.handleProjectLoop({type:"projectLoopStart",tabId:7},h.panel);assert.equal(r.ok,true);
+ // The Start handler schedules a tick asynchronously; drain it before observing.
+ for(let i=0;i<30;i++)await Promise.resolve();
+ await h.run.projectLoopTick();for(let i=0;i<30;i++)await Promise.resolve();
+ assert.equal(h.sent.length,2);assert.equal(h.sent[1][1],"sendExisting");assert.equal(h.sent[1][3],original);assert.equal(h.get().token,token);
+ assert.equal(h.get().retryableDraft,false);
+});
+test("ambiguous click outcome cannot authorize a draft retry",async()=>{
+ const h=harness();h.seed();h.setSendResult({error:"Unknown submission result"});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.get().phase,"paused");assert.equal(h.get().retryableDraft,false);
+});
+test("preparation status describes the actual wait instead of claiming analysis is being searched",async()=>{
+ const h=harness();h.seed("preparing",{project:null});h.setSnapshot({generating:true});
+ await h.run.projectLoopTick();assert.match(h.get().message,/finish its current reply/);
+ h.setSnapshot({generating:false,hasReply:false,role:"user"});await h.run.projectLoopTick();assert.match(h.get().message,/completed project reply/);
 });
