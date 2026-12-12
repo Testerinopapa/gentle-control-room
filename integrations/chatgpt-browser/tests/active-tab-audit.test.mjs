@@ -550,3 +550,14 @@ test("saved website coverage deduplicates exact URLs and review rules, excludes 
  const many=Array.from({length:25},(_,i)=>make("https://example.com/p"+i,"p"+i,[]));
  assert.equal(context.buildSiteAuditCoverage(current,many).pageCount,20);
 });
+
+test("local-only approved capture saves without invoking the native bridge",async()=>{
+ const s=setup();const r=await s.preview();
+ assert.equal(r.ok,true);
+ const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:true},s.side);
+ assert.equal(a.ok,true);assert.equal(s.calls.length,0);
+ assert.equal(a.reports[0].codexStatus,"skipped");assert.equal(a.reports[0].codexError,null);
+ assert.equal(a.reports[0].engineCoverage.find(x=>x.id==="codex").status,"not-assessed");
+ assert.equal(a.reports[0].observations.length,2);
+ assert.equal((await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:true},s.side)).ok,false);
+});

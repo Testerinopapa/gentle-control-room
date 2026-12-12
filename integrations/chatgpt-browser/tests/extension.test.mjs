@@ -2822,7 +2822,7 @@ test("one trusted audit click captures and approves the same snapshot; failures 
    await ctx.auditCurrentPage({isTrusted:scenario!=="untrusted"});
    if(scenario==="success"){
     assert.equal(messages.length,2);
-    assert.deepEqual(messages[1],{type:"activeAuditAnalyze",id:"single-use-snapshot",approved:true});
+    assert.deepEqual(messages[1],{type:"activeAuditAnalyze",id:"single-use-snapshot",approved:true,localOnly:true});
     assert.match(doc.getElementById("active-audit-status").textContent,/Audit complete/);
    }else{
     assert.ok(!messages.some(m=>m.type==="activeAuditAnalyze"));
@@ -3028,6 +3028,26 @@ test("hidden current address is resolved by optional tab metadata permission wit
      assert.deepEqual(requests,[{permissions:["tabs"]},{origins:["https://example.com/*"]}]);
      assert.equal(audits.length,1);assert.equal(audits[0].url,"https://example.com/");
    }
+  }finally{dom.window.close();}
+ }
+});
+
+test("recent completed exact-page audit is reused without new captures; refresh bypasses reuse",async()=>{
+ for(const scenario of ["cached","refresh","old","other","incomplete"]){
+  const dom=new JSDOM(markup),doc=dom.window.document,previews=[],analyses=[];
+  const report={id:"cached",mode:"active-tab",source:"local-automated-checks",scope:"security",url:scenario==="other"?"https://example.com/other":"https://example.com/",createdAt:new Date(Date.now()-(scenario==="old"?90000000:1000)).toISOString(),headers:{status:scenario==="incomplete"?"not-captured":"completed"},security:{status:"completed"},summary:"Saved report",observations:[]};
+  try{
+   const ctx=vm.createContext({URL,document:doc,setInterval(){},chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
+    if(m.type==="activeAuditReadHistory")return {ok:true,reports:[report]};
+    if(m.type==="activeAuditPreview"){previews.push(m);return {ok:true,id:"new"};}
+    if(m.type==="activeAuditAnalyze"){analyses.push(m);return {ok:true,reports:[report]};}
+    return {ok:true,allowed:false,running:false,status:""};
+   }}}});
+   vm.runInContext(panelSource,ctx);await tick();
+   doc.getElementById("active-audit-force-refresh").checked=scenario==="refresh";
+   await ctx.auditCurrentPage({isTrusted:true});
+   if(scenario==="cached"){assert.equal(previews.length,0);assert.equal(analyses.length,0);assert.match(doc.getElementById("active-audit-status").textContent,/Reused/);}
+   else{assert.equal(previews.length,1);assert.equal(analyses[0].localOnly,true);}
   }finally{dom.window.close();}
  }
 });

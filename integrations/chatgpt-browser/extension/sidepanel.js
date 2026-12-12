@@ -98,6 +98,9 @@ fixButton?.addEventListener("click",async()=>{
 
 const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status");
 let auditStopRequested=false;
+function reusableAuditReport(reports,url,now=Date.now()){
+  return Array.isArray(reports)?reports.find(r=>r?.mode==="active-tab"&&r.source==="local-automated-checks"&&r.scope==="security"&&r.url===url&&r.headers?.status==="completed"&&r.security?.status==="completed"&&Number.isFinite(Date.parse(r.createdAt))&&now-Date.parse(r.createdAt)>=0&&now-Date.parse(r.createdAt)<86400000):null;
+}
 function parseAuditPageQueue(currentUrl,raw,origin){
   const lines=String(raw||"").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   if(lines.length>4)throw Error("Enter at most four additional public page addresses.");
@@ -204,6 +207,8 @@ async function auditCurrentPage(event){
   auditStatus.textContent="Running security checks (one normal page reload for headers)…";
   const queueInput=document.getElementById("active-audit-page-queue");
   const rawQueue=queueInput?.value||"";
+  const forceRefresh=document.getElementById("active-audit-force-refresh")?.checked===true;
+  const includeCodex=document.getElementById("active-audit-include-codex")?.checked===true;
   let completed=0,total=1,discoveryNote="";
   try{
     const selected=displayedAuditTab;
@@ -229,6 +234,19 @@ async function auditCurrentPage(event){
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin||(selected.url&&tab.url!==selected.url))
       throw Error("The active page does not match the approved page, or Edge still withholds access. No evidence collected.");
     const queue=parseAuditPageQueue(tab.url,rawQueue,origin);
+    if(!forceRefresh&&!rawQueue.trim()&&!includeCodex){
+      const stored=await chrome.runtime.sendMessage({type:"activeAuditReadHistory"});
+      const cached=stored?.ok&&reusableAuditReport(stored.reports,tab.url);
+      const current=await activeTab();
+      if(current?.id!==tab.id||current.url!==tab.url||current.pendingUrl)throw Error("The selected page changed. Audit stopped.");
+      if(cached){
+        showAuditReports(stored.reports);
+        const select=document.getElementById("audit-history-select");
+        selectedReportId=cached.id;if(select)select.value=cached.id;renderAuditReport();
+        auditStatus.textContent="Reused a completed audit from the last 24 hours. No new page checks or navigation. Select Refresh saved audit to run fresh checks.";
+        return;
+      }
+    }
     total=queue.length;
     if(queueInput)queueInput.disabled=true;
     if(total>1||!rawQueue.trim()){captureButton.disabled=false;captureButton.textContent="Stop audit";}
@@ -256,7 +274,7 @@ async function auditCurrentPage(event){
         throw Error("The page returned an HTTP error. Remaining pages were not visited.");
       }
       auditStatus.textContent="Preparing report · page "+(i+1)+" of "+total+"…";
-      const result=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id:r.id,approved:true});
+      const result=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:!includeCodex});
       if(!result?.ok)throw Error(result?.error||"Analysis failed.");
       completed++;
       showAuditReports(result.reports||[],true);
@@ -396,7 +414,8 @@ function renderAuditReport(){
     }
     target.appendChild(article);}
   if(report.scope!=="security"&&report.performance){const details=document.createElement("details");addAuditText(details,"summary","Current session performance");for(const [k,v] of Object.entries(report.performance))addAuditText(details,"p",k+": "+(v===null?"Unavailable":v+" ms"));target.appendChild(details);}
-  if(report.codexStatus==="not-needed")addAuditText(target,"p","No security review signals for Codex to interpret. Coverage remains limited.");
+  if(report.codexStatus==="skipped")addAuditText(target,"p","Optional Codex interpretation not requested. Local findings saved.");
+  else if(report.codexStatus==="not-needed")addAuditText(target,"p","No security review signals for Codex to interpret. Coverage remains limited.");
   else if(report.codexStatus&&report.codexStatus!=="completed"){
     addAuditText(target,"p","Optional Codex commentary: "+report.codexStatus+". Local findings are unaffected.");
     if(report.codexError){
