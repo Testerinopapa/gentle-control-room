@@ -1,7 +1,7 @@
 "use strict";
 
 // Load deterministic evidence analysis locally in this classic MV3 worker.
-importScripts("active-tab-audit.js", "vendor/csp-evaluator.js", "csp-policy-review.js", "zap-passive.js", "security-headers.js", "analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js", "project-loop.js");
+importScripts("active-tab-audit.js", "vendor/csp-evaluator.js", "csp-policy-review.js", "zap-passive.js", "security-headers.js", "analysis.js", "codex-evidence.js", "codex-report.js", "auto-analyze.js", "repository-review.js", "remediation.js", "chat-fix.js");
 
 // Standalone Edge extension. No native host, Windows process, remote analysis
 // provider, or privileged filesystem access is required.
@@ -1323,7 +1323,6 @@ async function codeAnalyzerSync(message,sender) {
   if (message.type==="codeAnalyzerClearLatest") {
     await queueCodeAnalyzerWrite(async()=>{
       await chrome.storage.local.remove(CODEANALYZER_ARCHIVE);
-      await chrome.storage.local.remove(CONVERSATION_REPORTS);
       await chrome.storage.local.remove(CODEANALYZER_LATEST);
       await chrome.storage.session.remove(CODEANALYZER_LATEST);
     });
@@ -1331,25 +1330,7 @@ async function codeAnalyzerSync(message,sender) {
   }
   return storeAnalyzedReport(message.raw);
 }
-// Local-only index of the exact successful analysis for each conversation.
-const CONVERSATION_REPORTS="gcrConversationReportsV1";
-function boundedConversationReports(entries){
- const out=[],seen=new Set();
- for(const e of entries){
-  if(!validCodeAnalyzerEntry(e)||!/^[a-f0-9]{64}$/.test(e.key||"")||!Array.isArray(e.repositories)||!e.repositories.length||!e.repositories.every(repo=>REPOSITORY.test(repo)&&!repo.split("/").some(p=>p==="."||p===".."))||seen.has(e.key))continue;
-  const next=[...out,{key:e.key,id:e.id,raw:e.raw,repositories:[...new Set(e.repositories.map(r=>r.toLowerCase()))]}];
-  if(next.length>12||codeAnalyzerBytes(JSON.stringify(next))>1500000)break;
-  out.push(next.at(-1));seen.add(e.key);
- }
- return out;
-}
-async function readConversationAnalysis(url){
- const key=await autoAnalysisKey(url);
- if(!key)return null;
- const records=(await chrome.storage.local.get(CONVERSATION_REPORTS))[CONVERSATION_REPORTS];
- return boundedConversationReports(Array.isArray(records)?records:[]).find(e=>e.key===key)||null;
-}
-async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true,context=null){
+async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true){
   if (typeof raw!=="string"||new TextEncoder().encode(raw).length>250000) return {ok:false,error:"Invalid report size"};
   let report;try{report=JSON.parse(raw);}catch{return {ok:false,error:"Invalid report JSON"};}
   if(report.schema!=="codeanalyzer.work-report.v1"||report.source!=="gentle-control-room"||!Array.isArray(report.tasks)||!Array.isArray(report.findings)||!Array.isArray(report.recommendations))return {ok:false,error:"Invalid report format"};
@@ -1362,18 +1343,6 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true,cont
     // Update both keys together; no report is acknowledged before storage.
     if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
     await chrome.storage.local.set({[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive});
-    // Optional Auto Run association: never make the original Analyze workflow
-    // depend on this secondary index. Keep it serialized with the archive.
-    if(context?.key&&context.repositories?.length){
-      try{
-        if(await permitted()){
-          const prior=(await chrome.storage.local.get(CONVERSATION_REPORTS))[CONVERSATION_REPORTS];
-          const index=boundedConversationReports([{...entry,key:context.key,repositories:context.repositories},...(Array.isArray(prior)?prior:[])]);
-          if(index.some(e=>e.id===id&&e.key===context.key)&&await permitted())
-            await chrome.storage.local.set({[CONVERSATION_REPORTS]:index});
-        }
-      }catch{/* The main report is already saved. Auto Run can use existing evidence. */}
-    }
   });
   return {ok:true,id,...await deliverCodeAnalyzerReport(id,silent)};
 }
@@ -1401,9 +1370,6 @@ async function runWebsiteAudit(message,sender){
   finally{if(analysisRunning===job)analysisRunning=null;}
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if(["projectLoopStart","projectLoopStop","projectLoopRead"].includes(message?.type)){
-    handleProjectLoop(message,sender).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"Auto Run failed.").slice(0,300)}));return true;
-  }
   if(["activeAuditPreview","activeAuditAnalyze","activeAuditCancel","activeAuditReadHistory"].includes(message?.type)){
     handleActiveTabAudit(message,sender).then(respond).catch(()=>respond({ok:false,error:"Active tab audit failed."}));return true;
   }
