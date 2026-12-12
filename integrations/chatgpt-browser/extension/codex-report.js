@@ -40,7 +40,7 @@ function codexCapabilityProblem(result) {
 // Never send metadata-only or unlinked patches as a successful Stage 2 run.
 // Strictly validate model-produced suggestions against the actual outbound evidence.
 // Rendering is plain text; suggestions are never executed or written to project files.
-function formatActionableReport(raw, payload) {
+function formatActionableReport(raw, payload, validatedPatchRefs = null) {
   let report;
   try { report = JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i, "$1")); }
   catch { throw Error("Codex did not return a structured improvement report. Retry analysis."); }
@@ -116,7 +116,7 @@ function formatActionableReport(raw, payload) {
   }
   if(report.codeAssessment!==undefined){
     const a=report.codeAssessment,dimensions=new Set(["correctness","maintainability","simplicity","security","compatibility","fit"]);
-    const validPatch=e=>e&&str(e.commit,200)&&/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}@[a-fA-F0-9]{40}$/.test(e.commit)&&![".",".."].includes(e.commit.split("@")[0].split("/")[1])&&str(e.path,300)&&Object.hasOwn(payload.commits||{},e.commit)&&payload.commits[e.commit].files?.some(f=>f.path===e.path&&typeof f.patch==="string"&&f.patch.trim().length>0);
+    const validPatch=e=>e&&str(e.commit,200)&&/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}@[a-fA-F0-9]{40}$/.test(e.commit)&&![".",".."].includes(e.commit.split("@")[0].split("/")[1])&&str(e.path,300)&&Object.hasOwn(payload.commits||{},e.commit)&&payload.commits[e.commit].files?.some(f=>f.path===e.path&&((typeof f.patch==="string"&&f.patch.trim().length>0)||validatedPatchRefs?.has(JSON.stringify([e.commit,e.path]))));
     if(!a||a.version!==1||!Array.isArray(a.criteria)||a.criteria.length!==6||
       new Set(a.criteria.map(c=>c?.dimension)).size!==6||a.criteria.some(c=>!c||!dimensions.has(c.dimension)||
        !["strong","mixed","weak","unassessed"].includes(c.rating)||!str(c.reason,500)||!Array.isArray(c.evidence)||c.evidence.length>6||
@@ -188,6 +188,44 @@ function attachGitHubVerification(report, records) {
   const cited=new Set([...(report.tasks||[]),...report.findings].flatMap(x=>x.evidence.filter(e=>Object.hasOwn(e,"commit")).map(e=>e.commit)));
   return {...report,githubVerification:records.filter(r=>cited.has(r.commit)).slice(0,8)};
 }
+
+// Reduce validated reports, never raw conversation or reconstructed patches.
+// Report-local IDs are scoped by child; source turn/commit/file IDs remain
+// original. The reducer receives every child summary, finding and task.
+function historySynthesisPayload(left,right){
+  const compact=r=>({
+    summary:r.summary,limitations:r.limitations,
+    tasks:(r.tasks||[]).map(({id,title,objective,implementation,status,verification,practices,blocker,evidence})=>({id,title,objective,implementation,status,verification,practices,blocker,evidence})),
+    findings:r.findings.map(({id,kind,title,observation,hypothesis,impact,evidence})=>({id,kind,title,observation,hypothesis,impact,evidence})),
+    actions:r.actions.map(({findingId,kind,priority,title,destination,validation})=>({findingId,kind,priority,title,destination,validation})),
+    ...(r.approachAssessment?{approachAssessment:r.approachAssessment}:{}),
+    ...(r.codeAssessment?{codeAssessment:r.codeAssessment}:{}),
+    ...(r.clientCopy?{clientCopy:r.clientCopy}:{})
+  });
+  const children=[left,right].map(c=>({firstBatch:c.firstBatch,lastBatch:c.lastBatch,report:compact(c.report)}));
+  const turns=new Set(),commits=Object.create(null),validatedPatchRefs=new Set();
+  function add(e){
+    if(Number.isSafeInteger(e?.turn)&&e.turn>0)turns.add(e.turn);
+    else if(typeof e?.commit==="string"&&typeof e?.path==="string"){
+      if(!Object.hasOwn(commits,e.commit))commits[e.commit]={files:[]};
+      if(!commits[e.commit].files.some(f=>f.path===e.path))commits[e.commit].files.push({path:e.path});
+    }
+  }
+  for(const child of children){
+    const r=child.report;
+    for(const item of [...r.tasks,...r.findings])for(const e of item.evidence)add(e);
+    for(const c of r.codeAssessment?.criteria||[])for(const e of c.evidence){
+      add(e);validatedPatchRefs.add(JSON.stringify([e.commit,e.path]));
+    }
+  }
+  const payload={analysis:{tasks:[],patterns:[],coverage:{},limitations:["Synthesis of previously validated batch reports. No new raw patches or execution evidence are supplied."]},
+    commits,conversationCorrelation:{requests:[...turns].sort((a,b)=>a-b).map(turn=>({turn}))},codeChangeUnits:[],
+    historySynthesis:{children}};
+  const json=JSON.stringify(payload);
+  if(new TextEncoder().encode(json).length>150000)throw Error("Consolidation evidence exceeds the review size limit.");
+  return {json,payload,validatedPatchRefs};
+}
+
 function buildCodeAnalyzerReport(report, now = new Date()) {
   const refs = list => list.map(ref => Object.hasOwn(ref,"turn") ? {turn:ref.turn} : {commit:ref.commit,path:ref.path});
   const observedFiles=new Set([...(report.tasks||[]),...report.findings].flatMap(t=>t.evidence.filter(e=>Object.hasOwn(e,"commit")).map(e=>JSON.stringify([e.commit,e.path]))));

@@ -182,6 +182,46 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
     coverage:{...plan.coverage,completedBatches:completed,submissions}};
 }
 
+
+// Balanced reduction avoids a latest-batch-only report and avoids repeatedly
+// passing an increasingly large accumulated transcript into the bridge.
+// A failed reduction never returns a complete consolidated report.
+async function consolidateHistoryReports(review,job,requireConsent){
+  if(!Array.isArray(review?.reports)||!review.reports.length||
+      review.coverage?.completedBatches!==review.coverage?.batches||
+      review.coverage?.submissions!==review.reports.length)
+    throw Error("All history batches must finish before consolidation.");
+  let nodes=review.reports.map(({batch,report})=>({firstBatch:batch,lastBatch:batch,report}));
+  if(nodes.some((n,i)=>!Number.isSafeInteger(n.firstBatch)||n.firstBatch<1||
+      n.firstBatch>review.coverage.batches||(i&&n.firstBatch<nodes[i-1].lastBatch))||
+      new Set(nodes.map(n=>n.firstBatch)).size!==review.coverage.batches)
+    throw Error("History report coverage mismatch.");
+  while(nodes.length>1){
+    const next=[];
+    for(let i=0;i<nodes.length;i+=2){
+      if(i+1===nodes.length){next.push(nodes[i]);continue;}
+      const left=nodes[i],right=nodes[i+1];
+      const synthesis=historySynthesisPayload(left,right);
+      await requireConsent();
+      const result=await requestNativeCodex({type:"codex_analyze",version:1,approved:true,evidence:synthesis.json},job);
+      const problem=codexResponseProblem(result);
+      if(problem)throw Error(problem);
+      await requireConsent();
+      const formatted=formatActionableReport(result.output,synthesis.payload,synthesis.validatedPatchRefs);
+      next.push({firstBatch:left.firstBatch,lastBatch:right.lastBatch,report:formatted.report});
+    }
+    nodes=next;
+  }
+  await requireConsent();
+  const coverage=review.coverage;
+  const limitations=[
+    "Full visible-text history processed: "+coverage.messages+" messages across "+coverage.turns+" user requests and "+coverage.completedBatches+" chronological batches.",
+    "The dashboard report is a condensed synthesis of all completed batch reviews; its display limits do not enumerate every individual change.",
+    ...(review.unavailable?.length?["Source patches unavailable for "+review.unavailable.length+" explicit commit reference(s); their outcomes remain unverified."]:[])
+  ];
+  return {...nodes[0].report,limitations:[...limitations,...nodes[0].report.limitations.filter(l=>!limitations.includes(l))].slice(0,12)};
+}
+
 async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null};

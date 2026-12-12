@@ -99,3 +99,48 @@ test("a failed or revoked batch stops further submissions without returning comp
  await assert.rejects(h2.run(undefined,i=>{if(i===2)h2.deny();}),/Consent revoked/);
  assert.equal(h2.requests.length,1);
 });
+
+
+test("consolidation considers every chronological report through a balanced reduction and preserves citations",async()=>{
+ const reportSource=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8");
+ const key="owner/repo@"+sha,requests=[];
+ const leaf=(i)=>({version:1,summary:"History "+i,limitations:[],tasks:[],actions:[],findings:[{id:"F1",kind:"win",title:"Change "+i,observation:"Observed "+i,hypothesis:"Unknown",impact:"Improved workflow",evidence:[{turn:i},{commit:key,path:"src/file"+i+".js"}]}]});
+ const ctx=vm.createContext({chrome:{},TextEncoder,send:async m=>{
+   const p=JSON.parse(m.evidence);requests.push(p);
+   const children=p.historySynthesis.children;
+   const findings=children.flatMap(c=>c.report.findings).map((f,i)=>({...f,id:"F"+(i+1)}));
+   return {ok:true,output:JSON.stringify({version:1,summary:children.map(c=>c.report.summary).join(" + "),limitations:[],tasks:[],actions:[],findings})};
+ }});
+ vm.runInContext(reportSource+"\n"+source,ctx);
+ vm.runInContext("requestNativeCodex=async(message)=>send(message)",ctx);
+ const consolidate=vm.runInContext("consolidateHistoryReports",ctx);
+ const review={reports:[1,2,3,4].map(i=>({batch:i,report:leaf(i)})),coverage:{batches:4,completedBatches:4,submissions:4,messages:8,turns:4},unavailable:["owner/repo@"+"b".repeat(40)]};
+ const result=await consolidate(review,{},async()=>{});
+ assert.equal(requests.length,3);
+ assert.equal(result.summary,"History 1 + History 2 + History 3 + History 4");
+ assert.deepEqual(Array.from(result.findings,f=>f.evidence[0].turn),[1,2,3,4]);
+ assert.match(result.limitations[0],/8 messages.*4 user requests.*4 chronological batches/);
+ assert.match(result.limitations[2],/unavailable for 1/);
+ assert.ok(requests.every(p=>Object.values(p.commits).every(c=>c.files.every(f=>!Object.hasOwn(f,"patch")))));
+ await assert.rejects(consolidate({...review,coverage:{...review.coverage,completedBatches:3}}, {},async()=>{}),/All history batches/);
+ await assert.rejects(consolidate(review,{},async()=>{throw Error("Consent revoked");}),/Consent revoked/);
+ assert.equal(requests.length,3);
+});
+test("synthesis rejects fabricated evidence and does not manufacture raw patch proof",async()=>{
+ const reportSource=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8");
+ const ctx=vm.createContext({TextEncoder});
+ vm.runInContext(reportSource,ctx);
+ const key="owner/repo@"+sha;
+ const base={version:1,summary:"Review",limitations:[],tasks:[],actions:[],findings:[{id:"F1",kind:"win",title:"Fix",observation:"Observed",hypothesis:"Unknown",impact:"Review",evidence:[{turn:1},{commit:key,path:"src/a.js"}]}]};
+ const build=vm.runInContext("historySynthesisPayload",ctx),validate=vm.runInContext("formatActionableReport",ctx);
+ const p=build({firstBatch:1,lastBatch:1,report:base},{firstBatch:2,lastBatch:2,report:base});
+ assert.equal(p.validatedPatchRefs.size,0);
+ const bad={...base,findings:[{...base.findings[0],evidence:[{turn:99}]}]};
+ assert.throws(()=>validate(JSON.stringify(bad),p.payload,p.validatedPatchRefs),/failed validation/);
+ const badFile={...base,findings:[{...base.findings[0],evidence:[{commit:key,path:"src/invented.js"}]}]};
+ assert.throws(()=>validate(JSON.stringify(badFile),p.payload,p.validatedPatchRefs),/failed validation/);
+ const assessed={...base,codeAssessment:{version:1,criteria:["correctness","maintainability","simplicity","security","compatibility","fit"].map(d=>({dimension:d,rating:"strong",reason:"Observed source",evidence:[{commit:key,path:"src/a.js"}]}))}};
+ assert.equal(validate(JSON.stringify(assessed),p.payload,p.validatedPatchRefs).report.codeAssessment,undefined);
+ const supported=build({firstBatch:1,lastBatch:1,report:assessed},{firstBatch:2,lastBatch:2,report:base});
+ assert.equal(validate(JSON.stringify(assessed),supported.payload,supported.validatedPatchRefs).report.codeAssessment.criteria.length,6);
+});
