@@ -95,34 +95,94 @@ fixButton?.addEventListener("click",async()=>{
 });
 
 const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status");
+let auditStopRequested=false;
+function parseAuditPageQueue(currentUrl,raw,origin){
+  const lines=String(raw||"").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if(lines.length>4)throw Error("Enter at most four additional public page addresses.");
+  const urls=new Set([currentUrl]);
+  for(const line of lines){
+    if(!canShowActiveAudit(line))throw Error("Use complete public HTTPS page addresses without queries or fragments.");
+    const u=new URL(line);
+    if(u.origin!==origin)throw Error("All additional pages must belong to the current website origin.");
+    const path=decodeURIComponent(u.pathname);
+    if(/(?:^|\/)(?:login|logout|log-in|log-out|sign-in|sign-out|signin|signout|register|account|checkout|payment|payments|delete|remove|unsubscribe|admin|settings|profile|cart|basket|order|orders|reset|confirm|authorize|oauth|auth|session)(?:\/|$)/i.test(path))throw Error("Account, transaction, or action pages cannot be queued.");
+    urls.add(u.href);
+  }
+  return [...urls];
+}
+async function waitForAuditNavigation(tabId,previousUrl,nextUrl){
+  const until=Date.now()+20000;
+  while(Date.now()<until){
+    if(auditStopRequested)return false;
+    const tab=await activeTab();
+    if(tab?.id!==tabId||(tab.pendingUrl&&tab.pendingUrl!==nextUrl)||(tab.url!==previousUrl&&tab.url!==nextUrl))
+      throw Error("The tab changed or redirected. Remaining pages were not visited.");
+    if(tab.url===nextUrl&&tab.status==="complete"&&!tab.pendingUrl)return true;
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  throw Error("The next page did not finish loading. Remaining pages were not visited.");
+}
 async function auditCurrentPage(event){
-  if(!event.isTrusted||captureButton.dataset.auditRunning==="true"||captureButton.disabled)return;
-  captureButton.dataset.auditRunning="true";captureButton.disabled=true;auditStatus.textContent="Running security checks (one normal page reload for headers)…";
+  if(!event.isTrusted||!captureButton)return;
+  if(captureButton.dataset.auditRunning==="true"){
+    auditStopRequested=true;captureButton.disabled=true;
+    auditStatus.textContent="Stopping; no additional page will be opened.";
+    return;
+  }
+  if(captureButton.disabled)return;
+  auditStopRequested=false;captureButton.dataset.auditRunning="true";captureButton.disabled=true;
+  auditStatus.textContent="Running security checks (one normal page reload for headers)…";
+  const queueInput=document.getElementById("active-audit-page-queue");
+  const rawQueue=queueInput?.value||"";
+  let completed=0,total=1;
   try{
     const selected=displayedAuditTab;
     if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
     const address=document.getElementById("active-audit-url");
     const origin=selectedAuditOrigin(selected.url||address?.value);
     if(!origin){address?.focus();throw Error("Enter the HTTPS address of the current authorized public page.");}
+    // The trusted click authorizes only these explicit addresses, captured now.
     const granted=await requestAuditSiteAccess(origin);
     if(!granted)throw Error("Site access was not granted. Nothing was collected.");
     const tab=await activeTab();
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin||(selected.url&&tab.url!==selected.url))
       throw Error("The active page does not match the approved page, or Edge still withholds access. No evidence collected.");
-    const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url:tab.url,scope:"security",reloadForHeaders:true});
-    if(!r?.ok||typeof r.id!=="string")throw Error(r?.error||"Capture failed.");
-    // This same trusted click authorizes the single-use capture. The worker
-    // still validates sender, freshness, tab, URL and explicit approval.
-    const current=await activeTab();
-    if(current?.id!==tab.id||current.url!==tab.url){
-      throw Error("The approved page changed. Audit stopped.");
+    const queue=parseAuditPageQueue(tab.url,rawQueue,origin);
+    total=queue.length;
+    if(queueInput)queueInput.disabled=true;
+    if(total>1){captureButton.disabled=false;captureButton.textContent="Stop audit";}
+    for(let i=0;i<queue.length;i++){
+      if(auditStopRequested)break;
+      const url=queue[i];
+      const before=await activeTab();
+      if(before?.id!==tab.id||before.url!==queue[Math.max(0,i-1)]||before.pendingUrl)
+        throw Error("The approved tab changed. Remaining pages were not visited.");
+      if(i>0){
+        auditStatus.textContent="Opening approved page "+(i+1)+" of "+total+"…";
+        if(auditStopRequested)break;
+        await chrome.tabs.update(tab.id,{url});
+        if(!await waitForAuditNavigation(tab.id,queue[i-1],url))break;
+      }
+      if(auditStopRequested)break;
+      auditStatus.textContent="Running security checks · page "+(i+1)+" of "+total+"…";
+      const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url,scope:"security",reloadForHeaders:true});
+      if(!r?.ok||typeof r.id!=="string")throw Error(r?.error||"Capture failed.");
+      const current=await activeTab();
+      if(current?.id!==tab.id||current.url!==url||current.pendingUrl)
+        throw Error("The approved page changed. Audit stopped.");
+      if(total>1&&Number(r.evidence?.headers?.diagnostic?.httpStatus)>=400){
+        await chrome.runtime.sendMessage({type:"activeAuditCancel"});
+        throw Error("The page returned an HTTP error. Remaining pages were not visited.");
+      }
+      auditStatus.textContent="Preparing report · page "+(i+1)+" of "+total+"…";
+      const result=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id:r.id,approved:true});
+      if(!result?.ok)throw Error(result?.error||"Analysis failed.");
+      completed++;
+      showAuditReports(result.reports||[],true);
     }
-    auditStatus.textContent="Preparing report and optional Codex summary…";
-    const result=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id:r.id,approved:true});
-    if(!result?.ok)throw Error(result?.error||"Analysis failed.");
-    showAuditReports(result.reports||[],true);auditStatus.textContent="Audit complete. Report saved below.";
-  }catch(e){auditStatus.textContent=e.message||"Audit failed.";}
-  finally{delete captureButton.dataset.auditRunning;captureButton.disabled=false;void refresh();}
+    auditStatus.textContent=(auditStopRequested?"Audit stopped.":"Audit complete.")+" "+completed+" of "+total+" page(s) saved.";
+  }catch(e){auditStatus.textContent=(total>1?completed+" of "+total+" page(s) saved. ":"")+(e.message||"Audit failed.");}
+  finally{if(queueInput)queueInput.disabled=false;delete captureButton.dataset.auditRunning;captureButton.textContent="Audit current page";captureButton.disabled=false;void refresh();}
 }
 captureButton?.addEventListener("click",auditCurrentPage);
 
