@@ -17,17 +17,18 @@
    return ["https://chatgpt.com","https://chat.openai.com"].includes(u.origin)&&m&&UUID.test(m[1])?{origin:u.origin,id:m[1].toLowerCase(),path:u.pathname.replace(/\/$/,"")}:null;
   }catch{return null;}
  }
- function metadata(text){
+ function metadata(text,fullHistory=false){
   const repositories=new Set(),commits=new Map();
   for(const m of text.matchAll(/https:\/\/github\.com\/([a-z0-9-]{1,39})\/([a-z0-9_.-]{1,100})\/commit\/([a-f0-9]{40})(?=[\/?#\s"'<>),.;\]]|$)/gi)){
    const repository=(m[1]+"/"+m[2]).toLowerCase(),sha=m[3].toLowerCase();
    if(repository.split("/").some(p=>p==="."||p===".."))continue;
-   if(repositories.size<8)repositories.add(repository);
-   if(commits.size<12)commits.set(repository+"@"+sha,{repository,sha,url:"https://github.com/"+repository+"/commit/"+sha});
+   if(fullHistory||repositories.size<8)repositories.add(repository);
+   if(fullHistory||commits.size<12)commits.set(repository+"@"+sha,{repository,sha,url:"https://github.com/"+repository+"/commit/"+sha});
+   if(fullHistory&&commits.size>20000)throw Error("conversation-too-large");
   }
   return {repositories:[...repositories],commits:[...commits.values()]};
  }
- function visibleRow(message){
+ function visibleRow(message,fullHistory=false){
   const role=message?.author?.role;
   if(!["user","assistant"].includes(role)||message.metadata?.is_visually_hidden_from_conversation||message.metadata?.is_hidden||
      (message.recipient&&message.recipient!=="all")||
@@ -42,7 +43,8 @@
     visible=visible.split(ref.matched_text).join(ref.alt);
   }
   const id=String(message.id||"");
-  return {role,text:visible.slice(0,MAX_TEXT),key:role+":"+id.slice(0,175),github:metadata(visible),omitted:visible.length>MAX_TEXT};
+  if(fullHistory&&visible.length>MAX_RETAINED_CHARS)throw Error("visible-message-too-large");
+  return {role,text:fullHistory?visible:visible.slice(0,MAX_TEXT),key:role+":"+id.slice(0,175),github:metadata(visible,fullHistory),omitted:!fullHistory&&visible.length>MAX_TEXT};
  }
  function branch(conv){
   const nodes=conv.mapping,visited=new Set(),ordered=[];
@@ -89,14 +91,14 @@
  // The vendored SAX parser emits JSON values as they arrive. Only fields
  // needed by the visible-message filter and branch/pagination logic survive.
  // Unknown subtrees are traversed but never assembled into objects.
- async function projectedPage(response){
+ async function projectedPage(response,fullHistory=false){
   if(!globalThis.clarinet?.parser)throw Error("stream-parser-unavailable");
   const sax=globalThis.clarinet;
   // Some tool payloads contain giant single strings; the old parser's
   // default 64 KiB token limit is too small. Total input remains bounded.
   sax.MAX_BUFFER_LENGTH=MAX_RESPONSE_BYTES;
   const parser=sax.parser(),stack=[];
-  let root=null,finished=false,bytes=0,nodes=0,retained=0;
+  let root=null,finished=false,bytes=0,nodes=0,retained=0,visibleChars=0;
   const messageFields=new Set(["id","author","recipient","channel","content","metadata"]);
   const allowed=(parent,key,kind)=>{
    if(!parent)return kind==="object"?"root":null;
@@ -139,7 +141,11 @@
     // has been parsed. Tool bodies and hidden messages never leave this step.
     let value=frame.value;
     if(frame.mode==="message"){
-     const row=visibleRow(value);
+     const row=visibleRow(value,fullHistory);
+     if(row&&fullHistory){
+      visibleChars+=row.text.length;
+      if(visibleChars>MAX_RETAINED_CHARS)throw Error("conversation-too-large");
+     }
      if(parent?.mode==="messages"||parent?.mode==="node")value={id:typeof value.id==="string"?value.id:null,row};
     }
     attach(parent,frame.slot,value);
@@ -197,7 +203,7 @@
   return root;
  }
 
- async function read(expectedUrl){
+ async function read(expectedUrl,fullHistory=false){
   const expected=identity(expectedUrl),same=()=>{const current=identity(location.href);return expected&&current&&current.origin===expected.origin&&current.path===expected.path;};
   if(!same())return {ok:false,reason:"unsupported-conversation"};
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
@@ -210,7 +216,7 @@
    if(allow404&&response.status===404)return null;
    if(!response.ok)throw Error("http-"+response.status);
    let parsed;
-   if(authenticated)parsed=await projectedPage(response);
+   if(authenticated)parsed=await projectedPage(response,fullHistory);
    else{
     const body=await response.text();
     if(body.length>MAX_SESSION_CHARS)throw Error("session-response-too-large");
@@ -264,6 +270,8 @@
     };
     if(page.page_info?.has_next_page===true)throw Error("missing-newer-page");
     rows=append(page);
+    let totalChars=rows.reduce((n,r)=>n+r.text.length,0);
+    if(totalChars>MAX_RETAINED_CHARS||rows.length>MAX_PAGE_NODES)throw Error("conversation-too-large");
     while(page.page_info.has_previous_page){
      const cursor=page.page_info.start_cursor;
      if(typeof cursor!=="string"||!cursor||cursor.length>300||cursors.has(cursor)||pages>=MAX_PAGES)throw Error("incomplete-pagination");
@@ -272,21 +280,24 @@
      page=await paged(cursor);
      validate(page);const older=append(page);
      if(seen.size===before)throw Error("pagination-no-progress");
+     totalChars+=older.reduce((n,r)=>n+r.text.length,0);
+     if(totalChars>MAX_RETAINED_CHARS||rows.length+older.length>MAX_PAGE_NODES)throw Error("conversation-too-large");
      rows=older.concat(rows);pages++;
-     if(rows.length>20000)throw Error("conversation-too-large");
     }
    }
    if(!same())throw Error("conversation-changed");
    if(rows.reduce((sum,r)=>sum+r.text.length,0)>MAX_RETAINED_CHARS)throw Error("conversation-too-large");
    if(!rows.some(r=>r.role==="user")||!rows.some(r=>r.role==="assistant"))throw Error("no-visible-turns");
-   const selected=selectRows(rows);
+   // Full-history retrieval is a separate in-memory input for cumulative
+   // analysis. Never silently sample the source before batching it.
+   const selected=fullHistory?{messages:rows.map(({omitted,...row})=>row),truncated:false}:selectRows(rows);
    if(!selected.messages.some(r=>r.role==="assistant"))throw Error("no-bounded-replies");
-   return {ok:true,...selected,capturedAt:new Date().toISOString(),coverage:{verifiedComplete:!selected.truncated,scanMethod:"structured_conversation_api",retrievedComplete:true,pages,shape,pageSize:shape==="messages"?PAGE_SIZES[sizeIndex]:null,sizeReductions,visibleMessages:rows.length,selectedMessages:selected.messages.length}};
+   return {ok:true,...selected,capturedAt:new Date().toISOString(),coverage:{verifiedComplete:!selected.truncated,scanMethod:"structured_conversation_api",retrievedComplete:true,pages,shape,pageSize:shape==="messages"?PAGE_SIZES[sizeIndex]:null,sizeReductions,visibleMessages:rows.length,selectedMessages:selected.messages.length,...(fullHistory?{historyMode:"all-visible-text"}:{})}};
   }catch(e){
    // No exception body or response contents cross the extension boundary.
    const reason=controller.signal.aborted?"read-timeout":String(e?.message||"");
    return {ok:false,reason:/^(?:http-\d{3}|wrong-conversation|conversation-changed|incomplete-pagination|pagination-no-progress|invalid-tree|incomplete-tree|unsupported-response|missing-message-id|missing-newer-page|no-visible-turns|no-bounded-replies|response-too-large|response-too-large-at-minimum-page-size|legacy-response-too-large|read-timeout|conversation-too-large|stream-parser-unavailable|invalid-json|response-too-deep|visible-message-too-large|unexpected-metadata-size|session-response-too-large)$/.test(reason)?reason:"structured-read-unavailable"};
   }finally{auth=null;clearTimeout(timer);}
  }
- globalThis.GcrStructuredConversationReader=Object.freeze({read});
+ globalThis.GcrStructuredConversationReader=Object.freeze({read:expected=>read(expected),readHistory:expected=>read(expected,true)});
 })();

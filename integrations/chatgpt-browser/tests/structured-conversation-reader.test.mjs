@@ -20,7 +20,7 @@ function setup(pages){
  context.self=context;
  vm.runInContext(vendor,context);
  vm.runInContext(source,context);
- return {read:expected=>context.GcrStructuredConversationReader.read(expected||url),calls,location};
+ return {read:expected=>context.GcrStructuredConversationReader.read(expected||url),readHistory:expected=>context.GcrStructuredConversationReader.readHistory(expected||url),calls,location};
 }
 test("retrieves all pages without scrolling and filters hidden messages",async()=>{
  const h=setup([flat([msg("u2","user","Proceed"),msg("a2","assistant","Done")],true),
@@ -120,4 +120,29 @@ test("large streamed tool data is discarded while real visible commits survive",
 test("malformed or incomplete large response never returns partial evidence",async()=>{
  const h=setup([()=>({ok:true,status:200,text:async()=>JSON.stringify(flat([msg("u","user","Fix"),msg("a","assistant",link)])).slice(0,-1)})]);
  const r=await h.read();assert.equal(r.ok,false);assert.equal(r.messages,undefined);
+});
+
+test("full history retains every chronological request and reply beyond the old selection window",async()=>{
+ const older=Array.from({length:60},(_,i)=>[msg("u"+i,"user","Question "+i),msg("a"+i,"assistant","Answer "+i)]).flat();
+ const recent=Array.from({length:61},(_,i)=>[msg("u"+(i+60),"user","Question "+(i+60)),msg("a"+(i+60),"assistant","Answer "+(i+60))]).flat();
+ const h=setup([flat(recent,true),flat(older)]);
+ const r=await h.readHistory();
+ assert.equal(r.ok,true);assert.equal(r.truncated,false);
+ assert.equal(r.coverage.historyMode,"all-visible-text");assert.equal(r.coverage.visibleMessages,242);
+ assert.equal(r.coverage.selectedMessages,242);assert.equal(r.coverage.verifiedComplete,true);
+ assert.deepEqual(Array.from(r.messages,m=>m.key),[...older,...recent].map(m=>m.author.role+":"+m.id));
+});
+test("full history preserves long visible text and all explicit references, not private tool content",async()=>{
+ const links=Array.from({length:19},(_,i)=>"https://github.com/owner/repo/commit/"+i.toString(16).padStart(40,"0"));
+ const answer="x".repeat(9000)+"\n"+links.join("\n")+"\nTAIL";
+ const h=setup([flat([msg("u","user","Original project requirements"),msg("tool","tool","NEVER_EXPOSE"),msg("thought","assistant","NEVER_EXPOSE",{channel:"analysis"}),msg("a","assistant",answer)])]);
+ const r=await h.readHistory();
+ assert.equal(r.ok,true);assert.equal(r.messages.length,2);assert.equal(r.messages[1].text,answer);
+ assert.equal(r.messages[1].github.commits.length,19);assert.equal(r.truncated,false);
+ assert.equal(JSON.stringify(r).includes("NEVER_EXPOSE"),false);
+ assert.equal(JSON.stringify(r).includes("fixture-only-token"),false);
+});
+test("full history never returns sampled results on incomplete pagination",async()=>{
+ const h=setup([flat([msg("u","user","Fix"),msg("a","assistant",link)],true),{status:429}]);
+ const r=await h.readHistory();assert.equal(r.ok,false);assert.equal(r.reason,"http-429");assert.equal(r.messages,undefined);
 });
