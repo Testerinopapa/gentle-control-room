@@ -278,3 +278,21 @@ test("repository review errors do not prevent a context-only continuation",async
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
 });
+
+test("composer submission waits for rich text and the actual Send control, never a historical Send button",async()=>{
+ const token="00000000-0000-0000-0000-000000000001",prompt="Request ID: "+token+"\nContinue project.";
+ let elapsed=0,typed=0,clicked=0,wrong=0,content="";
+ const form={querySelectorAll:()=>[send]};
+ const node=(role,text,pos)=>({innerText:text,position:pos,getBoundingClientRect:()=>({width:10,height:10}),matches:s=>s==='[data-message-author-role="'+role+'"]',querySelectorAll:()=>[],contains:()=>false,compareDocumentPosition:other=>pos<other.position?4:2});
+ const user=node("user","Original project",1),assistant=node("assistant","Next: Add tests.",2);
+ const makeButton=(id,historical,click)=>({id,get disabled(){return elapsed<3;},getBoundingClientRect:()=>({width:10,height:10}),getAttribute:k=>k==="aria-label"?"Send":null,closest:()=>historical?assistant:null,click});
+ const send=makeButton("composer-submit-button",false,()=>clicked++),old=makeButton("other",true,()=>wrong++);
+ const editor={id:"prompt-textarea",get innerText(){return content;},get textContent(){return content;},getBoundingClientRect:()=>({width:10,height:10}),getAttribute:()=>null,closest:s=>s==="form"?form:null,focus(){}};
+ const document={querySelector:()=>null,querySelectorAll:s=>s.startsWith('[data-message-author-role="user"]')?[user]:s.startsWith('[data-message-author-role="assistant"]')?[assistant]:s==='[contenteditable="true"],textarea'?[editor]:s==="button"?[old,send]:[],execCommand(){typed++;content="";}};
+ const ctx=vm.createContext({chrome:{},location:{origin:"https://chatgpt.com",pathname:"/c/project"},Node:{DOCUMENT_POSITION_FOLLOWING:4},getComputedStyle:()=>({visibility:"visible"}),document,setTimeout:fn=>{elapsed++;if(elapsed>=2)content=prompt.replace(/\n/g," ");fn();}});
+ vm.runInContext(source,ctx);
+ const page=vm.runInContext("projectLoopPage",ctx);
+ const snap=await page("https://chatgpt.com/c/project","observe",token,"","");
+ const result=await page("https://chatgpt.com/c/project","send",token,prompt,snap.signature);
+ assert.equal(result.clicked,true);assert.equal(typed,1);assert.equal(clicked,1);assert.equal(wrong,0);
+});

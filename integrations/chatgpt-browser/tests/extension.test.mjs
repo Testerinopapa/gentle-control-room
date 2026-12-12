@@ -2139,7 +2139,7 @@ async function oneClickPanel({ response = oneClickFixture(), capability = { ok: 
       tabs:{query:async()=>[{id:9,url}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}
   });
   for(let i=0;i<8;i++)await tick();
-  return {dom,doc,messages,click:async()=>{doc.getElementById("prepare-codex").click();for(let i=0;i<8;i++)await tick();}};
+  return {dom,doc,messages,click:async()=>{doc.getElementById("prepare-codex").click();const deadline=Date.now()+5000;while(doc.getElementById("prepare-codex").textContent==="Analyzing…"&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));for(let i=0;i<8;i++)await tick();}};
 }
 test("single click validates real linked patches and calls Codex without separate approval controls", async () => {
   const p = await oneClickPanel();

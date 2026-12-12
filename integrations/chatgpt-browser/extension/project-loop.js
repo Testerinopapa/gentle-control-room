@@ -232,7 +232,9 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const approval=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].some(visible)||
    [...document.querySelectorAll("button")].some(b=>visible(b)&&!b.disabled&&/^(allow|allow once|approve|confirm|authorize|grant access|always allow)$/i.test((b.getAttribute("aria-label")||read(b)).trim()));
   const interrupted=last?.role==="assistant"&&[...last.el.querySelectorAll('button,[role="button"]')].some(b=>visible(b)&&!b.disabled&&/^(resume|resume response|continue generating)$/i.test((b.getAttribute("aria-label")||read(b)).trim()));
-  const editors=[...document.querySelectorAll('[contenteditable="true"],textarea')].filter(el=>visible(el)&&!el.closest('article,pre,[data-message-author-role],[data-turn],[data-content-search-unit-key],[data-chatgpt-search-unit-key]')&&!el.disabled&&!el.readOnly);
+  const candidates=[...document.querySelectorAll('[contenteditable="true"],textarea')].filter(el=>visible(el)&&!el.closest('article,pre,[data-message-author-role],[data-turn],[data-content-search-unit-key],[data-chatgpt-search-unit-key]')&&!el.disabled&&!el.readOnly);
+  const preferred=candidates.filter(el=>el.id==="prompt-textarea"||el.getAttribute("data-testid")==="prompt-textarea");
+  const editors=preferred.length?preferred:candidates;
   const draft=editors.some(el=>read(el));
   const lastLine=(answer.split(/\r?\n/).filter(l=>l.trim()).at(-1)||"").trim().replace(/^(?:[-*]\s+|\d+\.\s+)/,"").replace(/^\*\*(.*?)\*\*$/,"$1").replace(/^\*\*Next:\*\*/i,"Next:").replace(/^__Next:__/i,"Next:").trim();
   // Associate the new plain-language status with the exact latest user
@@ -250,21 +252,47 @@ async function projectLoopPage(url,mode,token,prompt,expected){
  const publicState=({editors,...rest})=>rest;
  if(mode==="observe")return publicState(state);
  if(mode!=="send"||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||state.draft||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent."};
- const editor=state.editors[0];editor.focus();document.execCommand("insertText",false,prompt);
- const norm=v=>String(v??"").replace(/\u00a0/g," ").replace(/\r\n/g,"\n").trim();
- for(let i=0;i<20;i++){
-  await new Promise(r=>setTimeout(r,i===0?800:250));
+ const editor=state.editors[0];
+ // The generated request is inserted once. Rich-text editors may represent
+ // line breaks as blocks or nonbreaking spaces; compare normalized text.
+ const norm=v=>String(v??"").replace(/[\u00a0\r\n\t ]+/g," ").trim();
+ const matches=el=>[el.value,el.innerText,el.textContent].some(v=>typeof v==="string"&&norm(v)===norm(prompt));
+ const eligibleButton=b=>visible(b)&&!b.disabled&&b.getAttribute("aria-disabled")!=="true"&&!b.closest('article,pre,[data-message-author-role],[data-turn],[role="dialog"]');
+ const known=b=>b.id==="composer-submit-button"||b.getAttribute("data-testid")==="send-button";
+ const named=b=>/^(send|send message|send prompt|submit prompt)$/i.test(b.getAttribute("aria-label")||b.getAttribute("title")||"");
+ const selectSend=el=>{
+  const scope=el.closest("form")||el.closest('[data-testid="composer"]');
+  const scoped=scope?[...scope.querySelectorAll("button")].filter(eligibleButton):[];
+  // Prefer explicitly identified Send controls in the actual composer.
+  // Never use a generic submit button or a historical message's controls.
+  for(const group of [scoped.filter(known),scoped.filter(named)]){
+   if(group.length)return group.length===1?group[0]:null;
+  }
+  const global=[...document.querySelectorAll("button")].filter(b=>eligibleButton(b)&&known(b));
+  if(global.length===1)return global[0];
+  // Older layouts may expose a named Send outside the form.
+  if(!scope&&!global.length){
+   const fallback=[...document.querySelectorAll("button")].filter(b=>eligibleButton(b)&&named(b));
+   if(fallback.length===1)return fallback[0];
+  }
+  return null;
+ };
+ editor.focus();document.execCommand("insertText",false,prompt);
+ let reason="Send button not enabled yet.";
+ for(let i=0;i<40;i++){
+  await new Promise(r=>setTimeout(r,i===0?1000:300));
   if(!same())return {error:"Conversation changed; check the draft."};
   const fresh=snapshot();
-  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted||fresh.editors.length!==1)return {error:"Conversation changed; check the draft."};
+  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted)return {error:"Conversation changed; check the draft."};
+  if(fresh.editors.length!==1){reason="Composer not uniquely available after insertion.";continue;}
   const el=fresh.editors[0];
-  if(![el.value,el.innerText,el.textContent].some(v=>typeof v==="string"&&norm(v)===norm(prompt)))return {error:"Continuation draft could not be verified. Check the conversation."};
-  const buttons=[...document.querySelectorAll("button")].filter(b=>visible(b)&&!b.disabled&&b.getAttribute("aria-disabled")!=="true");
-  const named=buttons.filter(b=>/^(send|send message|send prompt|submit prompt)$/i.test(b.getAttribute("aria-label")||b.getAttribute("title")||""));
-  const send=named.length?named:buttons.filter(b=>b.getAttribute("data-testid")==="send-button");
-  if(send.length===1){send[0].click();return {clicked:true};}
+  if(!matches(el)){reason="Inserted prompt could not be verified.";continue;}
+  const send=selectSend(el);
+  if(!send){reason="Composer Send button not enabled or not uniquely identified.";continue;}
+  // One verified click only. Receipt is checked by the state machine.
+  send.click();return {clicked:true};
  }
- return {error:"Send was not uniquely available. Check the draft; no automatic retry."};
+ return {error:reason+" Draft left intact; no automatic retry."};
 }
 async function projectLoopObserve(s,mode="observe",token=s.token,prompt="",expected=""){
  const tab=await chrome.tabs.get(s.tabId);
@@ -330,7 +358,7 @@ async function projectLoopTick(){
   const sent=await projectLoopObserve(intent,"send",token,prompt,snap.signature);
   if(!sent.clicked)throw Error(sent.error||"Unconfirmed submission. Check the conversation.");
   // Wait for the exact user marker on the next tick, never send twice.
-  await projectLoopPatch(s.id,{message:"Step submitted. Waiting for the conversation to acknowledge it…"});
+  await projectLoopPatch(s.id,{sentAt:Date.now(),message:"Step submitted. Waiting for the conversation to acknowledge it…"});
  }catch(e){if(s)await projectLoopPatch(s.id,{phase:"paused",message:String(e?.message||"Auto Run paused.").slice(0,300)});}
  finally{projectLoopBusy=false;}
 }
