@@ -40,7 +40,7 @@ function setup(html, transport = fetch, structuredPages = null) {
     fetch: async (address, options) => {
       requests.push(address);
       const result = await transport(address, options);
-      if (result.ok && !address.endsWith(".patch")) raw.set(address, await result.clone().json());
+      if (result.ok) raw.set(address, address.endsWith(".patch") ? await result.clone().text() : await result.clone().json());
       return result;
     } });
   ctx.importScripts = (...names) => names.forEach(name=>vm.runInContext(source(name),ctx));
@@ -85,8 +85,20 @@ test("DOM links -> actual GitHub diffs -> linked Codex payload", { timeout: 4500
       assert.equal(commit.provenance, "conversation_link");
       assert.ok(commit.files.length);
       const raw = h.raw.get("https://api.github.com/repos/" + repo + "/commits/" + sha);
-      for (const file of commit.files)
-        assert.equal(file.patch, raw.files.find(f => f.filename === file.path)?.patch);
+      const patch = h.raw.get(href(sha)+".patch");
+      for (const file of commit.files) {
+        if(raw){
+          assert.equal(file.patch,raw.files.find(f=>f.filename===file.path)?.patch);
+        }else{
+          // The rate-limit fallback can legitimately have no REST JSON.
+          // Independently compare the exact file hunk to the downloaded patch.
+          assert.equal(typeof patch,"string","retrieved commit must have an actual response");
+          assert.ok(patch.startsWith("From "+sha+" Mon Sep 17 00:00:00 2001"));
+          const section=patch.replace(/\r\n/g,"\n").split(/^diff --git /m).find(s=>s.startsWith("a/"+file.previousPath+" b/"+file.path+"\n"));
+          assert.ok(section,"matching file section must exist");
+          assert.ok(("\n"+section+"\n").includes("\n"+file.patch+"\n"),"exact hunk must exist in the downloaded patch");
+        }
+      }
       assert.ok(payload.conversationCorrelation.requests.some(request =>
         request.candidateCommits.some(ref => ref.commit === key &&
           ref.evidence === "commit_link_in_assistant_reply")));
