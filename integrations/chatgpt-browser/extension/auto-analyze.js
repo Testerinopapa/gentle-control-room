@@ -122,11 +122,11 @@ async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapsh
     await requireConsent();
     const response=await testConversationGitHub(tabId,snapshot);
     const d=response.diagnostics||{};
-    if(!d.retrieved)throw Error("No real patches retrieved. "+(d.failures||[]).map(f=>f.error).join("; "));
+    if(!d.retrieved)throw Error("No report: no real GitHub patches retrieved. "+(d.scanLabel?d.scanLabel+". ":"")+(d.failures||[]).map(f=>f.error).join("; "));
     const evidence=GcrCodexEvidence.build(response.data,response.snapshot);
     const payload=JSON.parse(evidence.json);
     const explicitSourceLink=payload.conversationCorrelation.requests.some(request=>request.candidateCommits.some(ref=>ref.evidence==="commit_link_in_assistant_reply"&&payload.commits[ref.commit]?.files.some(file=>(d.sourceFiles||[]).includes(file.path))));
-    if(!evidence.commitCount||!d.sourceFiles?.length||!explicitSourceLink)throw Error("Stage 2 check failed: no real source patch explicitly linked to a conversation request. Nothing sent to Codex.");
+    if(!evidence.commitCount||!d.sourceFiles?.length||!explicitSourceLink)throw Error("Stage 2 check failed: no retrieved source patch linked to an assistant reply. "+(d.scanLabel?d.scanLabel+" · ":"")+(Number.isInteger(d.assistantReferences)?d.assistantReferences+" assistant commit references. ":"")+"Nothing sent to Codex.");
     await requireConsent();
     const capabilities=await requestNativeCodex({type:"codex_capabilities",version:1},job);
     const mismatch=codexCapabilityProblem(capabilities);

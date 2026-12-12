@@ -63,7 +63,7 @@
    if(row.role==="user")groups.push([row]);
    else if(groups.length)groups.at(-1).push(row);
   }
-  const refs=g=>new Set(g.flatMap(r=>r.github.commits.map(c=>c.repository+"@"+c.sha)));
+  const refs=g=>new Set(g.filter(r=>r.role==="assistant").flatMap(r=>r.github.commits.map(c=>c.repository+"@"+c.sha)));
   const chosen=new Set();let count=0,chars=0,partial=rows.some(r=>r.omitted);
   function add(i){
    if(chosen.has(i))return;

@@ -944,15 +944,22 @@ async function testConversationGitHub(tabId, passiveSnapshot = null) {
   const snapshot = { messages: rendered.messages.filter(row =>
     ["user", "assistant"].includes(row?.role) && typeof row.text === "string" && row.text.length <= 8000)
     .map(normalizeChatTurn), capturedAt: rendered.capturedAt, truncated: rendered.truncated!==false, coverage: rendered.coverage };
-  const refs = new Map();
+  const refs = new Map(), assistantRefs = new Map();
+  // A user request can quote many historical commits. Prefer actual reply
+  // references, because the analysis gate requires source-backed assistant
+  // linkage. Preserve other explicit references only in unused slots.
   for (const message of snapshot.messages) {
     for (const ref of message.github?.commits || []) {
       const key = ref.repository + "@" + ref.sha;
       refs.delete(key); refs.set(key, ref);
+      if(message.role==="assistant"){assistantRefs.delete(key);assistantRefs.set(key,ref);}
     }
   }
-  if (!refs.size) throw Error("TEST stage 2 failed: no full GitHub commit URLs in the scanned chat. Scroll to a reply containing a commit link and retry.");
-  const selected = [...refs.entries()].reverse().slice(0, 8);
+  const method=snapshot.coverage?.scanMethod==="structured_conversation_api"?"Structured history ("+snapshot.coverage.pages+" pages)":"DOM scan";
+  const fallback=snapshot.coverage?.structuredFallback;
+  const scanLabel=method+" · "+snapshot.messages.length+" messages"+(fallback?" · structured fallback: "+fallback:"");
+  if (!refs.size) throw Error("TEST stage 2 failed: no full GitHub commit URLs. "+scanLabel+". A reply must contain an actual full commit link.");
+  const selected = [...[...assistantRefs.entries()].reverse(), ...[...refs.entries()].reverse().filter(([key])=>!assistantRefs.has(key))].slice(0, 8);
   const commits = {}, events = [], failures = [];
   let omitted = refs.size - selected.length, patchChars = 0;
   for (let i = 0; i < selected.length; i += 3) {
@@ -988,7 +995,7 @@ async function testConversationGitHub(tabId, passiveSnapshot = null) {
   const diagnostics = { discovered: refs.size, selected: selected.length, retrieved: retrieved.length,
     unavailable: Object.values(commits).filter(commit => commit.status === "unavailable").length,
     metadataOnly: Object.values(commits).filter(commit => commit.status === "metadata_only").length,
-    omitted, messages: snapshot.messages.length, sourceFiles, failures };
+    omitted, messages: snapshot.messages.length, assistantReferences: assistantRefs.size, scanLabel, sourceFiles, failures };
   const data = { version: 1, events, commits, githubVerification, reviewDiagnostics: diagnostics,
     analysis: { tasks: [], patterns: [], coverage: {},
       limitations: ["Isolated test: commit links discovered in a fresh bounded conversation scan, not hardcoded. Conversation excerpts support candidate request linkage; authorship, runtime behavior and test outcomes remain unverified. No normal history was read or written."] } };

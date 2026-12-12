@@ -59,3 +59,9 @@ test("navigation during fetch prevents returning a different conversation",async
 test("rate limit returns a safe fallback reason without retries",async()=>{
  const h=setup([{status:429}]);const r=await h.read();assert.equal(r.reason,"http-429");assert.equal(h.calls.length,2);
 });
+
+test("old assistant evidence survives later user-only commit lists",async()=>{
+ const recent=Array.from({length:35},(_,i)=>[msg("u"+i,"user","Historical reference https://github.com/owner/repo/commit/"+i.toString(16).padStart(40,"0")),msg("a"+i,"assistant","No new change")]).flat();
+ const h=setup([flat(recent,true),flat([msg("original-user","user","Implement"),msg("original-assistant","assistant",link)])]);
+ const r=await h.read();assert.equal(r.ok,true);assert.ok(r.messages.some(m=>m.key==="assistant:original-assistant"&&m.github.commits[0].url===link));
+});

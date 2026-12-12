@@ -166,3 +166,19 @@ test("structured endpoint denial retains the existing DOM fallback",async()=>{
   assert.equal(h.storageAccesses(),0);
  }finally{h.close();}
 });
+
+test("user-only historical references cannot crowd out the assistant commit used for analysis",async()=>{
+ const sha=shas[0],historical=Array.from({length:10},(_,i)=>String(i).repeat(40));
+ const h=setup(turn("user","u1","Implement review")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>')+
+ turn("user","u2",historical.map(s=>'<a href="'+href(s)+'">History</a>').join("")),
+ async address=>{
+  if(address.includes("/actions/runs"))return new Response(JSON.stringify({total_count:0,workflow_runs:[]}));
+  if(address.includes("/pulls?"))return new Response("[]");
+  if(address.endsWith("/"+sha))return new Response(JSON.stringify({sha,files:[{filename:"src/review.js",status:"modified",additions:1,deletions:0,patch:"@@ -1 +1 @@\n+x"}],commit:{message:"Implement review"}}));
+  return new Response("",{status:404});
+ });
+ try{const r=await h.send();assert.equal(r.ok,true,r.error);assert.equal(r.diagnostics.assistantReferences,1);assert.equal(r.diagnostics.selected,8);
+ assert.equal(r.data.commits[repo+"@"+sha].status,"retrieved");
+ assert.ok(JSON.parse(h.build(r).json).conversationCorrelation.requests.some(t=>t.candidateCommits.some(c=>c.commit===repo+"@"+sha&&c.evidence==="commit_link_in_assistant_reply")));
+ }finally{h.close();}
+});
