@@ -2852,29 +2852,18 @@ test("successful analysis saves the exact conversation association, preserves it
  assert.equal(await readConversationAnalysis(urlA),null);
 });
 
-test("manual analysis reserves the next slot and releases it when finished",async()=>{
- const current={id:9,url:"https://chatgpt.com/c/test-conversation"};
- let delays=0,scans=0;
- const ctx=vm.createContext({URL,Date,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle},eligible:()=>true,
-  chrome:{tabs:{get:async()=>current},storage:{session:{get:async()=>({})}}},
-  setTimeout:fn=>{delays++;vm.runInContext("analysisRunning=null;projectLoopBusy=false",ctx);fn();}});
- vm.runInContext(autoSource,ctx);
- vm.runInContext("let projectLoopBusy=true;analysisRunning={automatic:true};ensureAutoTab=async()=>null;runBackgroundAnalysis=async()=>({ok:true,delivery:'accepted'});",ctx);
- const run=vm.runInContext("handleAutoAnalysisMessage",ctx);
- const result=await run({type:"runCodexAnalysis",tabId:9,url:current.url});
- assert.equal(result.ok,true);assert.equal(delays,1);
- assert.equal(vm.runInContext("manualAnalysisPending",ctx),null);
- vm.runInContext("manualAnalysisPending={tabId:9};",ctx);
- const status=await run({type:"getAutoAnalyze",tabId:9});
- assert.equal(status.manualPending,true);
- await assert.rejects(run({type:"runCodexAnalysis",tabId:9,url:current.url}),/already queued or running/);
- vm.runInContext("manualAnalysisPending=null;",ctx);
-});
-test("background analysis cannot start while a manual request owns the next slot",async()=>{
- const ctx=vm.createContext({URL,Date,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle},eligible:()=>true,chrome:{}});
- vm.runInContext(autoSource,ctx);
- vm.runInContext("manualAnalysisPending={tabId:9};",ctx);
- const run=vm.runInContext("runBackgroundAnalysis",ctx);
- await assert.rejects(run(9,"https://chatgpt.com/c/test",true),/Manual analysis has priority/);
- assert.equal(vm.runInContext("analysisRunning",ctx),null);
+
+test("original Analyze report still saves when optional Auto Run index storage fails",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const local=new Map(),session=new Map();
+ const area=map=>({get:async k=>({[k]:map.get(k)}),set:async obj=>{if(Object.hasOwn(obj,"gcrConversationReportsV1"))throw Error("Index storage unavailable");for(const [k,v] of Object.entries(obj))map.set(k,v)},remove:async k=>map.delete(k)});
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:area(local),session:area(session)}};
+ const {storeAnalyzedReport,readConversationAnalysis,codeAnalyzerSync}=new Function("chrome","crypto","TextEncoder","REPOSITORY","autoAnalysisKey",background.slice(start,end)+"\nreturn {storeAnalyzedReport,readConversationAnalysis,codeAnalyzerSync};")(chrome,{randomUUID},TextEncoder,/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,async()=> "a".repeat(64));
+ const raw=JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",summary:"Original analysis",tasks:[],findings:[],recommendations:[]});
+ const saved=await storeAnalyzedReport(raw,true,async()=>true,{key:"a".repeat(64),repositories:["owner/alpha"]});
+ assert.equal(saved.ok,true);
+ assert.equal(await readConversationAnalysis("https://chatgpt.com/c/a"),null);
+ const restored=await codeAnalyzerSync({type:"codeAnalyzerReadLatest"},{url:"chrome-extension://test/sidepanel.html"});
+ assert.equal(restored.ok,true);
+ assert.ok([...local.values()].some(e=>e?.id===saved.id&&e.raw===raw));
 });

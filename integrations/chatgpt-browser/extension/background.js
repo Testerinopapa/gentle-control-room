@@ -1361,16 +1361,19 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true,cont
     const archive=boundedCodeAnalyzerArchive([entry,...await readCodeAnalyzerArchive(previous)]);
     // Update both keys together; no report is acknowledged before storage.
     if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
-    const updates={[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive};
+    await chrome.storage.local.set({[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive});
+    // Optional Auto Run association: never make the original Analyze workflow
+    // depend on this secondary index. Keep it serialized with the archive.
     if(context?.key&&context.repositories?.length){
-      const prior=(await chrome.storage.local.get(CONVERSATION_REPORTS))[CONVERSATION_REPORTS];
-      const index=boundedConversationReports([{...entry,key:context.key,repositories:context.repositories},...(Array.isArray(prior)?prior:[])]);
-      if(!index.some(e=>e.id===id&&e.key===context.key))throw Error("Could not retain the conversation analysis.");
-      updates[CONVERSATION_REPORTS]=index;
+      try{
+        if(await permitted()){
+          const prior=(await chrome.storage.local.get(CONVERSATION_REPORTS))[CONVERSATION_REPORTS];
+          const index=boundedConversationReports([{...entry,key:context.key,repositories:context.repositories},...(Array.isArray(prior)?prior:[])]);
+          if(index.some(e=>e.id===id&&e.key===context.key)&&await permitted())
+            await chrome.storage.local.set({[CONVERSATION_REPORTS]:index});
+        }
+      }catch{/* The main report is already saved. Auto Run can use existing evidence. */}
     }
-    if(!(await permitted()))throw Error("Analysis permission revoked before saving.");
-    await chrome.storage.local.set(updates);
-
   });
   return {ok:true,id,...await deliverCodeAnalyzerReport(id,silent)};
 }
