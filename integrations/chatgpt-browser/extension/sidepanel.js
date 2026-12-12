@@ -110,6 +110,74 @@ function parseAuditPageQueue(currentUrl,raw,origin){
   }
   return [...urls];
 }
+// One-hop public navigation discovery. No clicks, form actions, route guessing,
+// page text collection or background traversal.
+function discoverAuditLinks(expected){
+  if(location.href!==expected||window.top!==window||document.readyState!=="complete")return {status:"unavailable",urls:[]};
+  if(document.querySelector('input[type="password"]')||Array.from(document.querySelectorAll('meta[name="robots" i]')).some(m=>/\b(?:nofollow|none)\b/i.test(m.content)))return {status:"restricted",urls:[]};
+  const origin=location.origin,urls=new Set();
+  for(const a of Array.from(document.querySelectorAll("a[href]")).slice(0,200)){
+    if(a.hasAttribute("download")||a.hasAttribute("onclick")||a.hasAttribute("data-method")||a.closest("form,[hidden],[aria-hidden=true]")||a.getAttribute("role")==="button"||a.getAttribute("aria-disabled")==="true"||/\bnofollow\b/i.test(a.rel))continue;
+    try{
+      const u=new URL(a.href);
+      if(u.protocol!=="https:"||u.origin!==origin||u.username||u.password||u.search||u.hash||u.href.length>2048||u.href===expected)continue;
+      urls.add(u.href);
+    }catch{}
+  }
+  return {status:"completed",urls:[...urls]};
+}
+// Conservative robots gate: apply every disallow regardless of user-agent,
+// ignore Allow overrides and skip automation when a crawl delay is specified.
+// No claim of full RFC 9309 parser parity.
+function auditRobotsAllows(text,url){
+  const path=new URL(url).pathname;
+  if(/%|[^\x20-\x7e]/.test(path))return false;
+  for(const line of text.split(/\r?\n/)){
+    const clean=line.split("#",1)[0].trim();
+    const match=clean.match(/^([a-z-]+)\s*:\s*(.*)$/i);
+    if(!match)continue;
+    const key=match[1].toLowerCase(),value=match[2].trim();
+    if((key==="crawl-delay"||key==="request-rate")&&value&&value!=="0")return false;
+    if(key!=="disallow"||!value)continue;
+    if(!value.startsWith("/")||/%|[^\x20-\x7e]/.test(value))return false;
+    const end=value.endsWith("$"),body=end?value.slice(0,-1):value;
+    const regex=body.split("*").map(s=>s.replace(/[.*+?^$\{\}()|[\]\\]/g,"\\async function waitForAuditNavigation(tabId,previousUrl,nextUrl){")).join(".*");
+    if(new RegExp("^"+regex+(end?"$":"")).test(path))return false;
+  }
+  return true;
+}
+async function readAuditRobots(origin){
+  try{
+    if(typeof fetch!=="function"||typeof AbortSignal==="undefined"||typeof AbortSignal.timeout!=="function")return null;
+    const res=await fetch(origin+"/robots.txt",{credentials:"omit",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if(res.status===404||res.status===410)return "";
+    if(!res.ok||!/^text\/plain\b/i.test(res.headers.get("content-type")||""))return null;
+    const size=Number(res.headers.get("content-length")||0);
+    if(size>65536)return null;
+    const body=await res.text();
+    return body.length<=65536?body:null;
+  }catch{return null;}
+}
+async function automaticAuditPages(tabId,currentUrl,origin){
+  if(!chrome.scripting?.executeScript)return {urls:[],note:"Automatic discovery unavailable."};
+  let r;
+  try{r=(await chrome.scripting.executeScript({target:{tabId},func:discoverAuditLinks,args:[currentUrl]}))?.[0]?.result;}
+  catch{return {urls:[],note:"Automatic discovery unavailable."};}
+  if(r?.status!=="completed"||!Array.isArray(r.urls))return {urls:[],note:"Automatic discovery unavailable or restricted."};
+  const candidates=new Set();
+  for(const raw of r.urls.slice(0,200)){
+    try{
+      const u=parseAuditPageQueue(currentUrl,raw,origin)[1];
+      if(!u||/\.(?:pdf|zip|rar|7z|gz|exe|msi|docx?|xlsx?|pptx?|csv|json|xml|jpe?g|png|gif|svg|webp|mp[34]|avi|mov|css|js|woff2?)$/i.test(new URL(u).pathname))continue;
+      candidates.add(u);
+    }catch{}
+  }
+  if(!candidates.size)return {urls:[],note:"No eligible additional links found."};
+  const policy=await readAuditRobots(origin);
+  if(policy===null)return {urls:[],note:"Automatic discovery stopped: robots.txt could not be verified."};
+  const urls=[...candidates].filter(u=>auditRobotsAllows(policy,u)).slice(0,4);
+  return {urls,note:urls.length?"":"No additional links permitted by the conservative robots policy."};
+}
 async function waitForAuditNavigation(tabId,previousUrl,nextUrl){
   const until=Date.now()+20000;
   while(Date.now()<until){
@@ -134,14 +202,14 @@ async function auditCurrentPage(event){
   auditStatus.textContent="Running security checks (one normal page reload for headers)…";
   const queueInput=document.getElementById("active-audit-page-queue");
   const rawQueue=queueInput?.value||"";
-  let completed=0,total=1;
+  let completed=0,total=1,discoveryNote="";
   try{
     const selected=displayedAuditTab;
     if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
     const address=document.getElementById("active-audit-url");
     const origin=selectedAuditOrigin(selected.url||address?.value);
     if(!origin){address?.focus();throw Error("Enter the HTTPS address of the current authorized public page.");}
-    // The trusted click authorizes only these explicit addresses, captured now.
+    // The trusted click authorizes the selected public origin and the disclosed bounded run.
     const granted=await requestAuditSiteAccess(origin);
     if(!granted)throw Error("Site access was not granted. Nothing was collected.");
     const tab=await activeTab();
@@ -150,7 +218,7 @@ async function auditCurrentPage(event){
     const queue=parseAuditPageQueue(tab.url,rawQueue,origin);
     total=queue.length;
     if(queueInput)queueInput.disabled=true;
-    if(total>1){captureButton.disabled=false;captureButton.textContent="Stop audit";}
+    if(total>1||!rawQueue.trim()){captureButton.disabled=false;captureButton.textContent="Stop audit";}
     for(let i=0;i<queue.length;i++){
       if(auditStopRequested)break;
       const url=queue[i];
@@ -179,8 +247,15 @@ async function auditCurrentPage(event){
       if(!result?.ok)throw Error(result?.error||"Analysis failed.");
       completed++;
       showAuditReports(result.reports||[],true);
+      if(i===0&&!rawQueue.trim()&&!auditStopRequested){
+        const current=await activeTab();
+        if(current?.id!==tab.id||current.url!==url||current.pendingUrl)throw Error("The approved tab changed. Remaining pages were not visited.");
+        auditStatus.textContent="Discovering eligible public links…";
+        const discovery=await automaticAuditPages(tab.id,url,origin);
+        if(!auditStopRequested){queue.push(...discovery.urls);total=queue.length;discoveryNote=discovery.note;}
+      }
     }
-    auditStatus.textContent=(auditStopRequested?"Audit stopped.":"Audit complete.")+" "+completed+" of "+total+" page(s) saved.";
+    auditStatus.textContent=(auditStopRequested?"Audit stopped.":"Audit complete.")+" "+completed+" of "+total+" page(s) saved."+(discoveryNote?" "+discoveryNote:"");
   }catch(e){auditStatus.textContent=(total>1?completed+" of "+total+" page(s) saved. ":"")+(e.message||"Audit failed.");}
   finally{if(queueInput)queueInput.disabled=false;delete captureButton.dataset.auditRunning;captureButton.textContent="Audit current page";captureButton.disabled=false;void refresh();}
 }

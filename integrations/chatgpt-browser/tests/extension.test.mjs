@@ -2952,3 +2952,49 @@ test("audit button sequentially visits only explicitly queued same-origin public
   }finally{dom.window.close();}
  }
 });
+
+test("automatic public page discovery uses same-origin anchors and bounded conservative robots rules",()=>{
+ const dom=new JSDOM('<a href="/a">A</a><a href="/a">dup</a><a href="/b?token=1">query</a><a href="/c#part">fragment</a><a href="https://other.example/x">external</a><a href="/download" download>download</a><a href="/skip" rel="nofollow">skip</a><a href="/onclick" onclick="return false">control</a><form><a href="/submit">form</a></form><a href="/b">B</a>',{url:"https://example.com/"});
+ try{
+ const document=dom.window.document;Object.defineProperty(document,"readyState",{value:"complete"});
+ const start=panelSource.indexOf("function discoverAuditLinks("),end=panelSource.indexOf("async function readAuditRobots(",start);
+ const ctx=vm.createContext({URL,document,location:dom.window.location,window:dom.window});
+ vm.runInContext(panelSource.slice(start,end),ctx);
+ const r=ctx.discoverAuditLinks("https://example.com/");
+ assert.deepEqual(Array.from(r.urls),["https://example.com/a","https://example.com/b"]);
+ assert.equal(ctx.discoverAuditLinks("https://example.com/other").status,"unavailable");
+ assert.equal(ctx.auditRobotsAllows("User-agent: *\nDisallow: /private*\n","https://example.com/private/data"),false);
+ assert.equal(ctx.auditRobotsAllows("User-agent: *\nDisallow: /private$\n","https://example.com/private/other"),true);
+ assert.equal(ctx.auditRobotsAllows("User-agent: *\nDisallow: /private\nAllow: /private/public","https://example.com/private/public"),false);
+ assert.equal(ctx.auditRobotsAllows("User-agent: *\nCrawl-delay: 5","https://example.com/a"),false);
+ assert.equal(ctx.auditRobotsAllows("User-agent: *\nDisallow:","https://example.com/a"),true);
+ }finally{dom.window.close();}
+});
+test("empty page queue discovers eligible links once and audits at most five pages automatically",async()=>{
+ for(const scenario of ["success","robots-unavailable","robots-blocked"]){
+ const dom=new JSDOM(markup),doc=dom.window.document,visits=[],previews=[],requests=[];
+ let url="https://example.com/";
+ try{
+ const ctx=vm.createContext({URL,document:doc,setInterval(){},setTimeout,AbortSignal:{timeout:()=>null},fetch:async (address,options)=>{
+  requests.push(address);assert.equal(options.credentials,"omit");assert.equal(options.redirect,"error");
+  if(scenario==="robots-unavailable")throw Error("unavailable");
+  return {ok:true,status:200,headers:{get:k=>k==="content-type"?"text/plain":null},text:async()=>scenario==="robots-blocked"?"User-agent: *\nDisallow: /":"User-agent: *\nDisallow: /blocked"};
+ },chrome:{permissions:{request:async()=>true},scripting:{executeScript:async options=>{
+  assert.equal(options.target.tabId,9);assert.equal(options.func.name,"discoverAuditLinks");
+  return [{result:{status:"completed",urls:["https://example.com/blocked","https://other.example/a","https://example.com/account","https://example.com/a","https://example.com/a","https://example.com/b","https://example.com/c","https://example.com/d","https://example.com/e"]}}];
+ }},tabs:{query:async()=>[{id:9,url,status:"complete"}],update:async(id,details)=>{visits.push(details.url);url=details.url;},onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
+  if(m.type==="activeAuditPreview"){previews.push(m.url);return {ok:true,id:"p"+previews.length};}
+  if(m.type==="activeAuditAnalyze")return {ok:true,reports:[]};
+  if(m.type==="activeAuditReadHistory")return {ok:true,reports:[]};
+  return {ok:true,allowed:false,running:false,status:""};
+ }}}});
+ vm.runInContext(panelSource,ctx);await tick();
+ await ctx.auditCurrentPage({isTrusted:true});
+ assert.deepEqual(requests,["https://example.com/robots.txt"]);
+ if(scenario==="success"){
+  assert.deepEqual(visits,["https://example.com/a","https://example.com/b","https://example.com/c","https://example.com/d"]);
+  assert.equal(previews.length,5);assert.match(doc.getElementById("active-audit-status").textContent,/5 of 5/);
+ }else{assert.deepEqual(visits,[]);assert.equal(previews.length,1);assert.match(doc.getElementById("active-audit-status").textContent,/1 of 1/);}
+ }finally{dom.window.close();}
+ }
+});
