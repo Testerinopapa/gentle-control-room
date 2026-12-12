@@ -54,12 +54,12 @@ async function refresh(){
     if(!result?.ok)throw Error("Could not check analysis status.");
     analyzeButton.disabled=!result.allowed||result.running;
     analyzeButton.textContent=result.running?"Analyzing…":"Analyze coding activity";
-    statusNode.textContent=result.running?"Analysis in progress…":manualMessage&&manualMessage.url===tab.url&&Date.now()<manualMessage.until?manualMessage.text:result.status;
+    statusNode.textContent=result.running?"Analysis in progress…":manualMessage&&manualMessage.url===tab.url?manualMessage.text:result.status;
   }catch(e){if(version===refreshVersion&&!busy){analyzeButton.disabled=true;statusNode.textContent=e.message;}}
 }
 async function analyzeWithCodex(){
   if(busy)return;
-  busy=true;++refreshVersion;
+  busy=true;manualMessage=null;++refreshVersion;
   analyzeButton.disabled=true;analyzeButton.textContent="Analyzing…";
   statusNode.textContent="Checking code changes…";
   let tab;
@@ -70,7 +70,7 @@ async function analyzeWithCodex(){
     if(!result?.ok)throw Error(result?.error||"Analysis failed.");
     statusNode.textContent=result.delivery==="accepted"?"Analysis complete · report synced.":result.delivery==="rejected"?"Analysis complete · saved locally; dashboard rejected the report.":"Analysis complete · report saved.";
   }catch(e){statusNode.textContent=e.message||"Analysis failed.";}
-  finally{manualMessage={url:tab?.url,text:statusNode.textContent,until:Date.now()+12000};busy=false;analyzeButton.textContent="Analyze coding activity";void refresh();}
+  finally{manualMessage={url:tab?.url,text:statusNode.textContent};busy=false;analyzeButton.textContent="Analyze coding activity";void refresh();}
 }
 analyzeButton.addEventListener("click",()=>void analyzeWithCodex());
 chrome.tabs.onActivated.addListener(()=>{manualMessage=null;void refresh();});

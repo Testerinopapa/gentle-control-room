@@ -10,7 +10,7 @@
 (() => {
   // Reinject updated code into tabs that still contain an older reader.
   // Keep the same-version instance to preserve active capture state.
-  const READER_REVISION = 3;
+  const READER_REVISION = 4;
   if (globalThis.GcrLiveArchiverReader?.revision === READER_REVISION) return;
   const MAX_MESSAGES = 160, MAX_CHARS = 350000, MAX_MESSAGE_CHARS = 8000;
   // Deliberately slower history scan: give lazy-loaded assistant replies time
@@ -172,7 +172,7 @@
     const explicit = outermost([...turn.querySelectorAll(
       '[data-chatgpt-search-unit-key$=":assistant"], [data-content-search-unit-key$=":assistant"]')]);
     const markdown = outermost([...turn.querySelectorAll(
-      '[data-markdown-text-style="assistant-message"]')]);
+      '[data-markdown-text-style="assistant-message"], [data-markdown-text-tone="assistant-message"]')]);
     const legacy = outermost([...turn.querySelectorAll('[data-message-author-role="assistant"]')]);
     return [tagged, explicit, markdown, legacy, units].filter(group => group.length);
   }
@@ -182,7 +182,7 @@
     // containers, which can contain progress/status UI and duplicate renderings.
     // This is especially important for long coding conversations.
     const markdown = outermost([...turn.querySelectorAll(
-      '[data-markdown-text-style="assistant-message"]')]);
+      '[data-markdown-text-style="assistant-message"], [data-markdown-text-tone="assistant-message"]')]);
     const prose = markdown.map(node => textOf(node, "assistant"))
       .filter(Boolean).join("\n\n").trim();
     if (prose.length >= 24) return prose;
@@ -190,7 +190,7 @@
     let best = "";
     for (const group of groups) {
       const parts = group.map(part => {
-        const markdownRoots = [...part.querySelectorAll('[data-markdown-text-style="assistant-message"]')];
+        const markdownRoots = [...part.querySelectorAll('[data-markdown-text-style="assistant-message"], [data-markdown-text-tone="assistant-message"]')];
         return (markdownRoots.length ? markdownRoots.map(body => textOf(body, "assistant"))
           : [textOf(part, "assistant")]).filter(Boolean).join("\n\n");
       }).filter(Boolean);
@@ -203,11 +203,24 @@
   }
   function readRows() {
     const root = transcript();
-    const turns = outermost([...root.querySelectorAll(
-      '[data-turn-key], article[data-testid^="conversation-turn-"]')]);
+    const paired='[data-turn-key], article[data-testid^="conversation-turn-"]';
+    const userSelector='[data-message-author-role="user"], article[data-turn="user"], [data-content-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":user"], [data-markdown-text-tone="user-message"], [data-user-message-bubble="true"]';
+    const assistantSelector='[data-message-author-role="assistant"], article[data-turn="assistant"], [data-content-search-unit-key$=":assistant"], [data-chatgpt-search-unit-key$=":assistant"], [data-markdown-text-style="assistant-message"], [data-markdown-text-tone="assistant-message"]';
+    // Mixed layouts can contain paired turns and standalone replies at once.
+    // Select outermost units together, in DOM order, not one layout or the other.
+    const turns = outermost([...root.querySelectorAll([paired,userSelector,assistantSelector].join(","))])
+      .filter(node=>!node.closest('[hidden],[aria-hidden="true"],[inert]'));
     const rows = [];
-    if (turns.length) {
-      for (const turn of turns) {
+    for (const turn of turns) {
+        const directRole=turn.matches(userSelector)?"user":turn.matches(assistantSelector)?"assistant":null;
+        if(directRole){
+          const body=directRole==="assistant"?turn.querySelector('[data-markdown-text-style="assistant-message"], [data-markdown-text-tone="assistant-message"]')||turn:turn.querySelector('[data-markdown-text-tone="user-message"], [data-user-message-bubble]')||turn;
+          // Prefer the whole standalone assistant unit when multiple markdown
+          // blocks occur; keep all of its actual link targets as metadata.
+          const text=directRole==="assistant"?responseText(turn,null)||textOf(body,directRole):textOf(body,directRole);
+          if(text)rows.push({role:directRole,text:text.slice(0,MAX_MESSAGE_CHARS),github:githubOf(turn,text),key:stableKey(turn,directRole)||stableKey(turn.closest('[data-turn-id],article[data-turn]')||turn,directRole)||hashKey(directRole,text),order:null});
+          continue;
+        }
         const turnKey = turn.getAttribute('data-turn-key') || "";
         const indexEl = turn.querySelector('[data-content-search-turn-key]') ||
           (turn.hasAttribute('data-content-search-turn-key') ? turn : null);
@@ -241,27 +254,6 @@
             key: stableKey(turn, "assistant", turnKey ? turnKey + ":assistant" : "") ||
               hashKey("assistant", text), order: order === null ? null : order * 2 + 1 });
         }
-      }
-      return rows;
-    }
-    // Legacy fallback: separate DOM nodes per user or assistant message.
-    const selectors = [
-      '[data-message-author-role="user"]', '[data-message-author-role="assistant"]',
-      'article[data-turn="user"]', 'article[data-turn="assistant"]',
-      '[data-content-search-unit-key$=":user"]', '[data-content-search-unit-key$=":assistant"]'
-    ];
-    const nodes = outermost([...root.querySelectorAll(selectors.join(","))]);
-    for (const node of nodes) {
-      const role = node.matches('[data-message-author-role="user"],article[data-turn="user"],[data-content-search-unit-key$=":user"]')
-        ? "user" : "assistant";
-      const body = role === "assistant"
-        ? node.querySelector('[data-markdown-text-style="assistant-message"]') || node
-        : node.querySelector('[data-markdown-text-tone="user-message"]') || node;
-      const text = textOf(body, role);
-      if (text) rows.push({ role, text, github: githubOf(node, text),
-        key: stableKey(node, role) ||
-          stableKey(node.closest('[data-turn-id],article[data-turn]') || node, role) ||
-          hashKey(role, text), order: null });
     }
     return rows;
   }
@@ -597,7 +589,10 @@
     const running = Array.from(document.querySelectorAll('[data-testid="stop-button"],[data-testid="stop-generating-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"],[data-is-streaming="true"]')).some(isVisible);
     const scrolling=scroller();
     const nearEnd=!scrolling||scrolling.scrollHeight-scrolling.clientHeight-scrolling.scrollTop<100;
-    if(running||!nearEnd||last?.role!=="assistant"||!last.text.trim())return {ok:false,waiting:true};
+    if(running)return {ok:false,waiting:true,reason:"generating"};
+    if(!last)return {ok:false,waiting:true,reason:"no-messages"};
+    if(last.role!=="assistant"||!last.text.trim())return {ok:false,waiting:true,reason:"no-assistant"};
+    if(!nearEnd)return {ok:false,waiting:true,reason:"scroll-position"};
     let chars=0;const messages=[];
     for(const row of rows.slice(-MAX_MESSAGES).reverse()){
       if(chars+row.text.length>MAX_CHARS)break;

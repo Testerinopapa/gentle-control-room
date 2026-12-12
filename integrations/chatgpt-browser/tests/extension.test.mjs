@@ -2660,13 +2660,13 @@ test("Analyze reinjection replaces an outdated reader instead of retaining the f
   vm.runInContext(liveReader,ctx);
   const current=ctx.GcrLiveArchiverReader;
   assert.notEqual(current,oldReader);
-  assert.equal(current.revision,3);
+  assert.equal(current.revision,4);
   vm.runInContext(liveReader,ctx);
   assert.equal(ctx.GcrLiveArchiverReader,current,"same revision retains its instance");
   const result=await current.testRead();
   assert.equal(oldCalled,false);
   assert.equal(result.ok,true);
-  assert.equal(result.coverage.readerRevision,3);
+  assert.equal(result.coverage.readerRevision,4);
   assert.deepEqual(waits,[1600,650,1600,650]);
   assert.deepEqual(positions,[350,0,700]);
   dom.window.close();
@@ -2850,4 +2850,46 @@ test("successful analysis saves the exact conversation association, preserves it
  assert.equal((await readConversationAnalysis(urlA)).id,saved.id);
  await codeAnalyzerSync({type:"codeAnalyzerClearLatest"},panel);
  assert.equal(await readConversationAnalysis(urlA),null);
+});
+
+test("analysis reader retains assistant commit evidence in mixed paired and standalone layouts",async()=>{
+ const href="https://github.com/example/repo/commit/"+HASH;
+ const dom=new JSDOM('<div data-turn-key="paired"><div data-content-search-unit-key="paired:user">Fix checkout</div></div><article data-testid="conversation-turn-2" data-turn="assistant"><div data-markdown-text-tone="assistant-message">Checkout fixed. <a href="'+href+'">Changes saved</a></div></article>',{url:"https://chatgpt.com/c/mixed"});
+ const doc=dom.window.document,ctx=vm.createContext({document:doc,location:{pathname:"/c/mixed"},Date,setTimeout});
+ vm.runInContext(liveReader,ctx);
+ for(const result of [ctx.GcrLiveArchiverReader.autoRead(),await ctx.GcrLiveArchiverReader.testRead()]){
+  assert.equal(result.ok,true);
+  assert.deepEqual(Array.from(result.messages,m=>m.role),["user","assistant"]);
+  assert.equal(result.messages[1].github.commits[0].sha,HASH.toLowerCase());
+ }
+ dom.window.close();
+});
+test("passive reader reports actual wait reason and never captures an actively generating reply",()=>{
+ const dom=new JSDOM('<article data-turn="user">Fix checkout</article>',{url:"https://chatgpt.com/c/reasons"});
+ const doc=dom.window.document,ctx=vm.createContext({document:doc,location:{pathname:"/c/reasons"},Date,setTimeout});
+ vm.runInContext(liveReader,ctx);
+ const read=()=>ctx.GcrLiveArchiverReader.autoRead();
+ assert.equal(read().reason,"no-assistant");
+ doc.body.innerHTML='<article data-turn="assistant">Checkout fixed.</article><button data-testid="stop-button">Stop</button>';
+ doc.querySelector("button").checkVisibility=()=>true;
+ assert.equal(read().reason,"generating");
+ doc.querySelector("button").remove();
+ const scrolling={scrollHeight:2000,clientHeight:500,scrollTop:0};
+ Object.defineProperty(doc,"scrollingElement",{value:scrolling});
+ assert.equal(read().reason,"scroll-position");
+ scrolling.scrollTop=1500;
+ assert.equal(read().ok,true);
+ doc.body.innerHTML='';
+ assert.equal(read().reason,"no-messages");
+ dom.window.close();
+});
+test("reader ignores hidden retained conversations when analyzing visible mixed turns",()=>{
+ const dom=new JSDOM('<div data-turn-key="visible"><div data-chatgpt-search-unit-key="visible:user">Fix checkout</div><div data-markdown-text-tone="assistant-message">Checkout fixed.</div></div><div hidden><article data-turn="user">Other conversation</article></div>',{url:"https://chatgpt.com/c/visible"});
+ const doc=dom.window.document,ctx=vm.createContext({document:doc,location:{pathname:"/c/visible"},Date,setTimeout});
+ vm.runInContext(liveReader,ctx);
+ const result=ctx.GcrLiveArchiverReader.autoRead();
+ assert.equal(result.ok,true);
+ assert.deepEqual(Array.from(result.messages,m=>m.role),["user","assistant"]);
+ assert.equal(result.messages[1].text,"Checkout fixed.");
+ dom.window.close();
 });

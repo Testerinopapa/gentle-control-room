@@ -190,7 +190,8 @@ async function pollAutoAnalysis(){
       try{
         const snapshot=await probeAutoTab(tabId);
         if(!snapshot?.ok){
-          await autoPatchState(tabId,token,{candidate:null,since:0,status:"Waiting for the reply to finish at the end of the conversation."});continue;
+          const status=({generating:"Automatic analysis: ChatGPT is generating a reply.", "no-messages":"Automatic analysis: no rendered messages detected. Click Analyze coding activity to scan manually.", "no-assistant":"Automatic analysis: no completed assistant reply detected. Click Analyze coding activity to scan manually.", "scroll-position":"Automatic analysis: scroll to the latest reply, or click Analyze coding activity to scan manually."})[snapshot?.reason]||"Automatic analysis: reply not detected. Click Analyze coding activity to scan manually.";
+          await autoPatchState(tabId,token,{candidate:null,since:0,status});continue;
         }
         const keys=passiveCommitKeys(snapshot),fresh=keys.filter(k=>!state.seen.includes(k));
         if(!fresh.length){
