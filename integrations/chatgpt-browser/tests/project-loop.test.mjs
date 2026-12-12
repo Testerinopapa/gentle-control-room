@@ -12,12 +12,12 @@ function harness(){
  let analyzedReport=report,direct=null,sharedAnalyses=0,sendResult={clicked:true};
  const sent=[];
  const ctx=vm.createContext({
-  Date:{now:()=>time},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
+  Date:{now:()=>time,parse:Date.parse},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
   chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:historyKeys}],autoDigest:async()=>"history",
   readConversationAnalysis:async()=>direct,
-  runBackgroundAnalysis:async(_id,_url,_automatic,_token,_snapshot,_silent,permitted)=>{if(!await permitted())throw Error("Stopped");sharedAnalyses++;if(!analyzedReport)throw Error("Analyze coding activity could not find commit evidence.");direct={raw:JSON.stringify(analyzedReport),repositories:[project]};return {ok:true};},
-  probeAutoTab:async()=>({ok:true,keys:liveKeys,messages:liveMessages}),passiveCommitKeys:s=>s.keys,analysisRunning:null,fixBusy:false,
-  ensureAutoTab:async()=>({token:"analysis-token"}),rememberAuto:async(_s,p)=>({seen:p.seen}),autoPatchState:async()=>{},
+  runBackgroundAnalysis:async(_id,_url,_automatic,_token,_snapshot,_silent,permitted)=>{if(!await permitted())throw Error("Stopped");sharedAnalyses++;if(!analyzedReport)throw Error("Analyze coding activity could not find commit evidence.");direct={raw:JSON.stringify(analyzedReport),repositories:[project]};return {ok:true,analyzed:liveKeys,observed:liveKeys};},
+  probeAutoTab:async()=>({ok:true,keys:liveKeys,messages:liveMessages}),passiveCommitKeys:s=>s.keys||s.messages.flatMap(m=>(m.github?.commits||[]).map(r=>r.repository+"@"+r.sha)),analysisRunning:null,fixBusy:false,
+  ensureAutoTab:async()=>({token:"analysis-token",url:"https://chatgpt.com/c/project",seen:historyKeys}),rememberAuto:async(_s,p)=>{historyKeys=[...new Set([...historyKeys,...p.seen])];return {seen:historyKeys};},autoPatchState:async()=>{},
   repositoryReviewList:async()=>({shas:["a".repeat(40)],more:false}),reviewWindow:shas=>({head:shas[0],shas}),
   runRepositoryReview:async(repo,_window,_archive,permitted)=>{if(repo!==project||!await permitted())throw Error("Wrong project or stopped");analyses++;const raw=JSON.stringify({...analyzedReport,projectReview:{repository:project}});archive=[{raw},...archive];return {head:"a".repeat(40)};},
   chrome:{storage:{local:{get:async()=>({})},session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
@@ -332,4 +332,31 @@ test("plain-English replies preserve a verified commit link for subsequent codin
  assert.match(prompt,/verified full GitHub commit URL/);
  assert.match(prompt,/never invent one/);
  assert.match(prompt,/before the final status line/);
+});
+
+test("new assistant commit evidence refreshes the same conversation analysis before the next prompt",async()=>{
+ const h=harness();h.seed("waiting",{token:"previous-token"});
+ const sha="b".repeat(40),key=h.project+"@"+sha;
+ h.setLive([h.ref,key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
+ h.setAnalyzed({...h.report,createdAt:"2026-12-11T21:00:00Z",codeAssessment:{criteria:[{...h.report.codeAssessment.criteria[0],rating:"strong",reason:"Latest analysis confirms corrected duplicate IDs.",evidence:[{commit:key,path:"src/storage.ts"}]}]}});
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1,h.get().message);
+ assert.match(h.sent[0][3],/Latest analysis confirms corrected duplicate IDs/);
+});
+test("failed refresh does not endlessly retry or block continuation",async()=>{
+ const h=harness();h.seed("waiting",{token:"previous-token"});
+ const sha="b".repeat(40);h.setLive([h.project+"@"+sha]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);h.setAnalyzed(null);
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Latest changes were not reassessed/);
+});
+test("already analyzed or unrelated commit evidence does not trigger another analysis",async()=>{
+ for(const repo of ["fixture/library","fixture/other"]){
+  const h=harness();h.seed("waiting",{token:"previous-token"});
+  const sha="a".repeat(40);h.setLive([repo+"@"+sha]);h.setMessages([{role:"assistant",github:{commits:[{repository:repo,sha}]}}]);
+  h.setSnapshot({ownUser:true,status:"CONTINUE"});
+  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+  assert.equal(h.sharedCount(),0);assert.equal(h.sent.length,1);
+ }
 });
