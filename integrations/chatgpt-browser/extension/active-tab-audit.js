@@ -13,6 +13,28 @@ function auditHistory(data){
   }
   return reports;
 }
+function buildSiteAuditCoverage(current,history){
+  // The saved audit URLs have already passed the active-tab URL validation.
+  const originOf=raw=>typeof raw==="string"?raw.match(/^(https:\/\/[a-z0-9.-]+)\/[^?#\\\s]*$/i)?.[1]?.toLowerCase()||null:null;
+  const origin=originOf(current?.url);
+  if(!origin||current.scope!=="security")return null;
+  const seen=new Set(),pages=[],rules=new Map();
+  for(const r of [current,...history]){
+    if(r?.scope!=="security"||r.mode!=="active-tab"||r.source!=="local-automated-checks"||originOf(r.url)!==origin||seen.has(r.url)||!Array.isArray(r.observations))continue;
+    seen.add(r.url);
+    const page={url:r.url,reportId:r.id,createdAt:r.createdAt,reviewSignals:0,headerStatus:r.headers?.status||"unavailable",dependencyStatus:r.security?.status||"unavailable"};
+    const pageRules=new Set();
+    for(const o of r.observations){
+      if(o?.category!=="Security"||o.kind!=="review"||typeof o.rule!=="string"||pageRules.has(o.rule))continue;
+      pageRules.add(o.rule);
+      if(!rules.has(o.rule))rules.set(o.rule,{rule:o.rule,finding:o.finding,affectedPages:0,pages:[]});
+      const entry=rules.get(o.rule);entry.affectedPages++;entry.pages.push(r.url);
+    }
+    page.reviewSignals=pageRules.size;pages.push(page);
+    if(pages.length===20)break;
+  }
+  return {origin,mode:"manually-audited-pages",pageCount:pages.length,uniqueReviewRules:rules.size,pages,reviewRules:[...rules.values()],limitations:"Latest saved security audit per exact URL on this origin, up to 20 reports. No automatic navigation, unvisited pages, or site-wide security conclusion. Review signals are not verified vulnerabilities."};
+}
 let activeAuditPreview=null;
 function activeAuditUrl(raw){
   try{
@@ -457,6 +479,7 @@ async function handleActiveTabAudit(message,sender){
     const summary=preview.evidence.securityFocus?review+" security review signal(s) from the selected passive checks. Header review: "+(preview.evidence.headers?.status||"not-captured")+". Dependency review: "+(preview.evidence.security?.status||"unavailable")+". No finding is proof of exploitability; absence of findings is not proof of security.":detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
     const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,scope:preview.evidence.securityFocus?"security":"legacy",headers:preview.evidence.headers,zap:preview.evidence.zap,security:preview.evidence.security,engineCoverage:buildAuditEngineCoverage(preview.evidence,codexStatus),codexSummary,codexPlan,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
+    if(report.scope==="security")report.siteCoverage=buildSiteAuditCoverage(report,history.slice(0,19));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});
     return {ok:true,reports};

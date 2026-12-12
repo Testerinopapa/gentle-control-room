@@ -534,3 +534,19 @@ test("disclosure classification retains counts only, with bounded and missing ev
  assert.equal(ctx.reviewZapDisclosure([{name:"Server",value:"x".repeat(8193)}]).status,"partial");
  assert.equal(ctx.reviewZapDisclosure(Array(513).fill({name:"Server",value:"Apache"})).status,"partial");
 });
+
+test("saved website coverage deduplicates exact URLs and review rules, excludes other origins and legacy reports",()=>{
+ const context=vm.createContext({URL});vm.runInContext(source,context);
+ const make=(url,id,rules,extra={})=>({url,id,scope:"security",mode:"active-tab",source:"local-automated-checks",observations:rules.map(rule=>({rule,finding:rule,category:"Security",kind:"review"})),...extra});
+ const current=make("https://example.com/a","a",["r","r"]);
+ const history=[make(current.url,"old",["obsolete"]),make("https://example.com/b","b",["r","s"]),make("https://other.example/c","c",["foreign"]),make("https://example.com/d","d",["legacy"],{scope:"legacy"})];
+ const result=context.buildSiteAuditCoverage(current,history);
+ assert.equal(result.pageCount,2);assert.equal(result.uniqueReviewRules,2);
+ assert.equal(result.pages[0].reviewSignals,1);assert.equal(result.reviewRules[0].affectedPages,2);
+ assert.ok(!JSON.stringify(result).includes("obsolete"));assert.ok(!JSON.stringify(result).includes("foreign"));assert.ok(!JSON.stringify(result).includes("legacy"));
+ const clean=context.buildSiteAuditCoverage(make(current.url,"new",[]),[current,...history]);
+ assert.equal(clean.pages[0].reviewSignals,0);assert.equal(clean.reviewRules[0].affectedPages,1);
+ assert.equal(context.buildSiteAuditCoverage({...current,scope:"legacy"},history),null);
+ const many=Array.from({length:25},(_,i)=>make("https://example.com/p"+i,"p"+i,[]));
+ assert.equal(context.buildSiteAuditCoverage(current,many).pageCount,20);
+});
