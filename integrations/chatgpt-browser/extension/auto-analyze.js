@@ -169,7 +169,7 @@ async function handleAutoAnalysisMessage(message){
   const state=await ensureAutoTab(tab);
   const result=await runBackgroundAnalysis(tabId,tab.url);
   if(state){
-    const saved=await rememberAuto(state,{seen:[...result.analyzed,...result.observed],batch:null,attempts:0,retryAt:0});
+    const saved=await rememberAuto(state,{seen:result.analyzed,batch:null,attempts:0,retryAt:0});
     await autoPatchState(tabId,state.token,{seen:saved.seen,status:"Latest report saved.",candidate:null,batch:null,attempts:0,retryAt:0});
   }
   return result;
@@ -209,8 +209,14 @@ async function pollAutoAnalysis(){
         await rememberAuto(state,{batch,attempts:state.attempts+1,retryAt});
         if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt,status:"Analyzing in the background…"}))continue;
         const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot);
-        const saved=await rememberAuto(state,{seen:keys,batch:null,attempts:0,retryAt:0});
-        await autoPatchState(tabId,token,{seen:saved.seen,candidate:null,batch:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
+        // A successful partial report must not mark omitted or unavailable
+        // patches as completed. Preserve the retry budget for the remaining
+        // batch even if some of the original keys were successfully analyzed.
+        const analyzed=new Set(result.analyzed);
+        const remaining=fresh.filter(k=>!analyzed.has(k));
+        const pending=remaining.length?{batch:await autoDigest(JSON.stringify(remaining.sort())),attempts:state.attempts+1,retryAt}:{batch:null,attempts:0,retryAt:0};
+        const saved=await rememberAuto(state,{seen:result.analyzed,...pending});
+        await autoPatchState(tabId,token,{seen:saved.seen,candidate:null,...pending,status:remaining.length?"Partial report saved · some commits remain unreviewed.":result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
         break;
       }catch(e){
         await autoPatchState(tabId,token,{status:"Automatic analysis: "+String(e?.message||"Failed").slice(0,200)});

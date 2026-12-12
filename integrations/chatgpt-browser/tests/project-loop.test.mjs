@@ -9,13 +9,13 @@ function harness(){
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
  let archive=[{raw:JSON.stringify(report)}],historyKeys=[ref],liveKeys=[],liveMessages=[],scanMessages=[],analyses=0;
- let analyzedReport=report,direct=null,sharedAnalyses=0,sendResult={clicked:true};
+ let analyzedReport=report,direct=null,sharedAnalyses=0,sendResult={clicked:true},analyzedKeys=null;
  const sent=[];
  const ctx=vm.createContext({
   Date:{now:()=>time,parse:Date.parse},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
   chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:historyKeys}],autoDigest:async()=>"history",
   readConversationAnalysis:async()=>direct,
-  runBackgroundAnalysis:async(_id,_url,_automatic,_token,_snapshot,_silent,permitted)=>{if(!await permitted())throw Error("Stopped");sharedAnalyses++;if(!analyzedReport)throw Error("Analyze coding activity could not find commit evidence.");direct={raw:JSON.stringify(analyzedReport),repositories:[project]};return {ok:true,analyzed:liveKeys,observed:liveKeys};},
+  runBackgroundAnalysis:async(_id,_url,_automatic,_token,_snapshot,_silent,permitted)=>{if(!await permitted())throw Error("Stopped");sharedAnalyses++;if(!analyzedReport)throw Error("Analyze coding activity could not find commit evidence.");direct={raw:JSON.stringify(analyzedReport),repositories:[project]};return {ok:true,analyzed:analyzedKeys||liveKeys,observed:liveKeys};},
   probeAutoTab:async()=>({ok:true,keys:liveKeys,messages:liveMessages}),passiveCommitKeys:s=>s.keys||s.messages.flatMap(m=>(m.github?.commits||[]).map(r=>r.repository+"@"+r.sha)),analysisRunning:null,fixBusy:false,
   ensureAutoTab:async()=>({token:"analysis-token",url:"https://chatgpt.com/c/project",seen:historyKeys}),rememberAuto:async(_s,p)=>{historyKeys=[...new Set([...historyKeys,...p.seen])];return {seen:historyKeys};},autoPatchState:async()=>{},
   repositoryReviewList:async()=>({shas:["a".repeat(40)],more:false}),reviewWindow:shas=>({head:shas[0],shas}),
@@ -29,7 +29,7 @@ function harness(){
  vm.runInContext(source,ctx);
  const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports,projectLoopProject,projectLoopPrepare,projectLoopRepositoryFrom,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+ return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
@@ -409,4 +409,23 @@ test("dependency waiting is bounded and does not claim project completion",async
  h.setSnapshot({ownUser:true,status:"WAIT",context:"Progress: None.\nWait: External test results.",dependency:"External test results."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.get().phase,"paused");assert.equal(h.sent.length,0);assert.match(h.get().message,/three delayed checks/);
+});
+
+test("Auto Run does not mark an observed-only commit analyzed and can refresh it on a later response",async()=>{
+ const h=harness();h.seed("waiting",{token:"previous-token"});
+ const sha="b".repeat(40),key=h.project+"@"+sha;
+ h.setLive([h.ref,key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
+ h.setAnalyzedKeys([h.ref]);
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1);
+ assert.equal(h.getHistory().includes(key),false);
+ assert.match(h.sent[0][3],/remain eligible for analysis/);
+ h.setSnapshot({signature:"user2",role:"user",hasReply:false,ownUser:true,generating:true});
+ await h.run.projectLoopTick();
+ h.setAnalyzedKeys([key]);
+ h.setSnapshot({signature:"reply2",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Verify corrected loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sharedCount(),2);assert.equal(h.sent.length,2);
+ assert.equal(h.getHistory().includes(key),true);
 });

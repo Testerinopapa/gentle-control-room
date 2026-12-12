@@ -385,10 +385,17 @@ async function projectLoopRefresh(s){
   const result=await runBackgroundAnalysis(s.tabId,auto.url,true,auto.token,live,true,permitted);
   if(!result?.ok)throw Error(result?.error||"Analysis unavailable.");
   if(!await permitted())return {ready:false};
-  const saved=await rememberAuto(auto,{seen:[...result.analyzed,...result.observed],batch:null,attempts:0,retryAt:0});
-  await autoPatchState(s.tabId,auto.token,{seen:saved.seen,candidate:null,batch:null,attempts:0,retryAt:0,status:"Latest report saved."});
-  await projectLoopPatch(s.id,{message:"Latest analysis saved. Continuing the project…"});
-  return {ready:true};
+  const analyzed=new Set(result.analyzed);
+  const incomplete=latestKeys.some(k=>!seen.has(k)&&!analyzed.has(k));
+  const remaining=passiveCommitKeys(live).some(k=>!seen.has(k)&&!analyzed.has(k));
+  // Preserve any existing retry budget if the report is partial. A new
+  // response may still supply the missing source evidence.
+  const reset=remaining?{}:{batch:null,attempts:0,retryAt:0};
+  const saved=await rememberAuto(auto,{seen:result.analyzed,...reset});
+  await autoPatchState(s.tabId,auto.token,{seen:saved.seen,candidate:null,...reset,status:remaining?"Partial report saved · some commits remain unreviewed.":"Latest report saved."});
+  const warning=incomplete?"Some latest commit references had no usable source patches; they remain eligible for analysis.":null;
+  await projectLoopPatch(s.id,{refreshWarning:warning,message:incomplete?"Partial analysis saved. Continuing with the available evidence…":"Latest analysis saved. Continuing the project…"});
+  return {ready:true,warning};
  }catch(e){
   if(!await permitted())return {ready:false};
   const warning=String(e?.message||"Latest analysis unavailable.").slice(0,180);
