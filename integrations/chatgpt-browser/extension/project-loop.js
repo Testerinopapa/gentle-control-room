@@ -397,7 +397,7 @@ async function projectLoopRefresh(s){
  }
 }
 async function projectLoopTick(){
- if(projectLoopBusy)return;
+ if(projectLoopBusy||(typeof manualAnalysisPending!=="undefined"&&manualAnalysisPending))return;
  projectLoopBusy=true;
  let s;
  try{
@@ -493,6 +493,7 @@ async function projectLoopTick(){
   if(!refreshed.ready)return;
   const analysis=await projectLoopContext(s.url,s.project);
   if(refreshed.warning)analysis.refreshWarning="Latest changes were not reassessed: "+refreshed.warning;
+  if(typeof manualAnalysisPending!=="undefined"&&manualAnalysisPending)return;
   const token=crypto.randomUUID(),prompt=projectLoopPrompt(token,s.steps+(s.phase==="waiting"&&!recovery?2:1),snap.context,recovery,analysis,{dependency,avoid});
   const intent=await projectLoopPatch(s.id,{phase:"submitting",project:s.project||analysis.repository||null,token,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,repeatedAction:repeat,dependencyWait:null,waitCount,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
   if(intent?.id!==s.id||intent.phase!=="submitting"||intent.token!==token)return;

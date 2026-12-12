@@ -2851,3 +2851,30 @@ test("successful analysis saves the exact conversation association, preserves it
  await codeAnalyzerSync({type:"codeAnalyzerClearLatest"},panel);
  assert.equal(await readConversationAnalysis(urlA),null);
 });
+
+test("manual analysis reserves the next slot and releases it when finished",async()=>{
+ const current={id:9,url:"https://chatgpt.com/c/test-conversation"};
+ let delays=0,scans=0;
+ const ctx=vm.createContext({URL,Date,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle},eligible:()=>true,
+  chrome:{tabs:{get:async()=>current},storage:{session:{get:async()=>({})}}},
+  setTimeout:fn=>{delays++;vm.runInContext("analysisRunning=null;projectLoopBusy=false",ctx);fn();}});
+ vm.runInContext(autoSource,ctx);
+ vm.runInContext("let projectLoopBusy=true;analysisRunning={automatic:true};ensureAutoTab=async()=>null;runBackgroundAnalysis=async()=>({ok:true,delivery:'accepted'});",ctx);
+ const run=vm.runInContext("handleAutoAnalysisMessage",ctx);
+ const result=await run({type:"runCodexAnalysis",tabId:9,url:current.url});
+ assert.equal(result.ok,true);assert.equal(delays,1);
+ assert.equal(vm.runInContext("manualAnalysisPending",ctx),null);
+ vm.runInContext("manualAnalysisPending={tabId:9};",ctx);
+ const status=await run({type:"getAutoAnalyze",tabId:9});
+ assert.equal(status.manualPending,true);
+ await assert.rejects(run({type:"runCodexAnalysis",tabId:9,url:current.url}),/already queued or running/);
+ vm.runInContext("manualAnalysisPending=null;",ctx);
+});
+test("background analysis cannot start while a manual request owns the next slot",async()=>{
+ const ctx=vm.createContext({URL,Date,TextEncoder,crypto:{randomUUID,subtle:webcrypto.subtle},eligible:()=>true,chrome:{}});
+ vm.runInContext(autoSource,ctx);
+ vm.runInContext("manualAnalysisPending={tabId:9};",ctx);
+ const run=vm.runInContext("runBackgroundAnalysis",ctx);
+ await assert.rejects(run(9,"https://chatgpt.com/c/test",true),/Manual analysis has priority/);
+ assert.equal(vm.runInContext("analysisRunning",ctx),null);
+});

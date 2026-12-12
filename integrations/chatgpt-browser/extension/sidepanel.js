@@ -52,9 +52,9 @@ async function refresh(){
     const result=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
     if(version!==refreshVersion||busy)return;
     if(!result?.ok)throw Error("Could not check analysis status.");
-    analyzeButton.disabled=!result.allowed||result.running;
-    analyzeButton.textContent=result.running?"Analyzing…":"Analyze coding activity";
-    statusNode.textContent=result.running?"Analysis in progress…":manualMessage&&manualMessage.url===tab.url&&Date.now()<manualMessage.until?manualMessage.text:result.status;
+    analyzeButton.disabled=!result.allowed||Boolean(result.manualPending);
+    analyzeButton.textContent=result.manualPending?"Analyzing…":"Analyze coding activity";
+    statusNode.textContent=result.manualPending?"Manual analysis queued or running…":manualMessage&&manualMessage.url===tab.url&&Date.now()<manualMessage.until?manualMessage.text:result.running?"Background analysis in progress · click Analyze to run yours next.":result.status;
   }catch(e){if(version===refreshVersion&&!busy){analyzeButton.disabled=true;statusNode.textContent=e.message;}}
 }
 async function analyzeWithCodex(){
@@ -66,6 +66,7 @@ async function analyzeWithCodex(){
   try{
     tab=await activeTab();
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
+    statusNode.textContent="Checking code changes… Manual analysis will run next if the engine is busy.";
     const result=await chrome.runtime.sendMessage({type:"runCodexAnalysis",tabId:tab.id,url:tab.url});
     if(!result?.ok)throw Error(result?.error||"Analysis failed.");
     statusNode.textContent=result.delivery==="accepted"?"Analysis complete · report synced.":result.delivery==="rejected"?"Analysis complete · saved locally; dashboard rejected the report.":"Analysis complete · report saved.";

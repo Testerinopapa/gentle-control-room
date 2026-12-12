@@ -8,7 +8,7 @@ const AUTO_HISTORY_LIMIT=50,AUTO_SEEN_LIMIT=160;
 const autoChatUrl=url=>{try{const u=new URL(url);return eligible(url)&&/^\/(?:g\/[^/]+\/)?c\/[^/]+\/?$/.test(u.pathname)?u.origin+u.pathname.replace(/\/$/,""):null;}catch{return null;}};
 const AUTO_SETTLE=60_000, AUTO_RETRY=5*60_000, AUTO_MAX_ATTEMPTS=2;
 const AUTO_HOST="org.gentlecontrolroom.chatgpt";
-let analysisRunning=null,autoPolling=false,autoStateQueue=Promise.resolve();
+let analysisRunning=null,manualAnalysisPending=null,autoPolling=false,autoStateQueue=Promise.resolve();
 const autoMutate=work=>{const result=autoStateQueue.then(work);autoStateQueue=result.catch(()=>{});return result;};
 const autoKey=tabId=>AUTO_PREFIX+tabId;
 const autoGet=async tabId=>(await chrome.storage.session.get(autoKey(tabId)))[autoKey(tabId)]||null;
@@ -114,6 +114,7 @@ function requestNativeCodex(message,job,timeoutMs=195_000,onProgress=null){
 }
 async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
   if(analysisRunning)throw Error("Another analysis is already running.");
+  if(automatic&&manualAnalysisPending)throw Error("Manual analysis has priority.");
   const job={tabId,automatic,cancelled:false,cancel:null};
   analysisRunning=job;
   const allowed=async()=>!job.cancelled&&await approvedTab(tabId,url,token)&&await extraPermission();
@@ -163,19 +164,33 @@ async function handleAutoAnalysisMessage(message){
   const allowed=eligible(tab.url),url=autoChatUrl(tab.url);
   if(message.type==="getAutoAnalyze"){
     const state=await autoGet(tabId);
-    return {ok:true,allowed,enabled:Boolean(url),running:Boolean(analysisRunning),status:state?.url===url?state.status:url?"Automatic analysis on · waiting for coding activity.":"Open a ChatGPT conversation."};
+    return {ok:true,allowed,enabled:Boolean(url),running:Boolean(analysisRunning),manualPending:Boolean(manualAnalysisPending),status:state?.url===url?state.status:url?"Automatic analysis on · waiting for coding activity.":"Open a ChatGPT conversation."};
   }
   if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed.");
-  const state=await ensureAutoTab(tab);
-  const result=await runBackgroundAnalysis(tabId,tab.url);
-  if(state){
-    const saved=await rememberAuto(state,{seen:[...result.analyzed,...result.observed],batch:null,attempts:0,retryAt:0});
-    await autoPatchState(tabId,state.token,{seen:saved.seen,status:"Latest report saved.",candidate:null,batch:null,attempts:0,retryAt:0});
-  }
-  return result;
+  if(manualAnalysisPending)throw Error("A manual analysis is already queued or running.");
+  // Reserve the next slot before yielding to background work. Let in-flight
+  // jobs finish safely; do not cancel Codex or overwrite an active report.
+  const reservation={tabId,url:tab.url};
+  manualAnalysisPending=reservation;
+  try{
+    const deadline=Date.now()+300000;
+    while(analysisRunning||(typeof projectLoopBusy!=="undefined"&&projectLoopBusy)||(typeof fixBusy!=="undefined"&&fixBusy)){
+      if(Date.now()>=deadline)throw Error("The current job did not finish within five minutes. Retry Analyze coding activity.");
+      if(!await approvedTab(tabId,tab.url,null))throw Error("Selected conversation changed while waiting for analysis.");
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+    if(!await approvedTab(tabId,tab.url,null))throw Error("Selected conversation changed while waiting for analysis.");
+    const state=await ensureAutoTab(tab);
+    const result=await runBackgroundAnalysis(tabId,tab.url);
+    if(state){
+      const saved=await rememberAuto(state,{seen:[...result.analyzed,...result.observed],batch:null,attempts:0,retryAt:0});
+      await autoPatchState(tabId,state.token,{seen:saved.seen,status:"Latest report saved.",candidate:null,batch:null,attempts:0,retryAt:0});
+    }
+    return result;
+  }finally{if(manualAnalysisPending===reservation)manualAnalysisPending=null;}
 }
 async function pollAutoAnalysis(){
-  if(autoPolling||analysisRunning)return;
+  if(autoPolling||analysisRunning||manualAnalysisPending)return;
   autoPolling=true;
   try{
     const tabs=await chrome.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
@@ -184,7 +199,7 @@ async function pollAutoAnalysis(){
     const entries=[];
     for(const tab of unique.values()){const state=await ensureAutoTab(tab);if(state)entries.push([autoKey(tab.id),state]);}
     for(const [key,state] of entries){
-      if(analysisRunning)break;
+      if(analysisRunning||manualAnalysisPending)break;
       const tabId=Number(key.slice(AUTO_PREFIX.length)),token=state.token;
       if(!Number.isInteger(tabId)||!await approvedTab(tabId,state.url,token)){await disableAutoAnalysis(tabId);continue;}
       try{
@@ -203,11 +218,12 @@ async function pollAutoAnalysis(){
         }
         if(Date.now()-state.since<AUTO_SETTLE||Date.now()<state.retryAt)continue;
         if(state.attempts>=AUTO_MAX_ATTEMPTS){await autoPatchState(tabId,token,{status:"Automatic retries exhausted. Use Analyze to retry or wait for new commits."});continue;}
-        if(analysisRunning)break;
+        if(analysisRunning||manualAnalysisPending)break;
         if(!await approvedTab(tabId,state.url,token))continue;
         const retryAt=Date.now()+AUTO_RETRY;
         await rememberAuto(state,{batch,attempts:state.attempts+1,retryAt});
         if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt,status:"Analyzing in the background…"}))continue;
+        if(manualAnalysisPending)break;
         const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot);
         const saved=await rememberAuto(state,{seen:keys,batch:null,attempts:0,retryAt:0});
         await autoPatchState(tabId,token,{seen:saved.seen,candidate:null,batch:null,attempts:0,retryAt:0,status:result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});

@@ -163,7 +163,7 @@ async function runRepositoryReview(repo,window,archive=[],permitted=async()=>tru
  }finally{analysisRunning=null;}
 }
 async function pollRepositoryReview(){
- if(projectPolling||analysisRunning)return;
+ if(projectPolling||analysisRunning||(typeof manualAnalysisPending!=="undefined"&&manualAnalysisPending))return;
  projectPolling=true;
  try{
   const data=await chrome.storage.local.get(CODEANALYZER_LATEST);
@@ -198,11 +198,12 @@ async function pollRepositoryReview(){
    if(window)window.previous=previousHead;
    if(watch&&!window){await patchCorrectionWatch(watch,{status:"waiting",nextCheck:Date.now()+PROJECT_WATCH_INTERVAL});state={...old,nextCheck:Date.now()+PROJECT_INTERVAL};await persist();return;}
    if(!window){state={nextCheck:Date.now()+PROJECT_INTERVAL};await persist();return;}
-   if(analysisRunning)return;
+   if(analysisRunning||(typeof manualAnalysisPending!=="undefined"&&manualAnalysisPending))return;
    // Persist the next eligible time before native submission, including on
    // worker interruption. A due failed head is always eligible again.
    state=reviewAttempt(old,window.head,Date.now());await persist();attempted=true;
    if(watch){window.watchPaths=watch.paths;await patchCorrectionWatch(watch,{status:"reassessing",head:window.head,nextCheck:Date.now()+PROJECT_FAILURE_INTERVAL});}
+   if(typeof manualAnalysisPending!=="undefined"&&manualAnalysisPending){state=old;await persist();return;}
    const result=await runRepositoryReview(repo,window,archive);
    if(watch){
     if(result?.waiting){await patchCorrectionWatch(watch,{status:"waiting",nextCheck:Date.now()+PROJECT_WATCH_INTERVAL,head:null});state={...old,nextCheck:Date.now()+PROJECT_INTERVAL};await persist();return;}
