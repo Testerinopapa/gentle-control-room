@@ -2907,3 +2907,16 @@ test("current automatic status remains visible beside a recent manual result",()
  assert.equal(status(result,{...tab,url:"https://chatgpt.com/c/other"},manual,1000),result.status);
  assert.equal(status(result,tab,null,1000),result.status);
 });
+
+test("Codex CLI failure categories give actionable diagnostics without exposing stderr",()=>{
+ const start=sharedReport.indexOf("function codexResponseProblem(result) {");
+ const responseProblem=new Function(sharedReport.slice(start)+"\nreturn codexResponseProblem;")();
+ const failure={ok:false,error:"Codex exited unsuccessfully.",stderr:"PRIVATE_TOKEN"};
+ for(const [errorCode,expected] of [["cli-not-found",/codex --version/],["authentication",/codex login status/],["usage-or-rate-limit",/usage or rate limit/],["cli-exit",/exited unsuccessfully/]]){
+  const message=responseProblem({...failure,errorCode});
+  assert.match(message,expected);
+  assert.ok(!message.includes("PRIVATE_TOKEN"));
+ }
+ assert.equal(responseProblem({...failure,errorCode:"unknown"}),failure.error);
+ assert.equal(responseProblem({ok:true,output:"Valid analysis"}),null);
+});

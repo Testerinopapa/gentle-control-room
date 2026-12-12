@@ -4,6 +4,14 @@ function codexResponseProblem(result) {
   if (!result || typeof result !== "object")
     return "The local Codex bridge returned no usable response. Reinstall the native host with install-host.ps1, then restart Edge.";
   if (result.ok === false) {
+    // Native host already classifies stderr locally. Surface only known
+    // diagnostic categories, not raw stderr or arbitrary diagnostic fields.
+    switch(result.errorCode){
+      case "cli-not-found": return "Codex CLI was not found. Check 'codex --version' in PowerShell.";
+      case "authentication": return "Codex authentication failed. Check 'codex login status' in PowerShell.";
+      case "usage-or-rate-limit": return "Codex usage or rate limit reached. Retry when access is restored.";
+      case "cli-exit": return "Codex exited unsuccessfully. Check the local CLI with 'codex --version' and 'codex login status'.";
+    }
     if (typeof result.error === "string" && result.error.trim())
       return result.error.trim().slice(0, 400);
     return "The local Codex bridge rejected the request without details. Reinstall the native host with install-host.ps1, then retry.";
