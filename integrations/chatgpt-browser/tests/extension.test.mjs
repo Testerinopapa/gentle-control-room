@@ -2998,3 +2998,36 @@ test("empty page queue discovers eligible links once and audits at most five pag
  }finally{dom.window.close();}
  }
 });
+
+test("hidden current address is resolved by optional tab metadata permission without manual input or automatic site access",async()=>{
+ for(const scenario of ["granted","denied","changed","ineligible"]){
+  const dom=new JSDOM(markup),doc=dom.window.document,requests=[],audits=[];
+  let tab={id:9};
+  try{
+   const ctx=vm.createContext({URL,document:doc,setInterval(){},chrome:{permissions:{request:async value=>{
+     requests.push(JSON.parse(JSON.stringify(value)));
+     if(value.permissions){
+      if(scenario==="denied")return false;
+      tab={id:scenario==="changed"?10:9,url:scenario==="ineligible"?"https://chatgpt.com/":"https://example.com/",status:"complete"};
+     }
+     return true;
+   }},tabs:{query:async()=>[tab],onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
+     if(m.type==="activeAuditPreview"){audits.push(m);return {ok:true,id:"p"};}
+     if(m.type==="activeAuditAnalyze")return {ok:true,reports:[]};
+     if(m.type==="activeAuditReadHistory")return {ok:true,reports:[]};
+     return {ok:true,allowed:false,running:false,status:""};
+   }}}});
+   vm.runInContext(panelSource,ctx);await tick();
+   assert.equal(doc.getElementById("active-audit-url"),null);
+   await ctx.auditCurrentPage({isTrusted:true});await tick();
+   assert.deepEqual(requests,[{permissions:["tabs"]}]);
+   assert.equal(audits.length,0);
+   if(scenario==="granted"){
+     assert.equal(doc.getElementById("active-audit-address").textContent,"https://example.com/");
+     await ctx.auditCurrentPage({isTrusted:true});
+     assert.deepEqual(requests,[{permissions:["tabs"]},{origins:["https://example.com/*"]}]);
+     assert.equal(audits.length,1);assert.equal(audits[0].url,"https://example.com/");
+   }
+  }finally{dom.window.close();}
+ }
+});

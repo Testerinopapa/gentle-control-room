@@ -50,6 +50,8 @@ async function refresh(){
     if(activeAuditSection)activeAuditSection.hidden=!(unknownUrl||auditEligible);
     const accessHint=document.getElementById("active-audit-access-hint");
     if(accessHint)accessHint.hidden=!unknownUrl;
+    const addressLabel=document.getElementById("active-audit-address");
+    if(addressLabel){addressLabel.hidden=!auditEligible;addressLabel.textContent=auditEligible?tab.url:"";}
     const capture=document.getElementById("active-audit-capture");
     if(capture&&!capture.dataset.auditRunning)capture.disabled=!(unknownUrl||auditEligible);
     if(fixDetails)fixDetails.hidden=!isDashboard(tab?.url);
@@ -206,9 +208,20 @@ async function auditCurrentPage(event){
   try{
     const selected=displayedAuditTab;
     if(!Number.isInteger(selected?.id))throw Error("Select an authorized public website tab first.");
-    const address=document.getElementById("active-audit-url");
-    const origin=selectedAuditOrigin(selected.url||address?.value);
-    if(!origin){address?.focus();throw Error("Enter the HTTPS address of the current authorized public page.");}
+    if(!selected.url){
+      // Request only optional tab metadata, never blanket website access.
+      // A separate trusted click is required for the exact-origin host grant.
+      const granted=await chrome.permissions.request({permissions:["tabs"]});
+      if(!granted)throw Error("Address access was not granted. Open the website and click the extension toolbar icon instead.");
+      const resolved=await activeTab();
+      if(resolved?.id!==selected.id||resolved.pendingUrl)throw Error("The active tab changed. Select the intended page and click Audit current page again.");
+      if(!canShowActiveAudit(resolved.url))throw Error("Edge did not provide an eligible public HTTPS page. Nothing was collected.");
+      displayedAuditTab=resolved;
+      auditStatus.textContent="Website address detected automatically. Click Audit current page to grant site access and start.";
+      return;
+    }
+    const origin=selectedAuditOrigin(selected.url);
+    if(!origin)throw Error("Open an eligible public HTTPS page first.");
     // The trusted click authorizes the selected public origin and the disclosed bounded run.
     const granted=await requestAuditSiteAccess(origin);
     if(!granted)throw Error("Site access was not granted. Nothing was collected.");
