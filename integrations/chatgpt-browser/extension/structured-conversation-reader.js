@@ -7,7 +7,8 @@
 // No account-wide collection, raw transcript export, persistent credential
 // storage, hidden content or additional browser permissions.
 (() => {
- const MAX_PAGES=50, MAX_ROWS=160, MAX_CHARS=350000, MAX_TEXT=8000;
+ const MAX_PAGES=200, MAX_ROWS=160, MAX_CHARS=350000, MAX_TEXT=8000;
+ const PAGE_SIZES=[25,10,5,1], MAX_RESPONSE_CHARS=16000000;
  const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
  function identity(url){
   try{
@@ -86,7 +87,7 @@
  async function read(expectedUrl){
   const expected=identity(expectedUrl),same=()=>{const current=identity(location.href);return expected&&current&&current.origin===expected.origin&&current.path===expected.path;};
   if(!same())return {ok:false,reason:"unsupported-conversation"};
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
   let auth=null;
   async function json(path,authenticated=true,allow404=false){
    if(!same())throw Error("conversation-changed");
@@ -96,7 +97,7 @@
    if(allow404&&response.status===404)return null;
    if(!response.ok)throw Error("http-"+response.status);
    const body=await response.text();
-   if(body.length>16000000)throw Error("response-too-large");
+   if(body.length>MAX_RESPONSE_CHARS)throw Error("response-too-large");
    const parsed=JSON.parse(body);
    if(!same())throw Error("conversation-changed");
    return parsed;
@@ -105,9 +106,27 @@
    const session=await json("/api/auth/session",false);
    auth=typeof session?.accessToken==="string"?session.accessToken:null;
    if(!auth)return {ok:false,reason:"not-signed-in"};
-   const base="/backend-api/conversations/"+expected.id+"?include_has_versions=true&num_turns=100";
-   let page=await json(base,true,true);
-   if(page===null)page=await json("/backend-api/conversation/"+expected.id);
+   const base="/backend-api/conversations/"+expected.id+"?include_has_versions=true&num_turns=";
+   let sizeIndex=0,sizeReductions=0;
+   // Tool-heavy chats can contain megabytes of non-visible payload data.
+   // Retry the same cursor with fewer turns, never skip an oversized page.
+   // The reduced page size is retained for the remainder of this retrieval.
+   async function paged(cursor=null,allow404=false){
+    for(;;){
+     try{
+      return await json(base+PAGE_SIZES[sizeIndex]+(cursor===null?"":"&before="+encodeURIComponent(cursor)),true,allow404);
+     }catch(e){
+      if(e?.message!=="response-too-large")throw e;
+      if(sizeIndex===PAGE_SIZES.length-1)throw Error("response-too-large-at-minimum-page-size");
+      sizeIndex++;sizeReductions++;
+     }
+    }
+   }
+   let page=await paged(null,true);
+   if(page===null){
+    try{page=await json("/backend-api/conversation/"+expected.id);}
+    catch(e){if(e?.message==="response-too-large")throw Error("legacy-response-too-large");throw e;}
+   }
    const validate=p=>{if(!p||typeof p!=="object"||(p.conversation_id&&String(p.conversation_id).toLowerCase()!==expected.id))throw Error("wrong-conversation");};
    validate(page);
    let pages=1,shape="mapping",rows=[];
@@ -133,7 +152,7 @@
      if(typeof cursor!=="string"||!cursor||cursor.length>300||cursors.has(cursor)||pages>=MAX_PAGES)throw Error("incomplete-pagination");
      cursors.add(cursor);
      const before=seen.size;
-     page=await json(base+"&before="+encodeURIComponent(cursor));
+     page=await paged(cursor);
      validate(page);const older=append(page);
      if(seen.size===before)throw Error("pagination-no-progress");
      rows=older.concat(rows);pages++;
@@ -144,11 +163,11 @@
    if(!rows.some(r=>r.role==="user")||!rows.some(r=>r.role==="assistant"))throw Error("no-visible-turns");
    const selected=selectRows(rows);
    if(!selected.messages.some(r=>r.role==="assistant"))throw Error("no-bounded-replies");
-   return {ok:true,...selected,capturedAt:new Date().toISOString(),coverage:{verifiedComplete:!selected.truncated,scanMethod:"structured_conversation_api",retrievedComplete:true,pages,shape,visibleMessages:rows.length,selectedMessages:selected.messages.length}};
+   return {ok:true,...selected,capturedAt:new Date().toISOString(),coverage:{verifiedComplete:!selected.truncated,scanMethod:"structured_conversation_api",retrievedComplete:true,pages,shape,pageSize:shape==="messages"?PAGE_SIZES[sizeIndex]:null,sizeReductions,visibleMessages:rows.length,selectedMessages:selected.messages.length}};
   }catch(e){
    // No exception body or response contents cross the extension boundary.
-   const reason=String(e?.message||"");
-   return {ok:false,reason:/^(?:http-\d{3}|wrong-conversation|conversation-changed|incomplete-pagination|pagination-no-progress|invalid-tree|incomplete-tree|unsupported-response|missing-message-id|missing-newer-page|no-visible-turns|no-bounded-replies|response-too-large|conversation-too-large)$/.test(reason)?reason:"structured-read-unavailable"};
+   const reason=controller.signal.aborted?"read-timeout":String(e?.message||"");
+   return {ok:false,reason:/^(?:http-\d{3}|wrong-conversation|conversation-changed|incomplete-pagination|pagination-no-progress|invalid-tree|incomplete-tree|unsupported-response|missing-message-id|missing-newer-page|no-visible-turns|no-bounded-replies|response-too-large|response-too-large-at-minimum-page-size|legacy-response-too-large|read-timeout|conversation-too-large)$/.test(reason)?reason:"structured-read-unavailable"};
   }finally{auth=null;clearTimeout(timer);}
  }
  globalThis.GcrStructuredConversationReader=Object.freeze({read});

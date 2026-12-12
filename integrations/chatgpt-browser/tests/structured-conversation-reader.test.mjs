@@ -65,3 +65,38 @@ test("old assistant evidence survives later user-only commit lists",async()=>{
  const h=setup([flat(recent,true),flat([msg("original-user","user","Implement"),msg("original-assistant","assistant",link)])]);
  const r=await h.read();assert.equal(r.ok,true);assert.ok(r.messages.some(m=>m.key==="assistant:original-assistant"&&m.github.commits[0].url===link));
 });
+
+const oversized=()=>({ok:true,status:200,text:async()=>"x".repeat(16000001)});
+test("oversized initial response retries smaller pages and still reads the complete conversation",async()=>{
+ const h=setup([oversized,flat([msg("u2","user","Proceed"),msg("a2","assistant","Done")],true,"cursor-1"),
+ flat([msg("u1","user","Fix"),msg("a1","assistant",link)])]);
+ const r=await h.read();
+ assert.equal(r.ok,true);assert.equal(r.coverage.pages,2);assert.equal(r.coverage.pageSize,10);assert.equal(r.coverage.sizeReductions,1);
+ assert.equal(r.coverage.retrievedComplete,true);
+ assert.ok(h.calls[1].path.includes("num_turns=25"));
+ assert.ok(h.calls[2].path.includes("num_turns=10"));
+ assert.ok(h.calls[3].path.endsWith("num_turns=10&before=cursor-1"));
+ assert.deepEqual(Array.from(r.messages,m=>m.key),["user:u1","assistant:a1","user:u2","assistant:a2"]);
+});
+test("oversized older page retries exactly the same cursor without losing earlier results",async()=>{
+ const h=setup([flat([msg("u2","user","Proceed"),msg("a2","assistant","Done")],true,"cursor-2"),oversized,oversized,
+ flat([msg("u1","user","Fix"),msg("a1","assistant",link)])]);
+ const r=await h.read();
+ assert.equal(r.ok,true);assert.equal(r.coverage.pages,2);assert.equal(r.coverage.pageSize,5);assert.equal(r.coverage.sizeReductions,2);
+ assert.ok(h.calls[2].path.endsWith("num_turns=25&before=cursor-2"));
+ assert.ok(h.calls[3].path.endsWith("num_turns=10&before=cursor-2"));
+ assert.ok(h.calls[4].path.endsWith("num_turns=5&before=cursor-2"));
+ assert.equal(r.messages[1].github.commits[0].url,link);
+});
+test("minimum page size remains bounded and does not claim complete retrieval",async()=>{
+ const h=setup([oversized,oversized,oversized,oversized]);
+ const r=await h.read();assert.equal(r.ok,false);assert.equal(r.reason,"response-too-large-at-minimum-page-size");assert.equal(h.calls.length,5);
+ assert.equal(r.messages,undefined);
+});
+test("oversized non-paginated legacy response reports its distinct limitation",async()=>{
+ const h=setup([{status:404},oversized]);
+ const r=await h.read();assert.equal(r.reason,"legacy-response-too-large");assert.equal(h.calls.length,3);
+});
+test("rate limiting after a size reduction is not retried",async()=>{
+ const h=setup([oversized,{status:429}]);const r=await h.read();assert.equal(r.reason,"http-429");assert.equal(h.calls.length,3);
+});
