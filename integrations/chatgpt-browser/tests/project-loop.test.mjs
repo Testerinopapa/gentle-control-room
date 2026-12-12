@@ -483,3 +483,27 @@ test("the startup wait explains which reply condition is missing",async()=>{
  assert.match(h.get().message,/last visible message is a user request/);
  assert.equal(h.sent.length,0);
 });
+
+test("Auto Run reads zero-sized display:contents wrappers but rejects a hidden transcript",async()=>{
+ const token="00000000-0000-0000-0000-000000000001",url="https://chatgpt.com/c/project";
+ const dom=new JSDOM('<main id="transcript" data-thread-find-target="conversation" style="display:contents"><article data-turn="user" style="display:contents"><p>Request ID: '+token+'</p></article><article data-turn="assistant" style="display:contents"><p>Finished the change.\nNext: Verify validation.</p></article></main>',{url,runScripts:"outside-only"});
+ try{
+  const w=dom.window;
+  w.HTMLElement.prototype.getBoundingClientRect=function(){
+   const size=this.tagName==="P"?10:0;
+   return {width:size,height:size};
+  };
+  w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  const transcript=w.document.getElementById("transcript");
+  assert.equal(w.getComputedStyle(transcript).display,"contents");
+  assert.equal(transcript.getBoundingClientRect().width,0);
+  assert.equal(transcript.querySelector('[data-turn="assistant"]').getBoundingClientRect().height,0);
+  const r=await page(url,"observe",token,"","");
+  assert.equal(r.hasReply,true);assert.equal(r.role,"assistant");assert.equal(r.ownUser,true);
+  assert.equal(r.status,"CONTINUE");assert.equal(r.nextAction,"Verify validation.");
+  transcript.setAttribute("hidden","");
+  const hidden=await page(url,"observe",token,"","");
+  assert.equal(hidden.hasReply,false);assert.equal(hidden.status,null);
+  assert.equal((await page(url,"send",token,"Must not send",r.signature)).notClicked,true);
+ }finally{dom.window.close();}
+});
