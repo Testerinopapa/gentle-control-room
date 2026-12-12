@@ -2019,11 +2019,11 @@ test('test-file patterns require changed test source, not deletion or prompt lab
   assert.ok(!codePatterns(data).some(p => p.type === 'test_file_changes'));
 });
 
-test("side panel exposes only Analyze in ChatGPT, with dashboard-only connection diagnostics",async()=>{
+test("side panel exposes Analyze and Auto Run in ChatGPT, with dashboard-only connection diagnostics",async()=>{
  const dom=new JSDOM(markup);
  try{
  const doc=dom.window.document;
- assert.deepEqual([...doc.querySelectorAll("button:not([hidden] *)")].map(el=>el.id),["prepare-codex"]);
+ assert.deepEqual([...doc.querySelectorAll("button:not([hidden] *)")].map(el=>el.id),["prepare-codex","project-loop-button"]);
  assert.equal(doc.querySelectorAll("input:not([hidden] *),select:not([hidden] *),a:not([hidden] *)").length,0);
  assert.equal(doc.getElementById("fix-diagnostics").hidden,true);
  assert.match(doc.body.textContent,/Automatic analysis on/);
@@ -2153,7 +2153,7 @@ test("single click validates real linked patches and calls Codex without separat
     assert.equal(p.messages[1].approved, true);
     assert.ok(p.messages[1].evidence.includes("src/feature.ts"));
     assert.match(p.doc.getElementById("codex-status").textContent,/Analysis complete/);
-    assert.deepEqual([...p.doc.querySelectorAll("button:not([hidden] *)")].map(b=>b.id),["prepare-codex"]);
+    assert.deepEqual([...p.doc.querySelectorAll("button:not([hidden] *)")].map(b=>b.id),["prepare-codex","project-loop-button"]);
   } finally { p.dom.window.close(); }
 });
 test("actionable report rejects fabricated evidence and malformed drafts", () => {
