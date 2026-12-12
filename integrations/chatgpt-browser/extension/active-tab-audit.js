@@ -35,7 +35,7 @@ function buildSiteAuditCoverage(current,history){
   }
   return {origin,mode:"manually-audited-pages",pageCount:pages.length,uniqueReviewRules:rules.size,pages,reviewRules:[...rules.values()],limitations:"Latest saved security audit per exact URL on this origin, up to 20 reports. Includes only successfully audited pages, not unvisited pages or a site-wide security conclusion. Review signals are not verified vulnerabilities."};
 }
-let activeAuditPreview=null;
+let activeAuditPreview=null,activeAuditSaving=false;
 function activeAuditUrl(raw){
   try{
     const u=new URL(raw);
@@ -276,7 +276,8 @@ function buildAuditEngineCoverage(evidence,codexStatus){
     completed:["completed","Optional interpretation completed."],
     failed:["failed","Optional interpretation failed; local findings retained."],
     "invalid-output":["failed","Interpretation did not match the required output schema."],
-    "not-needed":["not-assessed","No review signals were selected for interpretation."]
+    "not-needed":["not-assessed","No review signals were selected for interpretation."],
+    skipped:["not-assessed","Optional Codex interpretation not requested."]
   },"Optional interpretation unavailable; local findings retained."));
   return coverage;
 }
@@ -376,8 +377,11 @@ async function handleActiveTabAudit(message,sender){
   if(message.type!=="activeAuditAnalyze")return {ok:false};
   const preview=activeAuditPreview;activeAuditPreview=null;
   if(message.approved!==true||!preview||preview.id!==message.id||preview.until<Date.now())return {ok:false,error:"Review a fresh capture first."};
-  if(analysisRunning||fixBusy)return {ok:false,error:"Another Codex job is running. Capture again when it finishes."};
-  const job={automatic:false,cancelled:false,cancel:null};analysisRunning=job;
+  const localOnly=message.localOnly===true;
+  if(activeAuditSaving)return {ok:false,error:"Another audit is saving. Capture again when it finishes."};
+  if(!localOnly&&(analysisRunning||fixBusy))return {ok:false,error:"Another Codex job is running. Capture again when it finishes."};
+  const job={automatic:false,cancelled:false,cancel:null};activeAuditSaving=true;
+  if(!localOnly)analysisRunning=job;
   try{
     if(!await approvedActiveAuditTab(preview.tabId,preview.url))return {ok:false,error:"The approved tab changed. Capture again."};
     // Local rule findings are authoritative for this report. Keep the existing
@@ -434,7 +438,8 @@ async function handleActiveTabAudit(message,sender){
       if(Number.isInteger(exitCode))codexError.exitCode=exitCode;
     };
     try{
-      if(preview.evidence.securityFocus&&!findings.length){codexStatus="not-needed";}
+      if(localOnly){codexStatus="skipped";}
+      else if(preview.evidence.securityFocus&&!findings.length){codexStatus="not-needed";}
       else{
       const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
       if(caps?.activeTabAuditVersion!==1||(findings.some(f=>f.rule.startsWith("zap:disclosure-"))&&caps.activeTabDisclosureVersion!==1)||(findings.some(f=>f.rule.startsWith("zap:cookie-"))&&caps.activeTabCookieVersion!==1)||(findings.some(f=>f.rule==="retire:dependency-review")&&caps.activeTabSecurityVersion!==1)||(preview.evidence.securityFocus&&caps.activeTabHeaderVersion!==1)||(findings.some(f=>f.rule.startsWith("zap:")||f.rule.startsWith("headers:csp-"))&&caps.activeTabPassiveVersion!==1)|| (findings.some(f=>f.rule.startsWith("headers:"))&&caps.activeTabHeaderVersion!==1))fail("unsupported-host");
@@ -484,5 +489,5 @@ async function handleActiveTabAudit(message,sender){
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});
     return {ok:true,reports};
   }catch(e){return {ok:false,error:String(e?.message||"Audit failed.").slice(0,300)};}
-  finally{if(analysisRunning===job)analysisRunning=null;}
+  finally{activeAuditSaving=false;if(analysisRunning===job)analysisRunning=null;}
 }
