@@ -2893,3 +2893,17 @@ test("reader ignores hidden retained conversations when analyzing visible mixed 
  assert.equal(result.messages[1].text,"Checkout fixed.");
  dom.window.close();
 });
+
+test("current automatic status remains visible beside a recent manual result",()=>{
+ const start=panelSource.indexOf("function analysisStatus("),end=panelSource.indexOf("\nlet displayedAuditTab",start);
+ const status=new Function(panelSource.slice(start,end)+"\nreturn analysisStatus;")();
+ const tab={id:9,url:"https://chatgpt.com/c/project"};
+ const manual={tabId:9,url:tab.url,text:"Analysis failed: no source patches.",until:61000};
+ const result={running:false,status:"New commits detected · waiting for the reply to settle."};
+ assert.equal(status(result,tab,manual,1000),result.status+"\nLast manual analysis: "+manual.text);
+ assert.equal(status({...result,running:true},tab,manual,1000),"Analysis in progress…\nLast manual analysis: "+manual.text);
+ assert.equal(status(result,tab,manual,61000),result.status);
+ assert.equal(status(result,{...tab,id:10},manual,1000),result.status);
+ assert.equal(status(result,{...tab,url:"https://chatgpt.com/c/other"},manual,1000),result.status);
+ assert.equal(status(result,tab,null,1000),result.status);
+});

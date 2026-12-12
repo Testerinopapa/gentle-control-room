@@ -13,6 +13,14 @@ function canShowActiveAudit(url){
   }catch{return false;}
 }
 let busy=false,refreshVersion=0,manualMessage=null;
+const MANUAL_STATUS_MS=60000;
+function analysisStatus(result,tab,manual,now=Date.now()){
+  const current=result.running?"Analysis in progress…":result.status||"";
+  const recent=manual&&manual.tabId===tab.id&&manual.url===tab.url&&now<manual.until;
+  // Keep the current scheduler status visible, even if a previous manual
+  // request failed. Label that result separately and expire it.
+  return recent?[current,"Last manual analysis: "+manual.text].filter(Boolean).join("\n"):current;
+}
 let displayedAuditTab=null;
 let savedReports=[],historyLoaded=false,historyLoading=false,selectedReportId=null;
 function selectedAuditOrigin(raw){
@@ -54,7 +62,8 @@ async function refresh(){
     if(!result?.ok)throw Error("Could not check analysis status.");
     analyzeButton.disabled=!result.allowed||result.running;
     analyzeButton.textContent=result.running?"Analyzing…":"Analyze coding activity";
-    statusNode.textContent=result.running?"Analysis in progress…":manualMessage&&manualMessage.url===tab.url?manualMessage.text:result.status;
+    if(manualMessage&&Date.now()>=manualMessage.until)manualMessage=null;
+    statusNode.textContent=analysisStatus(result,tab,manualMessage);
   }catch(e){if(version===refreshVersion&&!busy){analyzeButton.disabled=true;statusNode.textContent=e.message;}}
 }
 async function analyzeWithCodex(){
@@ -70,11 +79,11 @@ async function analyzeWithCodex(){
     if(!result?.ok)throw Error(result?.error||"Analysis failed.");
     statusNode.textContent=result.delivery==="accepted"?"Analysis complete · report synced.":result.delivery==="rejected"?"Analysis complete · saved locally; dashboard rejected the report.":"Analysis complete · report saved.";
   }catch(e){statusNode.textContent=e.message||"Analysis failed.";}
-  finally{manualMessage={url:tab?.url,text:statusNode.textContent};busy=false;analyzeButton.textContent="Analyze coding activity";void refresh();}
+  finally{manualMessage=Number.isInteger(tab?.id)?{tabId:tab.id,url:tab.url,text:statusNode.textContent,until:Date.now()+MANUAL_STATUS_MS}:null;busy=false;analyzeButton.textContent="Analyze coding activity";void refresh();}
 }
 analyzeButton.addEventListener("click",()=>void analyzeWithCodex());
-chrome.tabs.onActivated.addListener(()=>{manualMessage=null;void refresh();});
-chrome.tabs.onUpdated.addListener((_id,info)=>{if(info.url||info.status==="loading"){manualMessage=null;void refresh();}});
+chrome.tabs.onActivated.addListener(()=>void refresh());
+chrome.tabs.onUpdated.addListener((id,info)=>{if(info.url||info.status==="loading"){if(manualMessage?.tabId===id)manualMessage=null;void refresh();}});
 setInterval(()=>void refresh(),2500);
 void refresh();
 
