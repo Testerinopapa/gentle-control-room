@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {JSDOM} from "jsdom";
 const source=readFileSync(new URL("../extension/project-loop.js",import.meta.url),"utf8");
 function harness(){
  let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
@@ -428,4 +429,57 @@ test("Auto Run does not mark an observed-only commit analyzed and can refresh it
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sharedCount(),2);assert.equal(h.sent.length,2);
  assert.equal(h.getHistory().includes(key),true);
+});
+
+test("Auto Run detects a completed markdown-style reply in a modern paired layout",async()=>{
+ const token="00000000-0000-0000-0000-000000000001";
+ const dom=new JSDOM('<section role="region" aria-label="Conversation"><div data-turn-key="pair"><div data-chatgpt-search-unit-key="pair:user">Request ID: '+token+'</div><div data-markdown-text-style="assistant-message">Fixed the issue.\nNext: Verify validation.</div></div></section>',{url:"https://chatgpt.com/c/project",runScripts:"outside-only"});
+ try{
+  const w=dom.window;
+  w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};
+  w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  const r=await page("https://chatgpt.com/c/project","observe",token,"","");
+  assert.equal(r.hasReply,true);assert.equal(r.role,"assistant");assert.equal(r.status,"CONTINUE");assert.equal(r.ownUser,true);
+ }finally{dom.window.close();}
+});
+test("Auto Run ignores a retained hidden transcript and uses the visible conversation",async()=>{
+ const dom=new JSDOM('<section hidden data-app-action-timeline-scroll role="region"><article data-turn="user">Old conversation</article></section><section data-app-action-timeline-scroll role="region"><article data-turn="user">Fix project</article><div data-markdown-text-style="assistant-message">Finished.</div></section>',{url:"https://chatgpt.com/c/project",runScripts:"outside-only"});
+ try{
+  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  const r=await page("https://chatgpt.com/c/project","observe",null,"","");
+  assert.equal(r.role,"assistant");assert.equal(r.hasReply,true);assert.equal(r.context,"Finished.");
+ }finally{dom.window.close();}
+});
+test("Auto Run recognizes an assistant search unit adjacent to its explicit speaker label",async()=>{
+ const dom=new JSDOM('<main data-thread-find-target="conversation"><article data-turn="user">Fix project</article><h5 data-conversation-role="assistant">ChatGPT said:</h5><div data-chatgpt-search-message-ids="a1">Corrected validation.</div></main>',{url:"https://chatgpt.com/c/project",runScripts:"outside-only"});
+ try{
+  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  const r=await page("https://chatgpt.com/c/project","observe",null,"","");
+  assert.equal(r.role,"assistant");assert.equal(r.hasReply,true);assert.equal(r.context,"Corrected validation.");
+ }finally{dom.window.close();}
+});
+test("Auto Run does not mistake an older reply for completion of the latest user request",async()=>{
+ const dom=new JSDOM('<main data-thread-find-target="conversation"><article data-turn="user">Earlier task</article><div data-markdown-text-style="assistant-message">Finished.</div><article data-turn="user">New task</article></main>',{url:"https://chatgpt.com/c/project",runScripts:"outside-only"});
+ try{
+  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  const r=await page("https://chatgpt.com/c/project","observe",null,"","");
+  assert.equal(r.role,"user");assert.equal(r.hasReply,false);assert.equal(r.replyReason,"last-message-is-user");
+  const send=await page("https://chatgpt.com/c/project","send","token","Do not send",r.signature);
+  assert.equal(send.notClicked,true);
+ }finally{dom.window.close();}
+});
+test("Auto Run refuses to combine multiple visible transcripts",async()=>{
+ const dom=new JSDOM('<main data-thread-find-target="conversation"><article data-turn="user">One</article></main><main data-thread-find-target="conversation"><div data-markdown-text-style="assistant-message">Two</div></main>',{url:"https://chatgpt.com/c/project",runScripts:"outside-only"});
+ try{
+  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  const r=await page("https://chatgpt.com/c/project","observe",null,"","");
+  assert.equal(r.hasReply,false);assert.equal(r.replyReason,"multiple-transcripts");
+ }finally{dom.window.close();}
+});
+test("the startup wait explains which reply condition is missing",async()=>{
+ const h=harness();h.seed("preparing");
+ h.setSnapshot({role:"user",hasReply:false,replyReason:"last-message-is-user"});
+ await h.run.projectLoopTick();
+ assert.match(h.get().message,/last visible message is a user request/);
+ assert.equal(h.sent.length,0);
 });

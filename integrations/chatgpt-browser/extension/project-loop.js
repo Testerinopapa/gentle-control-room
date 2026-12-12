@@ -237,29 +237,47 @@ function projectLoopTerminal(status){
 async function projectLoopPage(url,mode,token,prompt,expected){
  const same=()=>location.origin+location.pathname.replace(/\/$/,"")===url;
  if(!same())return {error:"Conversation changed."};
- const visible=el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(el).visibility!=="hidden";};
+ const hidden=el=>!el||el.isConnected===false||Boolean(el.closest?.('[hidden],[aria-hidden="true"],[inert]'))||getComputedStyle(el).visibility==="hidden"||getComputedStyle(el).display==="none";
+ const visible=el=>{if(hidden(el))return false;const r=el.getBoundingClientRect();return r.width>0&&r.height>0;};
+ // Some message units and transcript wrappers use display:contents, so
+ // the container itself has no rectangle even when its body is rendered.
+ const rendered=el=>visible(el)||(!hidden(el)&&getComputedStyle(el).display==="contents"&&[...el.querySelectorAll("*")].some(visible));
  const read=el=>String(el?.value??el?.innerText??el?.textContent??"").trim();
  // The message body is distinct from the outer turn, which may contain UI
  // controls, feedback, or a "You stopped / Resume" footer.
  const bodyText=(turn,role)=>{
   if(!turn)return "";
   const selector='[data-message-author-role="'+role+'"]';
-  const bodies=turn.matches(selector)?[turn]:[...turn.querySelectorAll(selector)];
+  const bodies=turn.matches(selector)?[turn]:[...turn.querySelectorAll(selector)].filter(rendered);
   const body=bodies.at(-1)||turn;
-  const markdown=[...body.querySelectorAll('.markdown,[data-markdown-text-tone="'+role+'-message"]')];
+  const markdown=[...body.querySelectorAll('.markdown,[data-markdown-text-tone="'+role+'-message"],[data-markdown-text-style="'+role+'-message"]')].filter(rendered);
   const text=role==="user"?read(body):markdown.length?markdown.filter(el=>!markdown.some(parent=>parent!==el&&parent.contains(el))).map(read).filter(Boolean).join("\n"):read(body);
-  return text.replace(/(?:\s*You stopped\s*Resume\s*)$/i,"").trim();
+  return text.replace(/^(?:(?:ChatGPT|You) said:\s*)+/i,"").replace(/(?:\s*You stopped\s*Resume\s*)$/i,"").trim();
  };
  const fingerprint=s=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return s.length+":"+(h>>>0);};
  const roleSelectors={
   user:'[data-message-author-role="user"],article[data-turn="user"],[data-content-search-unit-key$=":user"],[data-chatgpt-search-unit-key$=":user"],[data-markdown-text-tone="user-message"],[data-user-message-bubble="true"]',
-  assistant:'[data-message-author-role="assistant"],article[data-turn="assistant"],[data-content-search-unit-key$=":assistant"],[data-chatgpt-search-unit-key$=":assistant"],[data-markdown-text-tone="assistant-message"]'
+  assistant:'[data-message-author-role="assistant"],article[data-turn="assistant"],[data-content-search-unit-key$=":assistant"],[data-chatgpt-search-unit-key$=":assistant"],[data-markdown-text-tone="assistant-message"],[data-markdown-text-style="assistant-message"]'
  };
  function snapshot(){
-  const root=document.querySelector('[data-app-action-timeline-scroll][role="region"]')||document;
-  const all=Object.entries(roleSelectors).flatMap(([role,selector])=>[...root.querySelectorAll(selector)].filter(visible).map(el=>({role,el})));
+  // ChatGPT may keep old conversation regions mounted during navigation.
+  // Never pick the first hidden region, or combine multiple live transcripts.
+  const roots=[...document.querySelectorAll('[role="region"][aria-label="Conversation"],[data-app-action-timeline-scroll],[data-thread-find-target="conversation"]')].filter(rendered);
+  const top=roots.filter(el=>!roots.some(parent=>parent!==el&&parent.contains(el)));
+  const root=top.length===1?top[0]:top.length>1?null:document;
+  const all=root?Object.entries(roleSelectors).flatMap(([role,selector])=>[...root.querySelectorAll(selector)].filter(rendered).map(el=>({role,el}))):[];
+  // Explicitly role-tagged search units can be adjacent to the accessible
+  // speaker label, rather than inside a conventional message wrapper.
+  if(root)for(const el of root.querySelectorAll('[data-chatgpt-search-message-ids]')){
+   if(!rendered(el))continue;
+   const roles=["user","assistant"].filter(role=>{
+    const tag='[data-conversation-role="'+role+'"]';
+    return el.matches(tag)||el.previousElementSibling?.matches(tag)||Boolean(el.querySelector(tag));
+   });
+   if(roles.length===1&&!all.some(n=>n.role!==roles[0]&&(n.el===el||n.el.contains(el)||el.contains(n.el)))&&!all.some(n=>n.role===roles[0]&&n.el===el))all.push({role:roles[0],el});
+  }
   const turns=all.filter(n=>!all.some(other=>other!==n&&other.role===n.role&&other.el!==n.el&&other.el.contains(n.el)));
-  turns.sort((a,b)=>a.el.compareDocumentPosition(b.el)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+  turns.sort((a,b)=>a.el===b.el?0:a.el.compareDocumentPosition(b.el)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
   const last=turns.at(-1),user=turns.filter(t=>t.role==="user").at(-1);
   const userText=bodyText(user?.el,"user"),answer=last?.role==="assistant"?bodyText(last.el,"assistant"):"";
   const generating=[...document.querySelectorAll('[data-testid="stop-button"],[data-testid="stop-generating-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"],[data-is-streaming="true"]')].some(visible);
@@ -281,7 +299,8 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const natural=next?"CONTINUE":wait?"WAIT":/^(?:Project complete\.)$/i.test(lastLine)?"DONE":/^Human testing needed\.$/i.test(lastLine)?"HUMAN_TEST":/^Blocked\.$/i.test(lastLine)?"BLOCKED":null;
   const status=ownUser?(natural||(legacy&&legacy[1]===token?legacy[2]:null)):null;
   const context=answer.replace(/(?:^|\n)GCR_LOOP [a-f0-9-]{36} (?:CONTINUE|DONE|HUMAN_TEST|BLOCKED)\s*$/,"").trim().slice(-1800);
-  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),userPresent:Boolean(userText),ownUser,status,context,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
+  const replyReason=!root?"multiple-transcripts":!last?"no-visible-messages":last.role!=="assistant"?"last-message-is-user":!answer?"empty-assistant-body":null;
+  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyReason,userPresent:Boolean(userText),ownUser,status,context,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
  }
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
@@ -431,7 +450,9 @@ async function projectLoopTick(){
     return;
    }
    if(!snap.hasReply||snap.role!=="assistant"){
-    if(s.message!=="Waiting for a completed project reply to appear…")await projectLoopPatch(s.id,{message:"Waiting for a completed project reply to appear…"});
+    const detail=({"multiple-transcripts":"Multiple visible conversation regions detected.","no-visible-messages":"No rendered messages detected.","last-message-is-user":"The last visible message is a user request.","empty-assistant-body":"The assistant reply has no readable text."})[snap.replyReason];
+    const message="Waiting for a completed project reply to appear…"+(detail?" "+detail:"");
+    if(s.message!==message)await projectLoopPatch(s.id,{message});
     return;
    }
    // A discarded previous draft is no longer eligible for recovery.
