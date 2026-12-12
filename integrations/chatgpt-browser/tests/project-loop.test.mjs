@@ -360,3 +360,53 @@ test("already analyzed or unrelated commit evidence does not trigger another ana
   assert.equal(h.sharedCount(),0);assert.equal(h.sent.length,1);
  }
 });
+
+test("targeted prompt selects a weak finding and requires actual progress rather than repeated status checks",()=>{
+ const h=harness();
+ const prompt=h.run.projectLoopPrompt("token",1,"",false,h.run.projectLoopEvidence([h.report],h.project));
+ assert.match(prompt,/Suggested objective/);
+ assert.match(prompt,/"kind":"finding","title":"correctness"/);
+ assert.match(prompt,/Make meaningful progress now/);
+ assert.match(prompt,/Progress: None/);
+ assert.match(prompt,/Project complete requires checking the original requirements/);
+ const next=h.run.projectLoopPrompt("token",2,"Progress: Fixed validation.\nNext: Test loan returns.",false,h.run.projectLoopEvidence([h.report],h.project));
+ assert.match(next,/"title":"Test loan returns."/);
+});
+test("external dependency waits rather than sending repeated immediate prompts",async()=>{
+ const h=harness();h.seed("waiting",{token:"first"});
+ h.setSnapshot({ownUser:true,status:"WAIT",context:"Progress: None.\nWait: CI test results.",dependency:"CI test results."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,0);assert.match(h.get().message,/Waiting 2 minutes/);
+ h.advance(119000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);
+ h.advance(1000);await h.run.projectLoopTick();assert.equal(h.sent.length,1);
+ assert.match(h.sent[0][3],/"kind":"dependency check"/);
+ assert.match(h.sent[0][3],/CI test results/);
+ await h.run.projectLoopTick();assert.equal(h.sent.length,1);
+});
+test("legacy pending status checks also wait instead of repeatedly polling",async()=>{
+ const h=harness();h.seed("waiting",{token:"first"});
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"The tests are still running.\nNext: Verify the final integration results."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,0);assert.match(h.get().message,/Waiting 2 minutes/);
+});
+test("repeated no-progress action redirects once and then pauses if it persists",async()=>{
+ const h=harness();h.seed("waiting",{token:"first"});
+ const context="Progress: None.\nNext: Add validation.";
+ for(let i=1;i<=4;i++){
+  h.setSnapshot({signature:"reply-"+i,ownUser:true,status:"CONTINUE",context});
+  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+  if(i===4)break;
+  assert.equal(h.sent.length,i);
+  if(i===3)assert.match(h.sent[i-1][3],/Do not repeat it/);
+  h.setSnapshot({signature:"user-"+i,role:"user",hasReply:false,ownUser:true,generating:true});
+  await h.run.projectLoopTick();
+  h.setSnapshot({role:"assistant",hasReply:true,generating:false});
+ }
+ assert.equal(h.sent.length,3);assert.equal(h.get().phase,"paused");assert.match(h.get().message,/Repeated unfinished action/);
+});
+test("dependency waiting is bounded and does not claim project completion",async()=>{
+ const h=harness();h.seed("waiting",{token:"first",waitCount:3});
+ h.setSnapshot({ownUser:true,status:"WAIT",context:"Progress: None.\nWait: External test results.",dependency:"External test results."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.get().phase,"paused");assert.equal(h.sent.length,0);assert.match(h.get().message,/three delayed checks/);
+});
