@@ -108,13 +108,15 @@ async function repositoryReviewList(repo){
  if(!Array.isArray(body)||body.length>13||!body.length||body.some(c=>!COMMIT_SHA.test(c?.sha||"")))throw Error("Repository history unavailable.");
  return {shas:[...new Set(body.map(c=>c.sha.toLowerCase()))],more};
 }
-async function runRepositoryReview(repo,window,archive=[]){
+async function runRepositoryReview(repo,window,archive=[],permitted=async()=>true){
  if(analysisRunning)throw Error("Another analysis is already running.");
  const job={tabId:null,automatic:true,cancelled:false,cancel:null};
  analysisRunning=job;
  try{
+  const requirePermission=async()=>{if(!await permitted())throw Error("Repository analysis stopped or conversation changed.");};
   const records=[];
   for(const sha of window.shas){
+   await requirePermission();
    try{records.push({repository:repo,sha,...await fetchExplicitCommit(repo,sha)});}
    catch{records.push({repository:repo,sha,status:"unavailable",files:[]});}
   }
@@ -132,9 +134,11 @@ async function runRepositoryReview(repo,window,archive=[]){
   if(prior.length)payload.priorObservations=prior;
   const rawEvidence=JSON.stringify(payload);
   if(new TextEncoder().encode(rawEvidence).length>150000)throw Error("Repository review evidence exceeds the native host limit.");
+  await requirePermission();
   const cap=await requestNativeCodex({type:"codex_capabilities",version:1},job);
   const mismatch=codexCapabilityProblem(cap);
   if(mismatch||cap.actionableReportVersion!==1)throw Error(mismatch||"Native host does not support actionable reports.");
+  await requirePermission();
   const result=await requestNativeCodex({type:"codex_analyze",version:1,approved:true,evidence:rawEvidence},job);
   const problem=codexResponseProblem(result);if(problem)throw Error(problem);
   const formatted=formatActionableReport(result.output,payload);
@@ -153,7 +157,7 @@ async function runRepositoryReview(repo,window,archive=[]){
   const rechecked=prior.filter(c=>c.evidence.some(old=>retained.some(fresh=>fresh.path===old.path&&typeof fresh.commit==="string"&&fresh.commit.toLowerCase()!==old.commit.toLowerCase()))).map(c=>({dimension:c.dimension,evidence:c.evidence}));
   if(rechecked.length)minimized.projectReview.rechecked=rechecked;
   if(!minimized.codeAssessment?.criteria.some(c=>c.rating!=="unassessed"))throw Error("Assessment references did not survive export.");
-  const saved=await storeAnalyzedReport(JSON.stringify(minimized),true);
+  const saved=await storeAnalyzedReport(JSON.stringify(minimized),true,permitted);
   if(!saved.ok)throw Error(saved.error||"Repository review could not be saved.");
   return {head:window.head,delivery:saved.delivery};
  }finally{analysisRunning=null;}

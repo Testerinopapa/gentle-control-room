@@ -14,15 +14,15 @@ function harness(){
  const ctx=vm.createContext({
   Date:{now:()=>time,parse:Date.parse},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
   chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:historyKeys}],autoDigest:async()=>"history",
-  readConversationAnalysis:async()=>{throw Error("Auto Run must not use a separate analysis index");},
-  runBackgroundAnalysis:async()=>{sharedAnalyses++;throw Error("Auto Run must not launch analysis");},
+  readConversationAnalysis:async()=>direct,
+  runBackgroundAnalysis:async(_id,_url,_automatic,_token,_snapshot,_silent,permitted)=>{if(!await permitted())throw Error("Stopped");sharedAnalyses++;if(!analyzedReport)throw Error("Analyze coding activity could not find commit evidence.");direct={raw:JSON.stringify(analyzedReport),repositories:[project]};return {ok:true,analyzed:liveKeys,observed:liveKeys};},
   probeAutoTab:async()=>({ok:true,keys:liveKeys,messages:liveMessages}),passiveCommitKeys:s=>s.keys||s.messages.flatMap(m=>(m.github?.commits||[]).map(r=>r.repository+"@"+r.sha)),analysisRunning:null,fixBusy:false,
   ensureAutoTab:async()=>({token:"analysis-token",url:"https://chatgpt.com/c/project",seen:historyKeys}),rememberAuto:async(_s,p)=>{historyKeys=[...new Set([...historyKeys,...p.seen])];return {seen:historyKeys};},autoPatchState:async()=>{},
   repositoryReviewList:async()=>({shas:["a".repeat(40)],more:false}),reviewWindow:shas=>({head:shas[0],shas}),
-  runRepositoryReview:async()=>{analyses++;throw Error("Auto Run must not launch repository review");},
+  runRepositoryReview:async(repo,_window,_archive,permitted)=>{if(repo!==project||!await permitted())throw Error("Wrong project or stopped");analyses++;const raw=JSON.stringify({...analyzedReport,projectReview:{repository:project}});archive=[{raw},...archive];return {head:"a".repeat(40)};},
   chrome:{storage:{local:{get:async()=>({})},session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
    tabs:{get:async id=>({id,url:"https://chatgpt.com/c/project"})},
-   scripting:{executeScript:async ({args,files})=>{if(files||!args)throw Error("Auto Run must not invoke scrolling analysis scans");if(["send","sendExisting"].includes(args[1])){sent.push(args);return [{result:sendResult}];}return [{result:snapshot}];}},
+   scripting:{executeScript:async ({args,files})=>{if(files)return [];if(!args)return [{result:{ok:true,messages:scanMessages}}];if(["send","sendExisting"].includes(args[1])){sent.push(args);return [{result:sendResult}];}return [{result:snapshot}];}},
    runtime:{getURL:path=>"chrome-extension://test/"+path},
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
@@ -215,6 +215,14 @@ test("missing conversation history reuses an archived report matched by a live c
  await h.run.projectLoopTick();
  assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);assert.equal(h.analysisCount(),0);
 });
+test("Start Auto Run prepares a missing analysis automatically and continues the same project",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);
+ h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();
+ assert.equal(h.analysisCount(),1);assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+});
 test("no matching analysis never selects an unrelated latest report",async()=>{
  const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([{raw:JSON.stringify({...h.report,tasks:[],codeAssessment:{criteria:[]}})}]);
  assert.equal(await h.run.projectLoopProject({id:7,url:"https://chatgpt.com/c/project"}),null);
@@ -223,6 +231,10 @@ test("no matching analysis never selects an unrelated latest report",async()=>{
 test("a repository URL alone reuses the saved report without requiring a commit link",async()=>{
  const h=harness();h.setHistory([]);h.setLive([]);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
  await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);assert.equal(h.analysisCount(),0);
+});
+test("a repository URL in older loaded history can identify the project",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setScan([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
 });
 test("missing identity continues only the pinned conversation, never reviews an unrelated report",async()=>{
  const h=harness();h.setHistory([]);h.setLive([]);h.setAnalyzed(null);h.seed("preparing",{project:null});
@@ -234,6 +246,37 @@ test("multiple project identities are ambiguous and assistant-only repository su
  const h=harness(),other="fixture/other";
  assert.throws(()=>h.run.projectLoopRepositoryFrom({messages:[{role:"user",github:{repositories:[h.project,other]}}]}),/Multiple repositories/);
  assert.equal(h.run.projectLoopRepositoryFrom({messages:[{role:"assistant",github:{repositories:[other]}}]}),null);
+});
+
+test("the exact Analyze result works with no chat commit links and no matching global archive",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);
+ const direct={...h.report,summary:"Library project analysis",tasks:[{title:"Finish borrowing workflow",objective:"Add returns",evidence:[{turn:1}]}],findings:[{id:"f1",title:"Return button missing",observation:"Borrowers cannot return books.",evidence:[{turn:1}]}],recommendations:[{findingId:"f1",title:"Implement returns",priority:"high",validation:"Test returns"}]};
+ h.setDirect({raw:JSON.stringify(direct),repositories:[h.project]});
+ h.seed("preparing",{project:null});await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Library project analysis/);assert.match(h.sent[0][3],/Finish borrowing workflow/);assert.match(h.sent[0][3],/Borrowers cannot return books/);assert.match(h.sent[0][3],/Implement returns/);
+});
+test("missing legacy report never invokes commit-dependent analysis; later exact analysis is consumed",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.sharedCount(),0);assert.equal(h.analysisCount(),0);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.match(h.sent[0][3],/No matching saved analysis/);
+ h.setSnapshot({signature:"user",role:"user",hasReply:false,ownUser:true,generating:true});
+ await h.run.projectLoopTick();
+ h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});
+ h.setSnapshot({signature:"reply",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.match(h.sent[1][3],/Duplicate book IDs are accepted/);assert.equal(h.get().project,h.project);
+});
+test("direct analysis with multiple repositories never chooses one arbitrarily",async()=>{
+ const h=harness();h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project,"fixture/other"]});h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/multiple repositories/);assert.equal(h.sent.length,0);
+});
+
+test("repository review errors do not prevent a context-only continuation",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.setAnalyzed(null);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
 });
 
 test("composer submission waits for rich text and the actual Send control, never a historical Send button",async()=>{
@@ -285,10 +328,37 @@ test("preparation status describes the actual wait instead of claiming analysis 
 test("plain-English replies preserve a verified commit link for subsequent coding analysis",()=>{
  const h=harness(),analysis=h.run.projectLoopEvidence([h.report],h.project);
  const prompt=h.run.projectLoopPrompt("token",2,"Next: Fix data.",false,analysis);
- assert.match(prompt,/visible plain text on its own line/);
+ assert.match(prompt,/Markdown link labeled Changes saved/);
  assert.match(prompt,/verified full GitHub commit URL/);
  assert.match(prompt,/never invent one/);
  assert.match(prompt,/before the final status line/);
+});
+
+test("new assistant commit evidence refreshes the same conversation analysis before the next prompt",async()=>{
+ const h=harness();h.seed("waiting",{token:"previous-token"});
+ const sha="b".repeat(40),key=h.project+"@"+sha;
+ h.setLive([h.ref,key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
+ h.setAnalyzed({...h.report,createdAt:"2026-12-11T21:00:00Z",codeAssessment:{criteria:[{...h.report.codeAssessment.criteria[0],rating:"strong",reason:"Latest analysis confirms corrected duplicate IDs.",evidence:[{commit:key,path:"src/storage.ts"}]}]}});
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1,h.get().message);
+ assert.match(h.sent[0][3],/Latest analysis confirms corrected duplicate IDs/);
+});
+test("failed refresh does not endlessly retry or block continuation",async()=>{
+ const h=harness();h.seed("waiting",{token:"previous-token"});
+ const sha="b".repeat(40);h.setLive([h.project+"@"+sha]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);h.setAnalyzed(null);
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Latest changes were not reassessed/);
+});
+test("already analyzed or unrelated commit evidence does not trigger another analysis",async()=>{
+ for(const repo of ["fixture/library","fixture/other"]){
+  const h=harness();h.seed("waiting",{token:"previous-token"});
+  const sha="a".repeat(40);h.setLive([repo+"@"+sha]);h.setMessages([{role:"assistant",github:{commits:[{repository:repo,sha}]}}]);
+  h.setSnapshot({ownUser:true,status:"CONTINUE"});
+  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+  assert.equal(h.sharedCount(),0);assert.equal(h.sent.length,1);
+ }
 });
 
 test("targeted prompt selects a weak finding and requires actual progress rather than repeated status checks",()=>{
@@ -339,32 +409,4 @@ test("dependency waiting is bounded and does not claim project completion",async
  h.setSnapshot({ownUser:true,status:"WAIT",context:"Progress: None.\nWait: External test results.",dependency:"External test results."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.get().phase,"paused");assert.equal(h.sent.length,0);assert.match(h.get().message,/three delayed checks/);
-});
-
-
-test("missing project analysis never launches Codex or alters analysis state",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);
- h.seed("preparing",{project:null});
- await h.run.projectLoopTick();
- assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
- assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
-});
-test("read-only continuation picks up newly saved analysis without starting an analysis job",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.match(h.sent[0][3],/No matching saved analysis/);
- h.setSnapshot({signature:"user",role:"user",hasReply:false,ownUser:true,generating:true});
- await h.run.projectLoopTick();
- h.setHistory([h.ref]);h.setArchive([{raw:JSON.stringify(h.report)}]);
- h.setSnapshot({signature:"reply",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check validation."});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,2);assert.match(h.sent[1][3],/Duplicate book IDs are accepted/);
- assert.equal(h.get().project,h.project);assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
-});
-test("multiple repository evidence cannot redirect a pinned project",async()=>{
- const h=harness();h.setHistory([h.ref]);h.setMessages([{role:"user",github:{repositories:["fixture/other"]}}]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.equal(h.sent.length,0);
 });

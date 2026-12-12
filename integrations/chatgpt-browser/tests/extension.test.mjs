@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 
@@ -74,7 +74,7 @@ function harness(url = "https://chatgpt.com/c/test-conversation", commitResponse
     };
   };
   const context = vm.createContext({
-    chrome, URL, crypto: { randomUUID }, Date, JSON, fetch,
+    chrome, URL, crypto: { randomUUID, subtle:webcrypto.subtle }, Date, JSON, fetch,
     setTimeout, clearTimeout, console, AbortController
   });
   context.importScripts = (...filenames) => {
@@ -2026,6 +2026,7 @@ test("side panel exposes Analyze and Auto Run in ChatGPT, with dashboard-only co
  assert.deepEqual([...doc.querySelectorAll("button:not([hidden] *)")].map(el=>el.id),["prepare-codex","project-loop-button"]);
  assert.equal(doc.querySelectorAll("input:not([hidden] *),select:not([hidden] *),a:not([hidden] *)").length,0);
  assert.equal(doc.getElementById("fix-diagnostics").hidden,true);
+ assert.equal(doc.getElementById("project-loop-button").textContent,"Start Auto Run");
  assert.match(doc.body.textContent,/Automatic analysis on/);
  vm.runInNewContext(panelSource,{document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:true,enabled:true,running:false,status:"Waiting for coding activity."})},tabs:{query:async()=>[{id:9,url:"https://chatgpt.com/c/test"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();assert.equal(doc.getElementById("prepare-codex").disabled,false);
@@ -2123,7 +2124,7 @@ async function oneClickPanel({ response = oneClickFixture(), capability = { ok: 
       actions:[{findingId:"F1",kind:"project-rule",priority:"high",title:"Verify edits",destination:"AGENTS.md",content:"Run the relevant test before reporting success.",validation:"Check that the report includes actual test results."}]
     })};
   };
-  const worker=vm.createContext({URL,Date,TextEncoder,setTimeout,clearTimeout,crypto:{randomUUID},REPOSITORY:/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,eligible:u=>u===url,testConversationGitHub:async()=>response,storeAnalyzedReport:async()=>({ok:true,delivery:"accepted"}),
+  const worker=vm.createContext({URL,Date,TextEncoder,setTimeout,clearTimeout,crypto:{randomUUID,subtle:webcrypto.subtle},REPOSITORY:/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,eligible:u=>u===url,testConversationGitHub:async()=>response,storeAnalyzedReport:async()=>({ok:true,delivery:"accepted"}),
     chrome:{tabs:{get:async()=>({id:9,url})},storage:{session:{get:async()=>({})}},runtime:{connectNative(host){
       assert.equal(host,"org.gentlecontrolroom.chatgpt");
       let receive;
@@ -2138,7 +2139,7 @@ async function oneClickPanel({ response = oneClickFixture(), capability = { ok: 
       tabs:{query:async()=>[{id:9,url}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}
   });
   for(let i=0;i<8;i++)await tick();
-  return {dom,doc,messages,click:async()=>{doc.getElementById("prepare-codex").click();for(let i=0;i<8;i++)await tick();}};
+  return {dom,doc,messages,click:async()=>{doc.getElementById("prepare-codex").click();const deadline=Date.now()+5000;while(doc.getElementById("prepare-codex").textContent==="Analyzing…"&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));for(let i=0;i<8;i++)await tick();}};
 }
 test("single click validates real linked patches and calls Codex without separate approval controls", async () => {
   const p = await oneClickPanel();
@@ -2828,4 +2829,25 @@ test("one trusted audit click captures and approves the same snapshot; failures 
    }
   }finally{dom.window.close();}
  }
+});
+
+test("successful analysis saves the exact conversation association, preserves it on resend, and clears it with reports",async()=>{
+ const start=background.indexOf("const CODEANALYZER_ORIGIN ="),end=background.indexOf("chrome.runtime.onMessage.addListener",start);
+ const local=new Map(),session=new Map(),area=map=>({get:async k=>({[k]:map.get(k)}),set:async obj=>{for(const [k,v] of Object.entries(obj))map.set(k,v)},remove:async k=>map.delete(k)});
+ const chrome={runtime:{getURL:p=>"chrome-extension://test/"+p},storage:{local:area(local),session:area(session)}};
+ const a="a".repeat(64),b="b".repeat(64);
+ const {storeAnalyzedReport,readConversationAnalysis,codeAnalyzerSync}=new Function("chrome","crypto","TextEncoder","REPOSITORY","autoAnalysisKey",background.slice(start,end)+"\nreturn {storeAnalyzedReport,readConversationAnalysis,codeAnalyzerSync};")(chrome,{randomUUID},TextEncoder,/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,async url=>url.endsWith("/a")?a:b);
+ const raw=summary=>JSON.stringify({schema:"codeanalyzer.work-report.v1",source:"gentle-control-room",summary,tasks:[],findings:[],recommendations:[]});
+ const urlA="https://chatgpt.com/c/a",urlB="https://chatgpt.com/c/b";
+ const saved=await storeAnalyzedReport(raw("A"),true,async()=>true,{key:a,repositories:["owner/alpha"]});
+ assert.equal((await readConversationAnalysis(urlA)).id,saved.id);
+ assert.equal(await readConversationAnalysis(urlB),null);
+ await storeAnalyzedReport(raw("B"),true,async()=>true,{key:b,repositories:["owner/beta"]});
+ assert.equal(JSON.parse((await readConversationAnalysis(urlA)).raw).summary,"A");
+ assert.equal(JSON.parse((await readConversationAnalysis(urlB)).raw).summary,"B");
+ const panel={url:"chrome-extension://test/sidepanel.html"};
+ assert.equal((await codeAnalyzerSync({type:"codeAnalyzerResendLatest"},panel)).ok,true);
+ assert.equal((await readConversationAnalysis(urlA)).id,saved.id);
+ await codeAnalyzerSync({type:"codeAnalyzerClearLatest"},panel);
+ assert.equal(await readConversationAnalysis(urlA),null);
 });

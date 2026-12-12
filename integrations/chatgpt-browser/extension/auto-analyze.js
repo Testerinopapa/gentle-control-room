@@ -17,6 +17,11 @@ async function autoDigest(value){
   const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
 }
+async function autoAnalysisKey(url){
+ const normalized=autoChatUrl(url);
+ const id=normalized&&new URL(normalized).pathname.match(/\/c\/([a-z0-9-]+)$/i)?.[1];
+ return id?autoDigest("chatgpt-conversation:"+id):null;
+}
 async function autoHistory(){
   const data=(await chrome.storage.local.get(AUTO_HISTORY))[AUTO_HISTORY];
   return Array.isArray(data)?data.filter(e=>typeof e?.id==="string"&&Array.isArray(e.seen)).slice(-AUTO_HISTORY_LIMIT):[];
@@ -107,11 +112,11 @@ function requestNativeCodex(message,job,timeoutMs=195_000,onProgress=null){
     try{port.postMessage(message);}catch(e){finish(e);}
   });
 }
-async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null){
+async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null};
   analysisRunning=job;
-  const allowed=async()=>!job.cancelled&&await approvedTab(tabId,url,token);
+  const allowed=async()=>!job.cancelled&&await approvedTab(tabId,url,token)&&await extraPermission();
   const requireConsent=async()=>{if(!await allowed())throw Error("Conversation or analysis permission changed. Nothing further sent.");};
   try{
     await requireConsent();
@@ -141,11 +146,13 @@ async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapsh
     const formatted=formatActionableReport(result.output,payload);
     formatted.report=attachGitHubVerification(reconcileCodeChangeUnits(formatted.report,payload),response.data.githubVerification);
     const raw=buildCodeAnalyzerReport(formatted.report);
-    const saved=await storeAnalyzedReport(raw,automatic,allowed);
+    const analyzed=Object.keys(payload.commits).filter(k=>payload.commits[k]?.files?.some(f=>typeof f.patch==="string"&&f.patch.trim()));
+    const repositories=[...new Set(analyzed.map(k=>k.split("@")[0].toLowerCase()))].filter(r=>REPOSITORY.test(r));
+    const key=await autoAnalysisKey(url);
+    const saved=await storeAnalyzedReport(raw,silent,allowed,key&&repositories.length?{key,repositories}:null);
     if(!saved.ok)throw Error(saved.error||"Could not save report.");
     const counts=evidence.commitCount+" commits · "+d.sourceFiles.length+" source files · "+(d.unavailable||0)+" unavailable";
     // Deduplicate only source-backed commit keys included in the submission.
-    const analyzed=Object.keys(payload.commits).filter(k=>payload.commits[k]?.files?.some(f=>typeof f.patch==="string"&&f.patch.trim()));
     return {...saved,formatted,raw,counts,analyzed,observed:passiveCommitKeys(response.snapshot)};
   }finally{analysisRunning=null;}
 }
