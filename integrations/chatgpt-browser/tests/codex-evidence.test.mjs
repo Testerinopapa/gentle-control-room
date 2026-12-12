@@ -263,3 +263,48 @@ test("keeps late completion context and separates three explicitly linked commit
  assert.equal(result.conversationCorrelation.requests[1].scope,"context-only");
  assert.ok(!result.conversationCorrelation.requests[0].assistantReported.includes("Unrelated extra assistant message"));
 });
+
+
+const historyInput=messages=>({ok:true,truncated:false,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:messages.length},messages});
+const plan=context.GcrCodexEvidence.planHistoryBatches;
+
+test("cumulative batches preserve all messages, order, text and explicit commit references",()=>{
+ const messages=[];
+ for(let i=0;i<121;i++){
+  const key="example/repo@"+i.toString(16).padStart(40,"0");
+  messages.push({role:"user",key:"u"+i,text:"Question "+i},
+    {role:"assistant",key:"a"+i,text:"Reply "+i+" https://github.com/example/repo/commit/"+key.split("@")[1]});
+ }
+ const result=plan(historyInput(messages));
+ assert.equal(result.coverage.messages,242);
+ assert.equal(result.coverage.turns,121);
+ assert.equal(result.coverage.uniqueCommits,121);
+ assert.ok(result.batches.length>1);
+ const all=result.batches.flatMap(b=>b.records);
+ const fragments=all.filter(r=>r.kind==="text");
+ assert.deepEqual(Array.from(fragments,r=>r.messageKey),messages.map(m=>m.key));
+ assert.deepEqual(Array.from(fragments,r=>r.text),messages.map(m=>m.text));
+ assert.equal(all.filter(r=>r.kind==="commit-reference").length,121);
+ assert.ok(result.batches.every(b=>b.commitKeys.length<=8&&new TextEncoder().encode(JSON.stringify(b)).length<=40000));
+ assert.equal(all.at(-1).turn,121);
+});
+test("cumulative batches preserve oversized Unicode messages and metadata-only link associations",()=>{
+ const long="x".repeat(3999)+"😀"+"\\\n".repeat(22000)+"尾";
+ const commits=Array.from({length:19},(_,i)=>({repository:"example/repo",sha:i.toString(16).padStart(40,"0")}));
+ const result=plan(historyInput([{role:"user",key:"u",text:"Original request"},{role:"assistant",key:"a",text:long,github:{commits}}]));
+ const all=result.batches.flatMap(b=>b.records);
+ const pieces=all.filter(r=>r.kind==="text"&&r.messageKey==="a");
+ assert.equal(pieces.map(r=>r.text).join(""),long);
+ assert.equal(pieces[0].end,3999);
+ assert.ok(pieces.every((r,i)=>r.turn===1&&r.role==="assistant"&&(i===0?r.start===0:r.start===pieces[i-1].end)));
+ assert.equal(all.filter(r=>r.kind==="commit-reference"&&r.messageKey==="a"&&r.turn===1).length,19);
+ assert.ok(result.batches.every(b=>b.commitKeys.length<=8&&new TextEncoder().encode(JSON.stringify(b)).length<=40000));
+});
+test("cumulative planner refuses sampled history, incomplete retrieval and duplicate message identities",()=>{
+ const messages=[{role:"user",key:"u",text:"Fix"},{role:"assistant",key:"a",text:"Done"}];
+ const h=historyInput(messages);
+ assert.throws(()=>plan({...h,truncated:true}),/Complete structured history/);
+ assert.throws(()=>plan({...h,coverage:{...h.coverage,retrievedComplete:false}}),/Complete structured history/);
+ assert.throws(()=>plan(historyInput([...messages,messages[0]])),/duplicate/);
+ assert.throws(()=>plan(historyInput([...messages,{role:"tool",key:"tool",text:"private"}])),/Invalid/);
+});

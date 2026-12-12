@@ -144,7 +144,73 @@ function correlateConversation(snapshot, commits) {
   };
 }
 
+
+// Partition the verified full-history input into bounded, chronological
+// evidence records. Reuse the existing commit-reference extractor. Unlike
+// boundedExcerpt, this path never drops middle text or older messages.
+// Text fragments and references retain the same stable message/turn identity.
+// The planner is pure; it does not send, persist, or authorize any data.
+function planHistoryBatches(history) {
+  if(history?.ok!==true||history.truncated!==false||
+      history.coverage?.verifiedComplete!==true||
+      history.coverage?.retrievedComplete!==true||
+      history.coverage?.historyMode!=="all-visible-text"||
+      !Array.isArray(history.messages)||!history.messages.length||
+      history.coverage.visibleMessages!==history.messages.length)
+    throw Error("Complete structured history is required for cumulative analysis.");
+  const encoder=new TextEncoder(),size=value=>encoder.encode(JSON.stringify(value)).length;
+  const MAX_BATCH_BYTES=40000,MAX_FRAGMENT_CHARS=4000,MAX_BATCH_COMMITS=8;
+  const batches=[],seenMessages=new Set(),allCommits=new Set();
+  let records=[],recordBytes=2,commits=new Set(),turn=0;
+  let totalFragments=0,totalReferences=0;
+  function flush(){
+    if(!records.length)return;
+    const batch={index:batches.length+1,records,commitKeys:[...commits]};
+    // Count the actual serialized envelope, including identifiers.
+    batch.bytes=size(batch);
+    if(batch.bytes>MAX_BATCH_BYTES)throw Error("History batch exceeds safety bound.");
+    batches.push(batch);records=[];recordBytes=2;commits=new Set();
+  }
+  function append(record){
+    const bytes=size(record),key=record.kind==="commit-reference"?record.commit:null;
+    // Reserve envelope space, including up to eight commit identifiers.
+    const next=recordBytes+bytes+(records.length?1:0);
+    if(records.length&&(next>MAX_BATCH_BYTES-2400||
+      (key&&!commits.has(key)&&commits.size>=MAX_BATCH_COMMITS)))flush();
+    if(recordBytes+bytes+(records.length?1:0)>MAX_BATCH_BYTES-2400)throw Error("History record exceeds safety bound.");
+    recordBytes+=bytes+(records.length?1:0);
+    records.push(record);
+    if(key){commits.add(key);allCommits.add(key);}
+  }
+  for(const message of history.messages){
+    if(!["user","assistant"].includes(message?.role)||typeof message.key!=="string"||
+        !message.key||message.key.length>200||seenMessages.has(message.key)||
+        typeof message.text!=="string"||!message.text.length)
+      throw Error("Invalid or duplicate full-history message.");
+    seenMessages.add(message.key);
+    if(message.role==="user")turn++;
+    const identity={turn,messageKey:message.key,role:message.role};
+    for(let start=0;start<message.text.length;){
+      let end=Math.min(message.text.length,start+MAX_FRAGMENT_CHARS);
+      if(end<message.text.length&&/[\uD800-\uDBFF]/.test(message.text[end-1])&&/[\uDC00-\uDFFF]/.test(message.text[end]))end--;
+      append({kind:"text",...identity,start,end,text:message.text.slice(start,end)});
+      totalFragments++;start=end;
+    }
+    // Keep a single explicit reference per message, including a link
+    // crossing a fragment boundary or supplied by normalized metadata.
+    for(const commit of conversationCommitRefs(message)){
+      append({kind:"commit-reference",...identity,commit});
+      totalReferences++;
+    }
+  }
+  flush();
+  return {batches,coverage:{messages:seenMessages.size,turns:turn,
+    textFragments:totalFragments,referenceOccurrences:totalReferences,
+    uniqueCommits:allCommits.size,batches:batches.length}};
+}
+
 globalThis.GcrCodexEvidence = Object.freeze({
+  planHistoryBatches,
   build(exported, snapshot = null) {
     if (!exported?.analysis || !Array.isArray(exported.analysis.tasks) ||
         !Array.isArray(exported.analysis.patterns) || !exported.commits ||
