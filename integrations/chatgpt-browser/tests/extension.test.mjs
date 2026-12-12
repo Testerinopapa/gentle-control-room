@@ -451,7 +451,7 @@ test("legacy out-of-turn response is added to the correct modern user turn", asy
     ["user", "assistant", "user", "assistant"]);
   assert.ok(result.messages[1].text.includes("Load unpacked"));
   assert.ok(result.messages[3].text.includes("verified commit evidence"));
-  assert.equal(result.coverage.supplementalReplies, 1);
+  assert.equal(result.coverage.supplementalReplies, 0, "mixed layout is now captured by the primary reader");
 });
 
 test("browser history scan waits longer and takes smaller scrolling steps", () => {

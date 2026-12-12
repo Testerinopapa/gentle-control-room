@@ -1,0 +1,61 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
+const source=readFileSync(new URL("../extension/structured-conversation-reader.js",import.meta.url),"utf8");
+const id="12345678-abcd-1234-abcd-123456789abc",url="https://chatgpt.com/c/"+id;
+const link="https://github.com/owner/repo/commit/"+"a".repeat(40);
+const msg=(id,role,text,extra={})=>({id,author:{role},recipient:"all",content:{content_type:"text",parts:[text]},...extra});
+const flat=(messages,has_previous_page=false,start_cursor="older")=>({conversation_id:id,messages,page_info:{has_previous_page,start_cursor}});
+function setup(pages){
+ const calls=[];const location={href:url};
+ const context=vm.createContext({URL,Date,AbortController,setTimeout,clearTimeout,location,fetch:async(path,options)=>{
+  calls.push({path,options});
+  if(path==="/api/auth/session")return {ok:true,status:200,text:async()=>JSON.stringify({accessToken:"fixture-only-token"})};
+  const page=pages.shift();if(!page)throw Error("Unexpected request");
+  if(typeof page==="function")return page(location);
+  return {ok:!page.status||page.status===200,status:page.status||200,text:async()=>JSON.stringify(page)};
+ }});
+ vm.runInContext(source,context);
+ return {read:expected=>context.GcrStructuredConversationReader.read(expected||url),calls,location};
+}
+test("retrieves all pages without scrolling and filters hidden messages",async()=>{
+ const h=setup([flat([msg("u2","user","Proceed"),msg("a2","assistant","Done")],true),
+  flat([msg("u1","user","Fix"),msg("hidden","assistant","NEVER_EXPOSE",{metadata:{is_visually_hidden_from_conversation:true}}),msg("tool","tool","NEVER_EXPOSE"),msg("thought","assistant","NEVER_EXPOSE",{channel:"analysis"}),msg("a1","assistant","[Changes saved]("+link+")")])]);
+ const r=await h.read();
+ assert.equal(r.ok,true);assert.equal(r.coverage.pages,2);assert.equal(r.coverage.retrievedComplete,true);
+ assert.deepEqual(Array.from(r.messages,m=>m.key),["user:u1","assistant:a1","user:u2","assistant:a2"]);
+ assert.equal(r.messages[1].github.commits[0].url,link);
+ assert.equal(JSON.stringify(r).includes("NEVER_EXPOSE"),false);assert.equal(JSON.stringify(r).includes("fixture-only-token"),false);
+ assert.equal(h.calls[0].options.headers.Authorization,undefined);
+ assert.ok(h.calls.slice(1).every(c=>c.path.startsWith("/backend-api/")&&c.options.redirect==="error"));
+ assert.ok(h.calls[2].path.endsWith("&before=older"));
+});
+test("legacy mapping walks only the selected branch",async()=>{
+ const h=setup([{status:404},{conversation_id:id,current_node:"a",mapping:{
+  root:{parent:null,message:null},u:{parent:"root",message:msg("u","user","Fix")},
+  a:{parent:"u",message:msg("a","assistant",link)},discard:{parent:"u",message:msg("discard","assistant","ABANDONED")}
+ }}]);const r=await h.read();assert.equal(r.ok,true);assert.equal(r.coverage.shape,"mapping");
+ assert.equal(r.messages.length,2);assert.equal(JSON.stringify(r).includes("ABANDONED"),false);
+});
+test("incomplete pagination and wrong conversation fail closed",async()=>{
+ for(const pages of [[flat([msg("u","user","Fix")],true),flat([msg("u","user","Fix")],true)],
+  [{...flat([msg("u","user","Fix")]),conversation_id:"other"}],
+  [{...flat([msg("u","user","Fix")]),page_info:{has_previous_page:true}}]]){
+  const r=await setup(pages).read();assert.equal(r.ok,false);assert.equal(r.messages,undefined);
+ }
+});
+test("old commit-linked request remains available beyond recent 160 messages",async()=>{
+ const recent=Array.from({length:100},(_,i)=>[msg("u"+i,"user","Question "+i),msg("a"+i,"assistant","Answer "+i)]).flat();
+ const h=setup([flat(recent,true),flat([msg("old-u","user","Original implementation request"),msg("old-a","assistant",link)])]);
+ const r=await h.read();assert.equal(r.ok,true);assert.equal(r.coverage.visibleMessages,202);assert.equal(r.truncated,true);
+ assert.ok(r.messages.length<=160);assert.equal(r.messages[0].key,"user:old-u");assert.equal(r.messages[1].github.commits[0].url,link);
+ assert.equal(r.messages.at(-1).key,"assistant:a99");
+});
+test("navigation during fetch prevents returning a different conversation",async()=>{
+ const h=setup([loc=>{loc.href="https://chatgpt.com/c/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";return {ok:true,status:200,text:async()=>JSON.stringify(flat([msg("u","user","Fix"),msg("a","assistant",link)]))};}]);
+ assert.equal((await h.read()).reason,"conversation-changed");
+});
+test("rate limit returns a safe fallback reason without retries",async()=>{
+ const h=setup([{status:429}]);const r=await h.read();assert.equal(r.reason,"http-429");assert.equal(h.calls.length,2);
+});

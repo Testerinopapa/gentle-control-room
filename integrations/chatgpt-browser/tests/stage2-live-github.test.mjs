@@ -10,20 +10,28 @@ const repo = "testerinopapa/gentle-control-room";
 const shas = ["68d7812184d74b7c10f623b643d26770f92721a5", "19f70cc9a13bd9f02a3f50764aeed72065880fbb"];
 const href = sha => "https://github.com/" + repo + "/commit/" + sha;
 const url = "https://chatgpt.com/c/stage2-regression";
-function setup(html, transport = fetch) {
-  const dom = new JSDOM(html, { url, runScripts: "outside-only" });
-  const requests = [], raw = new Map();
+function setup(html, transport = fetch, structuredPages = null) {
+  const id="12345678-abcd-1234-abcd-123456789abc";
+  const pageUrl=structuredPages?"https://chatgpt.com/c/"+id:url;
+  const dom = new JSDOM(html, { url:pageUrl, runScripts: "outside-only" });
+  const requests = [], raw = new Map(), injected=[], pageRequests=[];
+  if(structuredPages)dom.window.fetch=async(path,options)=>{
+    pageRequests.push(path);
+    if(path==="/api/auth/session")return {ok:true,status:200,text:async()=>JSON.stringify({accessToken:"fixture-only-token"})};
+    const page=structuredPages.shift();if(!page)throw Error("Unexpected request");
+    return {ok:!page.status||page.status===200,status:page.status||200,text:async()=>JSON.stringify({...page,conversation_id:id})};
+  };
   let listener, storageAccesses = 0;
   const chrome = {
     sidePanel: { setPanelBehavior: async () => {} },
     runtime: { getURL: name => "chrome-extension://diagnostic/" + name,
       onMessage: { addListener: fn => { listener = fn; } } },
-    tabs: { get: async () => ({ id: 9, url }),
+    tabs: { get: async () => ({ id: 9, url:pageUrl }),
       onRemoved: { addListener() {} }, onUpdated: { addListener() {} } },
     scripting: { executeScript: async details => {
       assert.equal(details.target.tabId, 9);
-      if (details.files) { for (const file of details.files) dom.window.eval(source(file)); return []; }
-      return [{ result: await dom.window.eval("(" + details.func.toString() + ")()") }];
+      if (details.files) { for (const file of details.files) {injected.push(file);dom.window.eval(source(file));} return []; }
+      return [{ result: await dom.window.eval("(" + details.func.toString() + ")(..."+JSON.stringify(details.args||[])+")") }];
     }},
     storage: { get local() { storageAccesses++; throw Error("Unexpected normal history access"); },
       get session() { storageAccesses++; throw Error("Unexpected session history access"); } }
@@ -37,7 +45,7 @@ function setup(html, transport = fetch) {
     } });
   ctx.importScripts = (...names) => names.forEach(name=>vm.runInContext(source(name),ctx));
   vm.runInContext(source("background.js"), ctx);
-  return { requests, raw, storageAccesses: () => storageAccesses,
+  return { requests, raw, injected, pageRequests, storageAccesses: () => storageAccesses,
     send: () => new Promise(resolve => listener({ type: "testCodexGitHub", tabId: 9 },
       { url: "chrome-extension://diagnostic/sidepanel.html" }, resolve)),
     build: response => ctx.GcrCodexEvidence.build(response.data, response.snapshot),
@@ -124,4 +132,37 @@ test("REST 403 backoff retrieves a real-shaped public patch and does not retry R
 test("public patch fallback rejects an incorrect commit identity",async()=>{
  const sha=shas[0];const h=setup(turn("user","u1","Fix sample")+turn("assistant","a1",'<a href="'+href(sha)+'">Commit</a>'),async address=>address.endsWith(".patch")?new Response("From "+"b".repeat(40)+" Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Different change\n"):new Response("",{status:429}));
  try{const r=await h.send();assert.equal(r.diagnostics.retrieved,0);assert.match(r.diagnostics.failures[0].error,/SHA mismatch/);}finally{h.close();}
+});
+
+test("structured current-chat pages feed actual Stage 2 evidence without invoking the DOM reader",async()=>{
+ const sha=shas[0];
+ const msg=(id,role,text)=>({id,author:{role},recipient:"all",content:{content_type:"text",parts:[text]}});
+ const pages=[{messages:[msg("u2","user","Proceed"),msg("a2","assistant","Finished")],page_info:{has_previous_page:true,start_cursor:"old"}},
+ {messages:[msg("u1","user","Implement GitHub review"),msg("a1","assistant","[Changes saved]("+href(sha)+")")],page_info:{has_previous_page:false}}];
+ const transport=async address=>{
+  if(address.includes("/actions/runs"))return new Response(JSON.stringify({total_count:0,workflow_runs:[]}));
+  if(address.includes("/pulls?"))return new Response("[]");
+  return new Response(JSON.stringify({sha,files:[{filename:"src/review.js",status:"modified",additions:1,deletions:0,patch:"@@ -1 +1 @@\n+x"}],commit:{message:"Implement review"}}));
+ };
+ const h=setup("",transport,pages);
+ try{
+  const result=await h.send();assert.equal(result.ok,true,result.error);
+  assert.equal(result.snapshot.coverage.scanMethod,"structured_conversation_api");
+  assert.equal(result.snapshot.coverage.pages,2);assert.equal(result.diagnostics.discovered,1);
+  assert.ok(!h.injected.includes("live-archiver-reader.js"));
+  const payload=JSON.parse(h.build(result).json);
+  assert.ok(payload.conversationCorrelation.requests.some(r=>r.candidateCommits.some(c=>c.commit===repo+"@"+sha&&c.evidence==="commit_link_in_assistant_reply")));
+  assert.ok(!JSON.stringify(result).includes("fixture-only-token"));
+  assert.equal(h.storageAccesses(),0);
+ }finally{h.close();}
+});
+test("structured endpoint denial retains the existing DOM fallback",async()=>{
+ const sha=shas[0],h=setup(turn("user","u","Fix")+turn("assistant","a",'<a href="'+href(sha)+'">Commit</a>'),async()=>new Response("",{status:403}),[{status:403}]);
+ try{
+  const r=await h.send();assert.equal(r.ok,true,r.error);
+  assert.equal(r.snapshot.coverage.structuredFallback,"http-403");
+  assert.ok(h.injected.includes("live-archiver-reader.js"));
+  assert.equal(r.diagnostics.discovered,1);
+  assert.equal(h.storageAccesses(),0);
+ }finally{h.close();}
 });

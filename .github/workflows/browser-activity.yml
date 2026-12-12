@@ -52,6 +52,7 @@ jobs:
           node --check integrations/chatgpt-browser/extension/remediation.js
           node --check integrations/chatgpt-browser/extension/codeanalyzer-sync.js
           node --check integrations/chatgpt-browser/extension/live-archiver-reader.js
+          node --check integrations/chatgpt-browser/extension/structured-conversation-reader.js
           node --check integrations/chatgpt-browser/extension/active-tab-audit.js
           node --check integrations/chatgpt-browser/extension/active-audit-sync.js
       - name: Validate Windows native-host installer syntax
@@ -70,6 +71,8 @@ jobs:
         run: node --test integrations/chatgpt-browser/tests/stage2-live-github.test.mjs
       - name: Browser extension tests
         run: node --test integrations/chatgpt-browser/tests/extension.test.mjs
+      - name: Structured conversation reader regressions
+        run: node --test integrations/chatgpt-browser/tests/structured-conversation-reader.test.mjs
       - name: Project Auto Run regressions
         run: node --test integrations/chatgpt-browser/tests/project-loop.test.mjs
       - name: Codex evidence review tests

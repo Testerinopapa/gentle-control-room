@@ -1,0 +1,7 @@
+# Structured conversation reader
+
+Protocol reference: https://github.com/ThierryAbalea/chatgpt-conversation-export/tree/543a98a3f6cfb0f59ad23cd1c0b6d070f4e98324 (MIT; license retained in extension/third_party/ConversationExport-LICENSE).
+
+Manual Analyze first requests only the current named conversation in the signed-in tab. Session authorization remains inside that tab; no token or raw backend response is returned to the worker, logged or stored. Only visible user and final assistant text on the active branch is normalized. Hidden messages, tool calls, memory and reasoning are excluded. Pagination follows the documented previous-page cursor, rejects wrong IDs, navigation, incomplete pagination and repeated cursors. It stops after 50 pages or 30 seconds, and falls back to the existing bounded DOM reader on failure or missing assistant commit links. No anti-bot challenge bypass or additional permissions. This is a private, unsupported endpoint; actual authenticated browser compatibility is not established by mocks.
+
+The existing evidence limits (160 messages, 350,000 characters, 8,000 characters per message, 30 correlated requests, 8 commits) remain. Selection preserves user/reply groups and prioritizes explicit commit-linked requests even if older than the recent window. Retrieval coverage is separate from bounded analysis coverage. Automatic analysis and Auto Run continue to use the existing passive reader. No native host reinstall is required for these JavaScript changes.
