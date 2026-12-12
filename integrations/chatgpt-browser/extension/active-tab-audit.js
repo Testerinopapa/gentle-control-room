@@ -33,7 +33,7 @@ function buildSiteAuditCoverage(current,history){
     page.reviewSignals=pageRules.size;pages.push(page);
     if(pages.length===20)break;
   }
-  return {origin,mode:"manually-audited-pages",pageCount:pages.length,uniqueReviewRules:rules.size,pages,reviewRules:[...rules.values()],limitations:"Latest saved security audit per exact URL on this origin, up to 20 reports. No automatic navigation, unvisited pages, or site-wide security conclusion. Review signals are not verified vulnerabilities."};
+  return {origin,mode:"manually-audited-pages",pageCount:pages.length,uniqueReviewRules:rules.size,pages,reviewRules:[...rules.values()],limitations:"Latest saved security audit per exact URL on this origin, up to 20 reports. Only explicitly selected pages; no automatic link discovery, unvisited pages, or site-wide security conclusion. Review signals are not verified vulnerabilities."};
 }
 let activeAuditPreview=null;
 function activeAuditUrl(raw){
