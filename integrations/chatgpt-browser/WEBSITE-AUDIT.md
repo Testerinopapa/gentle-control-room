@@ -78,3 +78,6 @@ Adapted pinned ZAP ServerHeaderInfoLeakScanRule (default threshold, digit-based 
 
 ### Vulnerability-first development track
 The passive rule roadmap is paused after MVP 05B. See [OWASP Benchmark integration](benchmark/README.md) for the pinned external ground truth and capability inventory. Runtime audit behavior is unchanged. No benchmark detection score exists until actual isolated lab cases are executed.
+
+### Saved multi-page coverage (0.9.117)
+The existing Audit current page button continues to run passive checks only on the explicitly selected page. The local report now includes a siteCoverage snapshot using the latest saved security report per exact URL on the same HTTPS origin, within the existing 20-report retention window. Repeated rules are grouped with affected audited pages; reauditing replaces the older result in this snapshot, not in historical reports. Page-level header and dependency coverage remains visible. No automatic navigation, new website requests, permissions, Codex protocol changes, or changes to coding analysis. This is coverage of manually audited pages, not a site-wide scan or vulnerability verification.

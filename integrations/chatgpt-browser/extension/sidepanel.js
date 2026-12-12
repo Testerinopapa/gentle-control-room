@@ -147,6 +147,20 @@ function renderAuditReport(){
   const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
   addAuditText(target,"h3",report.scope==="security"?"Security audit · current page":report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
+  const coverage=report.siteCoverage;
+  if(coverage?.mode==="manually-audited-pages"){
+    addAuditText(target,"h3","Website coverage · saved page audits");
+    addAuditText(target,"p",coverage.pageCount+" distinct page(s) audited · "+coverage.uniqueReviewRules+" unique security review rule(s).");
+    addAuditText(target,"p",coverage.limitations);
+    const details=document.createElement("details");
+    addAuditText(details,"summary","Audited pages and shared review signals");
+    for(const page of coverage.pages)addAuditText(details,"p",page.url+" · "+page.reviewSignals+" review signal(s) · headers: "+page.headerStatus+" · dependencies: "+page.dependencyStatus);
+    for(const rule of coverage.reviewRules){
+      addAuditText(details,"h4",rule.finding+" · "+rule.affectedPages+" page(s)");
+      for(const url of rule.pages)addAuditText(details,"p",url);
+    }
+    target.appendChild(details);
+  }
   if(Array.isArray(report.engineCoverage)){
     addAuditText(target,"h3","Audit coverage");
     addAuditText(target,"p","Completion describes the selected checks, not proof of security.");
