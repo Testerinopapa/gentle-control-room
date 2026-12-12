@@ -2920,3 +2920,35 @@ test("Codex CLI failure categories give actionable diagnostics without exposing 
  assert.equal(responseProblem({...failure,errorCode:"unknown"}),failure.error);
  assert.equal(responseProblem({ok:true,output:"Valid analysis"}),null);
 });
+
+test("audit button sequentially visits only explicitly queued same-origin public pages and stops on redirect",async()=>{
+ for(const scenario of ["success","redirect","foreign","private","too-many","stop"]){
+  const dom=new JSDOM(markup),doc=dom.window.document,messages=[],visits=[];
+  let url="https://example.com/",ctx;
+  try{
+   ctx=vm.createContext({URL,document:doc,setInterval(){},setTimeout,chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:9,url,status:"complete"}],update:async(id,details)=>{
+    assert.equal(id,9);visits.push(details.url);url=scenario==="redirect"?"https://other.example/":details.url;return {id,url,status:"complete"};
+   },onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
+    if(m.type==="activeAuditPreview"){messages.push(JSON.parse(JSON.stringify(m)));return {ok:true,id:"capture-"+messages.length};}
+    if(m.type==="activeAuditAnalyze"){messages.push(JSON.parse(JSON.stringify(m)));if(scenario==="stop")await ctx.auditCurrentPage({isTrusted:true});return {ok:true,reports:[]};}
+    if(m.type==="activeAuditReadHistory")return {ok:true,reports:[]};
+    return {ok:true,allowed:false,running:false,status:""};
+   }}}});
+   vm.runInContext(panelSource,ctx);await tick();
+   doc.getElementById("active-audit-page-queue").value=scenario==="foreign"?"https://other.example/a":scenario==="private"?"https://example.com/account":scenario==="too-many"?Array.from({length:5},(_,i)=>"https://example.com/"+i).join("\n"):"https://example.com/a\nhttps://example.com/b\nhttps://example.com/a";
+   await ctx.auditCurrentPage({isTrusted:true});
+   const previews=messages.filter(m=>m.type==="activeAuditPreview").map(m=>m.url);
+   if(scenario==="success"){
+    assert.deepEqual(visits,["https://example.com/a","https://example.com/b"]);
+    assert.deepEqual(previews,["https://example.com/","https://example.com/a","https://example.com/b"]);
+    assert.match(doc.getElementById("active-audit-status").textContent,/3 of 3/);
+   }else if(scenario==="redirect"){
+    assert.deepEqual(visits,["https://example.com/a"]);assert.deepEqual(previews,["https://example.com/"]);
+    assert.match(doc.getElementById("active-audit-status").textContent,/redirected/);
+   }else if(scenario==="stop"){
+    assert.deepEqual(visits,[]);assert.deepEqual(previews,["https://example.com/"]);
+    assert.match(doc.getElementById("active-audit-status").textContent,/Audit stopped/);
+   }else{assert.deepEqual(visits,[]);assert.deepEqual(previews,[]);}
+  }finally{dom.window.close();}
+ }
+});
