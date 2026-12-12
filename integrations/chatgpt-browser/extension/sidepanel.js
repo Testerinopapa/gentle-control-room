@@ -146,7 +146,7 @@ function auditRobotsAllows(text,url){
     if(key!=="disallow"||!value)continue;
     if(!value.startsWith("/")||/%|[^\x20-\x7e]/.test(value))return false;
     const end=value.endsWith("$"),body=end?value.slice(0,-1):value;
-    const regex=body.split("*").map(s=>s.replace(/[.*+?^$\{\}()|[\]\\]/g,"\\async function waitForAuditNavigation(tabId,previousUrl,nextUrl){")).join(".*");
+    const regex=body.split("*").map(s=>s.replace(/[.*+?^$\{\}()|[\]\\]/g,"\\$&")).join(".*");
     if(new RegExp("^"+regex+(end?"$":"")).test(path))return false;
   }
   return true;
