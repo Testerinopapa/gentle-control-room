@@ -3051,3 +3051,20 @@ test("recent completed exact-page audit is reused without new captures; refresh 
   }finally{dom.window.close();}
  }
 });
+
+test("robots literal exclusions escape punctuation and retain conservative denial rules",()=>{
+ const start=panelSource.indexOf("function auditRobotsAllows("),end=panelSource.indexOf("async function readAuditRobots(",start);
+ const ctx=vm.createContext({URL});vm.runInContext(panelSource.slice(start,end),ctx);
+ const base="https://example.com";
+ for(const [rule,blocked,allowed] of [
+  ["/private.txt$","/private.txt","/privateXtxt"],
+  ["/folder(1)*","/folder(1)/item","/folder1/item"],
+  ["/docs+old$","/docs+old","/docsold"],
+  ["/archive/*/draft$","/archive/2026/draft","/archive/2026/final"]
+ ]){
+  const policy="User-agent: *\nDisallow: "+rule+"\n";
+  assert.equal(ctx.auditRobotsAllows(policy,base+blocked),false,rule);
+  assert.equal(ctx.auditRobotsAllows(policy,base+allowed),true,rule);
+ }
+ for(const policy of ["User-agent: *\nDisallow: /\nAllow: /public\n","User-agent: OtherCrawler\nDisallow: /public\nUser-agent: *\nDisallow:\n","User-agent: *\nCrawl-delay: 5\n","User-agent: *\nRequest-rate: 1/60\n"])assert.equal(ctx.auditRobotsAllows(policy,base+"/public"),false);
+});
