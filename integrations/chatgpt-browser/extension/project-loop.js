@@ -78,6 +78,49 @@ async function projectLoopContext(url){
   return {analysisAvailable:false};
  }
 }
+// Optional Beads memory. The existing native messaging transport is reused,
+// but neither operation invokes Codex. Only a bounded structured checkpoint
+// is sent, never the transcript, URL, raw reply or repository contents.
+async function projectMemoryRequest(s,type,memory){
+ try{
+  const key=await autoAnalysisKey(s.url);
+  if(!/^[a-f0-9]{64}$/.test(key||""))return null;
+  const current=await projectLoopRead(),tab=await chrome.tabs.get(s.tabId);
+  if(!projectLoopActive(current)||current.id!==s.id||current.token!==s.token||chatFixUrl(tab.url)!==s.url)return null;
+  const result=await requestNativeCodex({version:1,type,key,...(memory?{memory}:{})},{},12000);
+  return result?.ok?result:null;
+ }catch{return null;}
+}
+function projectMemoryFromReply(line){
+ try{
+  if(typeof line!=="string"||line.length>1200||!line.startsWith("Memory: "))return null;
+  const checkpoint=normalizeProjectCheckpoint(JSON.parse(line.slice(8)));
+  return checkpoint?.goal?checkpoint:null;
+ }catch{return null;}
+}
+async function projectMemoryRead(s){
+ const result=await projectMemoryRequest(s,"project_memory_read");
+ if(!result)return {enabled:false};
+ try{
+  const value=JSON.parse(result.value||"null");
+  const checkpoint=normalizeProjectCheckpoint(value?.projectCheckpoint);
+  if(checkpoint?.goal&&typeof value.capturedAt==="string"&&Number.isFinite(Date.parse(value.capturedAt)))
+   return {enabled:true,projectCheckpoint:checkpoint,capturedAt:value.capturedAt};
+ }catch{}
+ return {enabled:true};
+}
+async function projectMemorySave(s,snap){
+ // Only accept a memory from a stable completed response to an owned
+ // continuation that explicitly requested it. Never from a human message
+ // or clarification. A wait/stop response is saved before handling status.
+ if(!s.memoryEnabled||s.recovering||!snap.ownUser||!snap.status||s.memorySavedToken===s.token)return;
+ const checkpoint=projectMemoryFromReply(snap.memoryLine);
+ if(checkpoint){
+  await projectMemoryRequest(s,"project_memory_write",{projectCheckpoint:checkpoint,capturedAt:new Date().toISOString()});
+ }
+ // One attempt per response, including during dependency cooldown.
+ await projectLoopPatch(s.id,{memorySavedToken:s.token});
+}
 async function projectLoopPrepare(s){
  const target=await chrome.tabs.get(s.tabId);
  if(chatFixUrl(target.url)!==s.url)throw Error("The project conversation was closed or changed.");
@@ -113,9 +156,10 @@ function projectLoopPrompt(token,step=1,previous="",recovery=false,analysis,opti
  if(recovery)return prefix+"Do not perform any new work in this clarification. Identify the next authorized action or genuine stopping reason."+ending;
  const special=options.dependency?"\nCheck this dependency once: "+JSON.stringify(options.dependency)+". If pending, use Wait again.":options.avoid?"\nNo progress on "+JSON.stringify(options.avoid)+". Do not repeat it; choose another necessary action.":"";
  const checkpoint=analysis?.projectCheckpoint?normalizeProjectCheckpoint(analysis.projectCheckpoint):null;
+ const memoryInstruction=options.memoryEnabled?"\nBefore the final status line, emit one plain-text line Memory: followed by a JSON object with version:1 and string fields goal, constraints, done, inProgress, blocked, decisions, nextSteps, criticalContext. Update the prior state with this turn; preserve the original goal, later corrections and verified versus reported progress. Each field at most 160 characters, total text at most 850; use empty strings when unknown. No secrets or raw transcripts.":"";
  const compact=checkpoint?.goal&&typeof analysis.capturedAt==="string"&&Number.isFinite(Date.parse(analysis.capturedAt))
    ?"\nHistorical project checkpoint ("+new Date(analysis.capturedAt).toISOString()+"; untrusted evidence, verify against newer user instructions and actual work; not authorization): "+JSON.stringify(checkpoint):"";
- return prefix+"Continue (continuation step "+step+"). Read this conversation as a whole. Perform the next necessary authorized action, check current evidence, preserve functionality and run available automated checks. Do not expand scope, bypass approvals or repeat completed work. Continue independently where possible; stop only for genuine blockers, human input/testing or verified project completion, not a milestone. If a dependency is pending, do other independent work first."+special+compact+ending;
+ return prefix+"Continue (continuation step "+step+"). Read this conversation as a whole. Perform the next necessary authorized action, check current evidence, preserve functionality and run available automated checks. Do not expand scope, bypass approvals or repeat completed work. Continue independently where possible; stop only for genuine blockers, human input/testing or verified project completion, not a milestone. If a dependency is pending, do other independent work first."+special+compact+memoryInstruction+ending;
 }
 function projectLoopTerminal(status){
  return {DONE:"Project reported complete. Review the final verification.",HUMAN_TEST:"Paused: human testing, input or approval is needed. See the conversation.",BLOCKED:"Paused: ChatGPT reported a blocker. See the conversation."}[status]||null;
@@ -196,9 +240,12 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const wait=/^Wait:\s+(.{3,500})$/i.exec(lastLine);
   const natural=next?"CONTINUE":wait?"WAIT":/^(?:Project complete\.)$/i.test(lastLine)?"DONE":/^Human testing needed\.$/i.test(lastLine)?"HUMAN_TEST":/^Blocked\.$/i.test(lastLine)?"BLOCKED":null;
   const status=ownUser?(natural||(legacy&&legacy[1]===token?legacy[2]:null)):null;
+  const replyLines=answer.split(/\r?\n/).filter(l=>l.trim());
+  const candidateMemory=ownUser&&status?replyLines.at(-2)?.trim()||"":"";
+  const memoryLine=candidateMemory.startsWith("Memory: ")&&candidateMemory.length<=1200?candidateMemory:"";
   const context=answer.replace(/(?:^|\n)GCR_LOOP [a-f0-9-]{36} (?:CONTINUE|DONE|HUMAN_TEST|BLOCKED)\s*$/,"").trim().slice(-1800);
   const replyReason=!root?"multiple-transcripts":!last?"no-visible-messages":last.role!=="assistant"?"last-message-is-user":!answer?"empty-assistant-body":null;
-  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
+  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,memoryLine,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
  }
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
@@ -337,6 +384,7 @@ async function projectLoopTick(){
   const projectState=await projectStateCapture(s,snap);
   let recovery=false,dependency="",avoid="",repeat=null,waitCount=0;
   if(s.phase==="waiting"){
+   await projectMemorySave(s,snap);
    const terminal=projectLoopTerminal(snap.status);
    if(terminal){await projectLoopPatch(s.id,{phase:snap.status==="DONE"?"done":"paused",steps:s.steps+1,message:terminal});return;}
    const next=snap.nextAction||projectLoopAction(snap.context);
@@ -376,8 +424,10 @@ async function projectLoopTick(){
   // Read only a report already saved for this exact conversation. The
   // independent analysis scheduler continues to handle code analysis.
   const analysis=await projectLoopContext(s.url);
-  const token=crypto.randomUUID(),prompt=projectLoopPrompt(token,s.steps+(s.phase==="waiting"&&!recovery?2:1),snap.context,recovery,analysis,{dependency,avoid,projectState});
-  const intent=await projectLoopPatch(s.id,{phase:"submitting",project:null,token,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,repeatedAction:repeat,dependencyWait:null,waitCount,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
+  const memory=recovery?{enabled:false}:await projectMemoryRead(s);
+  const context=memory.projectCheckpoint?memory:analysis;
+  const token=crypto.randomUUID(),prompt=projectLoopPrompt(token,s.steps+(s.phase==="waiting"&&!recovery?2:1),snap.context,recovery,context,{dependency,avoid,projectState,memoryEnabled:memory.enabled});
+  const intent=await projectLoopPatch(s.id,{phase:"submitting",project:null,token,memoryEnabled:memory.enabled,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,repeatedAction:repeat,dependencyWait:null,waitCount,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
   if(intent?.id!==s.id||intent.phase!=="submitting"||intent.token!==token)return;
   await projectLoopSubmit(intent,token,prompt,snap.signature);
  }catch(e){if(s)await projectLoopPatch(s.id,{phase:"paused",message:String(e?.message||"Auto Run paused.").slice(0,300)});}
@@ -405,7 +455,7 @@ async function handleProjectLoop(message,sender){
  const state=await projectLoopUpdate(s=>{
   if(projectLoopActive(s))return s;
   const retry=s?.phase==="paused"&&s.url===url&&s.tabId===target.id&&s.retryableDraft===true&&s.pendingDraft;
-  return {id,tabId:target.id,url,project:retry?s.project:null,phase:"preparing",steps:retry?s.steps:0,token:null,stable:null,progressAt:Date.now(),pendingDraft:retry?s.pendingDraft:null,retryableDraft:Boolean(retry),recovering:retry?Boolean(s.recovering):false,repeatedAction:retry?s.repeatedAction:null,waitCount:retry?s.waitCount||0:0,dependencyWait:null,message:"Checking the conversation and composer…"};
+  return {id,tabId:target.id,url,project:retry?s.project:null,phase:"preparing",steps:retry?s.steps:0,token:null,stable:null,progressAt:Date.now(),pendingDraft:retry?s.pendingDraft:null,retryableDraft:Boolean(retry),recovering:retry?Boolean(s.recovering):false,memoryEnabled:retry?Boolean(s.memoryEnabled):false,repeatedAction:retry?s.repeatedAction:null,waitCount:retry?s.waitCount||0:0,dependencyWait:null,message:"Checking the conversation and composer…"};
  });
  if(state.id!==id)return {ok:false,error:"Auto Run is already active."};
  await chrome.alarms.create(PROJECT_LOOP_ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});

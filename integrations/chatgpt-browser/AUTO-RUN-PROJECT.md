@@ -78,9 +78,11 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 
 | AR-10 | Reduce redundant Codex analysis | In progress — split reuse passed CI; cross-chat cache verification pending | Avoid repeat model calls for identical validated evidence without weakening report coverage or independent repository review. |
 
+| AR-11 | Integrate Beads persistent project memory | Implemented; upstream and integration verification pending | Store a bounded project checkpoint after each eligible completed Auto Run turn without a Codex request, and recall it on the next turn. |
+
 ### Next action
 
-AR-10: verify the bounded cross-conversation session cache regression and retain existing full-history and repository review contracts. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
+AR-11: verify the Beads CLI roundtrip and new native/extension integration; install the explicit local memory opt-in only on the owner's machine. AR-10: verify the bounded cross-conversation session cache regression and retain existing full-history and repository review contracts. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -203,6 +205,14 @@ Owner requested eliminating redundant analysis without breaking functionality. E
 **Verification:** Added a focused regression simulating an interrupted split batch, then checking that only previously uncompleted exact submissions are sent and the complete report retains coverage. [CI run 49079590882](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49079590882) passed for [16d5abf](https://github.com/Testerinopapa/gentle-control-room/commit/16d5abf0dc82292150a0a30c4334eb4bd75bd904). Live usage savings remain unmeasured.
 
 **Second source-confirmed duplication boundary:** The session cache previously stored a single conversation key. Switching to another conversation and saving a batch replaced all cached work for the previous conversation, even within the same browser session. Retain entries from multiple exact conversation keys within the same 1.5 MB global session budget, migrate legacy entries, and evict oldest entries as before. Identical digests in distinct conversations cannot reuse each other's outputs. No new durable storage, no raw inputs or additional model calls, and no scheduler change. Added regression for legacy migration, conversation isolation, retention, consent and the unchanged global size limit. CI pending for this change. AR-BUG-01 remains open; these improvements reduce repeated work but do not restore Codex quota or establish live checkpoint publication.
+
+## AR-11 — Beads persistent project memory
+
+Owner explicitly chose Beads to avoid reconstructing the entire project state via Codex. Reuse the upstream MIT-licensed [Beads v1.4.0](https://github.com/gastownhall/beads/tree/v1.4.0) CLI's [remember/recall implementation](https://github.com/gastownhall/beads/blob/v1.4.0/cmd/bd/memory.go), not a custom issue database. The release has a Windows AMD64 zip; the opt-in installer verifies its SHA-256 against GitHub's release metadata, initializes a dedicated local-only store, disables Git hooks/agent setup, and runs a real remember/recall/forget smoke check before enabling the bridge. Upstream binary execution has not yet been verified in this environment.
+
+The optional bridge accepts only read/write for a hashed exact-conversation key and bounded eight-field checkpoint. It uses fixed local paths and argument lists, no shell, no Codex call, no remote repository changes or raw transcript persistence. When enabled, normal Auto Run requests ask ChatGPT to emit a single bounded Memory JSON line before its existing final status. A stable owned response saves it before normal continuation or terminal handling. Readback takes precedence over the historical Codex checkpoint; absent or unavailable Beads retains existing fallback. Memory is untrusted evidence, not authority or proof of completion. No additional model job, no change to receipt/status protocol, independent reporting or permission rules. This uses Beads memory primitives, not its task dependency graph. The first memory is created by the first eligible response; prior projects are not silently imported. Actual local persistence is opt-in and requires the updated host plus `install-beads.ps1`. The checkpoint is still a model-authored compact summary; it cannot guarantee full historical recall.
+
+**Verification:** Added native request-validation self-tests and extension tests for memory creation, readback, invalid data, terminal handling and absence of Codex calls. CI and upstream/live smoke checks pending. AR-BUG-01 remains open until live checkpoint delivery is demonstrated. AR-10 cross-conversation cache validation remains separate.
 
 ## Change log
 

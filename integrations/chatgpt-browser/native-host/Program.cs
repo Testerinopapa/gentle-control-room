@@ -59,7 +59,7 @@ internal static class Program
             CodexBridge.IsCapabilitiesRequest("""{"version":2,"type":"codex_capabilities"}""") ||
             CodexBridge.IsCapabilitiesRequest("""{"version":1,"type":"codex_analyze"}"""))
           return 1;
-        if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest()) return 1;
+        if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest() || !ProjectMemoryBridge.SelfTest()) return 1;
         if (CodexBridge.ClassifyCliFailure("private text: usage limit reached", 1) != "usage-or-rate-limit" ||
             CodexBridge.ClassifyCliFailure("401 Unauthorized", 1) != "authentication" ||
             CodexBridge.ClassifyCliFailure("", 9009) != "cli-not-found" ||
@@ -117,6 +117,12 @@ internal static class Program
       {
         WriteJson(stdout, new { ok = true, codexAnalyze = true,
           protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, historyAnalysisVersion = 1, remediationVersion = 2, remediationProgressVersion = 1, remediationPatchVersion = 1, websiteAuditVersion = 1, activeTabAuditVersion = 1, activeTabAuditReportVersion = 1, activeTabSecurityVersion = 1, activeTabHeaderVersion = 1, activeTabPassiveVersion = 1, activeTabCookieVersion = 1, activeTabDisclosureVersion = 1 });
+        return 0;
+      }
+
+      if (ProjectMemoryBridge.IsRequest(json))
+      {
+        WriteJson(stdout, ProjectMemoryBridge.HandleAsync(json).GetAwaiter().GetResult());
         return 0;
       }
 

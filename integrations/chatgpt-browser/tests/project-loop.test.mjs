@@ -12,11 +12,13 @@ function harness(){
  let archive=[{raw:JSON.stringify(report)}],historyKeys=[ref],liveKeys=[],liveMessages=[],scanMessages=[],analyses=0,scanFailed=false;
  const historyCalls=[];const local=new Map();let localFailure=false,tabUrl="https://chatgpt.com/c/project";
  let analyzedReport=report,direct=null,sharedAnalyses=0,sendResult={clicked:true},analyzedKeys=null,analysisGate=null;
+ let memoryAvailable=false,memoryValue="";const memoryCalls=[];
  const sent=[];
  const ctx=vm.createContext({
   Date:class extends Date{static now(){return time;}},crypto:{randomUUID:()=>("00000000-0000-0000-0000-"+String(++serial).padStart(12,"0"))},
   chatFixUrl:url=>url,autoChatUrl:url=>url,chatFixBusy:false,CODEANALYZER_LATEST:"latest",readCodeAnalyzerArchive:async()=>archive,autoHistory:async()=>[{id:"history",seen:historyKeys}],autoDigest:async()=>"history",
-  readConversationAnalysis:async()=>direct,
+  readConversationAnalysis:async()=>direct,autoAnalysisKey:async()=> "a".repeat(64),
+  requestNativeCodex:async m=>{memoryCalls.push(JSON.parse(JSON.stringify(m)));if(!memoryAvailable)return {ok:false};if(m.type==="project_memory_write"){memoryValue=JSON.stringify(m.memory);return {ok:true};}return {ok:true,value:memoryValue};},
   runBackgroundAnalysis:async(_id,_url,_automatic,_token,_snapshot,_silent,permitted)=>{if(!await permitted())throw Error("Stopped");sharedAnalyses++;if(analysisGate)await analysisGate;if(!await permitted())throw Error("Stopped");if(!analyzedReport)throw Error("Analyze coding activity could not find commit evidence.");direct={raw:JSON.stringify(analyzedReport),repositories:[project]};return {ok:true,analyzed:analyzedKeys||liveKeys,observed:liveKeys};},
   probeAutoTab:async()=>({ok:true,keys:liveKeys,messages:liveMessages}),passiveCommitKeys:s=>s.keys||s.messages.flatMap(m=>(m.github?.commits||[]).map(r=>r.repository+"@"+r.sha)),analysisRunning:null,fixBusy:false,
   ensureAutoTab:async()=>({token:"analysis-token",url:"https://chatgpt.com/c/project",seen:historyKeys}),rememberAuto:async(_s,p)=>{historyKeys=[...new Set([...historyKeys,...p.seen])];return {seen:historyKeys};},autoPatchState:async()=>{},
@@ -32,7 +34,7 @@ function harness(){
  vm.runInContext(source,ctx);
  const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopEvidence,projectLoopPrepare,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,project,report,ref,local,setTabUrl:url=>{tabUrl=url;},failLocal:()=>{localFailure=true;},setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},historyCalls,failScan:()=>{scanFailed=true;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},setAnalysisGate:gate=>{analysisGate=gate;},setAnalysisRunning:value=>{ctx.analysisRunning=value;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+ return {sent,run,panel,project,report,ref,local,memoryCalls,enableMemory:()=>{memoryAvailable=true;},memory:()=>memoryValue,setTabUrl:url=>{tabUrl=url;},failLocal:()=>{localFailure=true;},setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},historyCalls,failScan:()=>{scanFailed=true;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},setAnalysisGate:gate=>{analysisGate=gate;},setAnalysisRunning:value=>{ctx.analysisRunning=value;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
@@ -568,4 +570,31 @@ test("Auto Run uses only a bounded exact-conversation checkpoint, not copied his
  }
  h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});
  assert.doesNotMatch(h.run.projectLoopPrompt(token,2,"",false,await h.run.projectLoopContext("https://chatgpt.com/c/project")),/Historical project checkpoint/);
+});
+
+test("optional Beads memory is saved from owned completed turns and reused without Codex analysis",async()=>{
+ const h=harness();h.enableMemory();h.seed();
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.match(h.sent[0][3],/one plain-text line Memory:/);
+ const state={version:1,goal:"Original project",constraints:"Keep local",done:"First fix",inProgress:"",blocked:"",decisions:"",nextSteps:"Test",criticalContext:""};
+ h.setSnapshot({signature:"receipt",role:"user",hasReply:false,ownUser:true,generating:true});
+ await h.run.projectLoopTick();
+ h.setSnapshot({signature:"completed",role:"assistant",hasReply:true,generating:false,status:"CONTINUE",context:"Progress: Fixed.\nNext: Test the fix.",memoryLine:"Memory: "+JSON.stringify(state)});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,2);assert.match(h.sent[1][3],/Historical project checkpoint/);assert.match(h.sent[1][3],/Original project/);
+ assert.equal(JSON.parse(h.memory()).projectCheckpoint.done,"First fix");
+ assert.equal(h.memoryCalls.filter(m=>m.type==="project_memory_write").length,1);
+ assert.equal(h.sharedCount(),0);assert.equal(h.analysisCount(),0);
+ assert.ok(h.memoryCalls.every(m=>!Object.hasOwn(m,"url")&&!Object.hasOwn(m,"context")));
+});
+test("terminal Beads state is retained without another continuation; invalid memory cannot be written",async()=>{
+ const h=harness();h.enableMemory();h.seed("waiting",{token:"token",memoryEnabled:true});
+ const state={version:1,goal:"Original project",constraints:"",done:"Finished",inProgress:"",blocked:"",decisions:"",nextSteps:"",criticalContext:""};
+ h.setSnapshot({ownUser:true,status:"DONE",memoryLine:"Memory: "+JSON.stringify(state)});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.get().phase,"done");assert.equal(h.sent.length,0);assert.equal(JSON.parse(h.memory()).projectCheckpoint.done,"Finished");
+ const bad=harness();bad.enableMemory();bad.seed("waiting",{token:"token",memoryEnabled:true});
+ bad.setSnapshot({ownUser:true,status:"DONE",memoryLine:"Memory: "+JSON.stringify({...state,goal:"x".repeat(161)})});
+ await bad.run.projectLoopTick();bad.advance(5000);await bad.run.projectLoopTick();
+ assert.equal(bad.get().phase,"done");assert.equal(bad.memoryCalls.filter(m=>m.type==="project_memory_write").length,0);
 });
