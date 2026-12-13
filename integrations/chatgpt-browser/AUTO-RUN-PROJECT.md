@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** Pi-inspired checkpoint automated checks passed; live checkpoint production remains unverified  
+**Status:** OPEN DEFECT AR-BUG-01 — project checkpoint missing from live continuation prompts; failure stage not established  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -72,11 +72,13 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
 | AR-08 | Remove copied context from prompt | Delivered live; successive continuation pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
-| AR-09 | Reuse Pi's structured context checkpoint | Automated checks passed; live verification pending | Existing history analysis produces a bounded local checkpoint covering goals, constraints, progress and next steps; no new analysis job or continuation gate. |
+| AR-09 | Reuse Pi's structured context checkpoint | Open defect AR-BUG-01; automated checks passed | Existing history analysis produces a bounded local checkpoint covering goals, constraints, progress and next steps; no new analysis job or continuation gate. |
+
+| AR-BUG-01 | Locate and resolve missing project checkpoint | Open — root cause unknown | Trace the live checkpoint from analysis eligibility through generation, validation, persistence, retrieval and submission; identify the first failing stage with evidence before fixing it. |
 
 ### Next action
 
-Confirm the updated native host is installed and a qualifying Codex history analysis finishes. Inspect the next Auto Run message for a Historical project checkpoint covering the original goal and unfinished work. The minimal fallback prompt has reached ChatGPT; it does not demonstrate checkpoint generation or consumption. Keep the execution engine unchanged.
+Investigate AR-BUG-01 using the evidence ledger below. The owner has already successfully run the native host installer; do not ask for another installation or repeated generic Auto Run tests without new evidence. Preserve the working execution engine.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -144,7 +146,47 @@ The native Codex report prompt now requests eight compact fields alongside the e
 
 Auto Run uses only the available historical checkpoint, marked untrusted and subordinate to current user instructions. It does not use raw copied replies, task reports, ratings or saved request excerpts. Missing/invalid checkpoint and old native hosts fall back to the existing minimal prompt; the submission, acknowledgement, wait/stop and reporting scheduler remain unchanged. The existing source-backed Codex eligibility and permissions still apply, so a checkpoint is not guaranteed on the first turn or before a qualifying analysis completes. This is asynchronous compaction through cached chronological batch synthesis, not Pi's exact token-window/session implementation.
 
-**Deployment:** Pull, reinstall the native host with `install-host.ps1` because its Codex prompt changed, reload the extension and restart Edge as appropriate. [Latest automated checks passed](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49070025190) for [4387acf](https://github.com/Testerinopapa/gentle-control-room/commit/4387acf65aef270c351513f61c3852ef87d245fd), following the failed initial implementation run. A minimal fallback continuation reached the live conversation without a checkpoint. Native host installation, checkpoint production/consumption and report publication on the owner's machine cannot be verified remotely; a qualifying completed local analysis and subsequent prompt are required.
+**Deployment:** Pull, reinstall the native host with `install-host.ps1` because its Codex prompt changed, reload the extension and restart Edge as appropriate. [Latest automated checks passed](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49070025190) for [4387acf](https://github.com/Testerinopapa/gentle-control-room/commit/4387acf65aef270c351513f61c3852ef87d245fd), following the failed initial implementation run. A minimal fallback continuation reached the live conversation without a checkpoint. The owner subsequently supplied successful native host installation output (build, self-check and registration). This does not verify the installed binary's exact source revision or checkpoint generation. Post-install continuation messages still lacked the checkpoint. See AR-BUG-01 for investigation.
+
+## AR-BUG-01 — Project checkpoint missing from live Auto Run prompts
+
+**State:** OPEN — reproduced symptom; root cause not established.  
+**Priority:** Current primary defect.  
+**Expected:** Once a qualifying full-history Codex analysis produces and retains a valid project checkpoint, subsequent normal Auto Run messages for that exact conversation include it, preserving the original goal, current constraints and unfinished work.  
+**Observed:** Live normal continuation messages contain only the minimal instructions, without the historical project checkpoint. The fallback itself is intentional; its repeated appearance is a symptom, not proof of which upstream stage failed. The underlying owner concern is loss of whole-project context and drift toward recent replies.
+
+### Evidence ledger — 2026-12-13
+
+| Stage | Evidence | Status |
+| --- | --- | --- |
+| Implementation | [Checkpoint integration and follow-up](https://github.com/Testerinopapa/gentle-control-room/commit/4387acf65aef270c351513f61c3852ef87d245fd). Latest [CI run 49070025190](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49070025190) passed; the initial run failed. | Automated validation only |
+| Native installation | Owner supplied installer output: .NET build completed, native host self-check passed, Edge native messaging registration succeeded. | Installation observed; exact installed source revision not independently established |
+| Continuation delivery | Distinct live normal requests reached this conversation before and after the reported installation; the post-install requests both showed continuation step 1 and lacked the historical checkpoint. | Missing checkpoint observed; successive progression and automatic stop not established by these messages |
+| Analysis eligibility / start | In `pollAutoAnalysis()`, automatic reporting requires fresh explicit commit references not already in the seen set; absent fresh references it returns without running a new analysis. Existing consent, capture and retry gates also apply. | Source verified; actual local eligibility and job state unknown |
+| History input / model output | `runFullHistoryAnalysis()` uses complete history and source-backed eligibility. Native instruction requests a checkpoint in history batch/synthesis output. | Source verified; actual history capture and returned checkpoint unknown |
+| Validation / reduction | `formatActionableReport()` drops invalid optional checkpoints; `normalizeProjectCheckpoint()` enforces field and serialized size limits. Final publication requires checkpoint presence in every batch and a valid final checkpoint with a nonempty goal. | Source verified; actual rejection or missing batch unknown |
+| Local persistence | `storeAnalyzedReport()` indexes the checkpoint by exact conversation key, with capture time, separately from the exported dashboard report. | Source verified; local stored entry unknown |
+| Retrieval / prompt generation | `projectLoopContext()` reads the exact-chat entry; `projectLoopPrompt()` includes a valid checkpoint for normal continuation, otherwise falls back. | Source verified; actual lookup result unknown |
+
+No evidence currently establishes that Codex was running, finished, omitted a field, failed validation, or saved a checkpoint. A successful installation or passing fixture tests cannot establish these facts. The earlier suggestion that the system was simply waiting for Codex was an unverified inference, not a diagnosis.
+
+### Investigation procedure
+
+1. Inspect existing eligibility, history capture, model output validation, batch reduction, storage and lookup paths. Record source-confirmed conditions separately from local runtime facts.
+2. Determine what existing status or local state can distinguish the first failing stage, using the least intrusive evidence available. If the automatic-analysis fresh-commit gate or any other condition is implicated, establish that it actually applied to the affected run before claiming it caused the symptom.
+3. If source inspection cannot establish the runtime cause, obtain one targeted observation covering the relevant boundary; use a narrowly scoped diagnostic only if existing evidence cannot distinguish the stages. Do not export raw conversation, secrets, prompts or source patches for diagnosis.
+4. Make a minimal correction only after establishing the failure condition. Preserve consent, receipt tracking, stopping, independent reporting and the minimal fallback. Do not introduce a new orchestration engine or make continuation wait for Codex.
+5. Validate the correction with relevant automated regression coverage and an actual completed analysis followed by a normal live continuation containing a valid, relevant checkpoint. Verify that the checkpoint reflects the original task and later corrections, not merely the latest reply. Verify automatic stopping and independent reporting separately.
+
+### Investigation log
+
+| Date | Action | Outcome / next evidence |
+| --- | --- | --- |
+| 2026-12-13 | Installed host; observed live requests. | Installation output successful; checkpoint absent. No root cause established. |
+| 2026-12-13 | Reviewed automatic analysis scheduler. | Fresh-commit eligibility is a real source condition, not proof of the live cause. |
+| 2026-12-13 | Owner requested evidence-led tracking. | Created this defect and stage ledger. Next: locate the first unverified runtime boundary using existing code and evidence. Documentation only; no speculative fix. |
+
+**Closure rule:** Do not close AR-BUG-01 on a successful build, a documentation commit, a new fallback prompt, or a proposed explanation. Record the established cause, correction, actual test results and live checkpoint evidence. If inaccessible runtime evidence is indispensable, state precisely what observation is missing instead of repeating installation or generic tests.
 
 ## Change log
 
@@ -164,6 +206,6 @@ Auto Run uses only the available historical checkpoint, marked untrusted and sub
 
 ## Update this tracker after each meaningful change
 
-Record the task ID, actual change, commit link, automated result, live result (or **not verified**), any blocker, and next necessary action. Update the current baseline only when the new version is verified at the appropriate level. Do not label the entire project complete after a single milestone.
+Record the task ID, actual change, commit link, automated result, live result (or **not verified**), any blocker, and next necessary action. For AR-BUG-01, append each meaningful investigation finding to its evidence ledger or investigation log, distinguishing confirmed source conditions, observed runtime facts and hypotheses. Do not convert an unknown into a confirmed cause without evidence. Update the current baseline only when the new version is verified at the appropriate level. Do not label the entire project complete after a single milestone.
 
 Keep this file factual and concise. It records engineering context, not a grant of authorization to perform new work.
