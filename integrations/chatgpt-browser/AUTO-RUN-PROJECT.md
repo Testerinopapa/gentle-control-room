@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** First live Beads write/readback and continuation verified; AR-BUG-01 independent Codex reporting remains open  
+**Status:** Live ordinary continuation and Beads restart/update verified; terminal stop and independent report require live observation  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -69,22 +69,22 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-03 | Trace original prompt and submission lifecycle | Done | Identify every dependency on the request ID, response status, prior reply, and analysis data. No behavior change. |
 | AR-04 | Shorten generated message with the existing engine | Done | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
 | AR-05 | Evaluate literal `proceed` compatibility | Done — retain compact prompt | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
-| AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
+| AR-06 | Verify independent continuation and stopping | Ordinary continuation verified; terminal observation pending | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
-| AR-08 | Remove copied context from prompt | Delivered live; successive continuation pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
+| AR-08 | Remove copied context from prompt | Delivered live; successive continuation verified | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
 | AR-09 | Reuse Pi's structured context checkpoint | Open defect AR-BUG-01; automated checks passed | Existing history analysis produces a bounded local checkpoint covering goals, constraints, progress and next steps; no new analysis job or continuation gate. |
 
 | AR-BUG-01 | Locate and resolve missing project checkpoint | Open — latest run rate-limited | Trace the live checkpoint from analysis eligibility through generation, validation, persistence, retrieval and submission; identify the first failing stage with evidence before fixing it. |
 
 | AR-10 | Reduce redundant Codex analysis | Automated checks passed; live savings unmeasured | Avoid repeat model calls for identical validated evidence without weakening report coverage or independent repository review. |
 
-| AR-11 | Integrate Beads persistent project memory | CI passed; live write/readback verified | Store a bounded project checkpoint after each eligible completed Auto Run turn without a Codex request, and recall it on the next turn. |
+| AR-11 | Integrate Beads persistent project memory | CI passed; live restart and updated readback verified | Store a bounded project checkpoint after each eligible completed Auto Run turn without a Codex request, and recall it on the next turn. |
 
 | AR-BUG-02 | First memory-enabled reply stalls before completion recognition | Resolved in observed live progression; original DOM unavailable | Establish why the live reader does not recognize the final status/control; retain exact-request ownership and generation protection. |
 
 ### Next action
 
-AR-06/AR-11: confirm the next ordinary continuation after the successful delayed dependency check, then verify stopping and independent reporting. AR-BUG-02: CI and live progression passed; original DOM was unavailable, so exact original rendering mismatch remains unconfirmed. No further reader or memory changes justified by current evidence. AR-10: automated checks passed for both cache changes; actual usage savings remain unmeasured. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
+AR-06/AR-11: ordinary continuation and restart/update readback verified. Return Human testing needed for the remaining genuine live checks: confirm Auto Run pauses without another submission, then inspect the exact-chat coding report or analyze once Codex access is restored. Do not send endless continuation checks or create code changes solely to generate commit evidence. AR-BUG-02: CI and live progression passed; original DOM was unavailable, so exact original rendering mismatch remains unconfirmed. No further reader or memory changes justified by current evidence. AR-10: automated checks passed for both cache changes; actual usage savings remain unmeasured. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -227,6 +227,12 @@ The optional bridge accepts only read/write for a hashed exact-conversation key 
 **Source-confirmed parser weakness:** The Auto Run reader previously used `innerText ?? textContent` on markdown containers, unlike the existing `live-archiver-reader.js` extraction. A textContent fallback concatenates separate paragraph nodes, and markdown-embedded UI labels can occupy the final line. Both prevent an otherwise valid final status from matching. The existing Live Archiver approach explicitly separates block nodes and excludes UI. Reused that approach for the selected assistant body only, without changing transcript selection, request ownership, status grammar, completion controls, generation/approval checks, or the state machine. Added a rendered-DOM regression for separate progress, commit link, Memory and Next paragraphs with trailing UI; also verifies actual trailing prose, mismatched ownership and generation cannot authorize submission. The previous parser cannot recognize this fixture. This is a concrete source weakness, not yet proof that the owner's rendered reply had this exact layout.
 
 **Verification:** [CI run 49155856780](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49155856780) completed successfully for [521fbfd](https://github.com/Testerinopapa/gentle-control-room/commit/521fbfd0902631586aa684b2fc03d71388d447cc). Live request `83a1bdd4-63da-409a-a0e1-9fbc4b117963` requested Memory and received a bounded checkpoint with a Wait status. Distinct request `f513ef6b-2c88-4b41-9ac3-f89d2c49fcea` arrived as continuation step 2, with the requested dependency and an exact readback of that checkpoint captured at 2026-12-13T19:52:50.657Z. This verifies recognition, dependency continuation and the memory write/readback path for this turn, without needing a separate Codex analysis. Original affected DOM unavailable; this is live resolution of the symptom, not proof of the original rendering mechanism. No independent reporting success or terminal stop is established. Next verify ordinary continuation and stopping; keep AR-BUG-01 separate.
+
+### Subsequent live verification (AR-06 / AR-11)
+
+After a manual interruption, distinct request `497a8713-daa0-47cf-93a3-9ca338b61382` arrived at step 1 with the previously stored checkpoint from 19:52:50.657Z. Its response updated the checkpoint and ended in Next, not Wait. Request `9d3fa484-f8b1-4cbf-a4b1-a2db4ccb1adf` arrived at step 2 without a dependency instruction and with an exact readback of the updated checkpoint captured at 20:03:05.631Z. This demonstrates persistence across Auto Run sessions and ordinary continuation with a new checkpoint, in addition to the earlier dependency-wait test. It does not demonstrate a full browser restart or independent report publication. [Latest CI run 49156325778](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49156325778) succeeded for the existing main commit. Existing automated stop and ownership tests passed; terminal live observation remains outstanding.
+
+The remaining live observations cannot be made from the GitHub connection. The next reply will use Human testing needed rather than generate more artificial progress. Owner should confirm the extension pauses without submitting another message and check whether the independent coding report has refreshed. If it has not and Codex access is restored, run Analyze coding activity once and provide the resulting status. No reinstall or new runtime change is justified by the current evidence.
 
 ## Change log
 
