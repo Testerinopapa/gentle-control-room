@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** Minimal continuation prompt implemented; CI and live verification pending  
+**Status:** Minimal prompt delivered live and automated checks passed; successive continuation and stopping remain to verify  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -71,11 +71,11 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-05 | Evaluate literal `proceed` compatibility | Done — retain compact prompt | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
-| AR-08 | Remove copied context from prompt | Implemented; verification pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
+| AR-08 | Remove copied context from prompt | Delivered live; successive continuation pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
 
 ### Next action
 
-Verify the new minimal prompt in automated checks and successive live turns. Keep the execution engine unchanged.
+The minimal prompt passed automated checks and reached ChatGPT. Verify the next successive continuation, then stop when no independent work remains. Keep the execution engine unchanged.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -133,7 +133,7 @@ Reviewed the actual compact-prompt source at [bfe6247](https://github.com/Tester
 
 Replaced only `projectLoopPrompt()` output with a 893-character normal message (36-character UUID, first continuation step). The prompt no longer serializes prior replies, user excerpts, saved analysis, or suggested-objective JSON. Retains UUID, scope, action/verification instructions, progress and commit evidence, exact terminal status lines and the literal clarification discriminator. Dependency waits and repeated-action redirection still carry their short targeted instruction. Local evidence collection, optional report retrieval and independent reporting are unchanged. Existing report and persistence tests now verify those capabilities independently of outgoing prompt contents; tests for the execution engine are retained. Added a regression for bounded normal prompt size and absence of copied context. Older AR-04 evidence applies to the prior prompt, not this revision. The tradeoff is that automatic messages now rely on the active conversation's context instead of re-injecting saved analysis/excerpts.
 
-**Verification:** Source diff restricted to the prompt function, associated tests and tracker. Automated and live results pending.
+**Verification:** Source diff restricted to the prompt function, associated tests and tracker. [Automated checks passed](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49069172913). The first minimal continuation request reached the live ChatGPT conversation with its UUID and status contract intact and no copied evidence. Successive continuation, terminal stop and independent report publication are not yet verified for this revision.
 
 ## Change log
 
