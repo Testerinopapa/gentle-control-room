@@ -153,14 +153,14 @@ test("manual Analyze routes complete history through all batches and publishes o
  const messages=[{role:"user",key:"u",text:"First requirement "+"z".repeat(42000)},{role:"assistant",key:"a",text:"Saved https://github.com/owner/repo/commit/"+sha},{role:"user",key:"u2",text:"Latest requirement"},{role:"assistant",key:"a2",text:"Latest response"}];
  const history={ok:true,truncated:false,messages,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:messages.length}};
  const submissions=[],saved=[],calls=[];
- let capable=true,changed=false;
+ let capable=true,changed=false,advanceOnAnalysis=false;
  const passive={ok:true,messages:[{role:"assistant",key:"a",text:"Saved "+sha,github:{commits:[{repository:"owner/repo",sha}]}}]};
  const ctx=vm.createContext({URL,TextEncoder,Date,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,
  eligible:u=>u===url,chrome:{storage:{session:{get:async k=>({[k]:{token:"fixture-token"}})}},tabs:{get:async()=>({id:9,url})},scripting:{executeScript:async arg=>{calls.push(arg);return arg.files?[]:[{result:history}];}}},
  fetchExplicitCommit:async(repository,sha)=>({status:"retrieved",repository,sha,files:[{path:"src/a.js",patch:"@@ -0,0 +1 @@\n+change"}]}),
  fetchCommitVerification:async()=>null,storeAnalyzedReport:async(raw,silent)=>{saved.push({...JSON.parse(raw),fixtureSilent:silent});return {ok:true,delivery:"accepted"};},
  passive:()=>changed?{...passive,messages:[{...passive.messages[0],text:"Changed reply"}]}:passive,
- send:async m=>{if(m.type==="codex_capabilities")return {ok:true,codexAnalyze:true,protocolVersion:1,actionableReportVersion:1,historyAnalysisVersion:capable?1:0};const p=JSON.parse(m.evidence);submissions.push(p);return {ok:true,output:JSON.stringify({version:1,summary:"Reviewed",limitations:[],tasks:[],findings:[],actions:[]})};}});
+ send:async m=>{if(m.type==="codex_capabilities")return {ok:true,codexAnalyze:true,protocolVersion:1,actionableReportVersion:1,historyAnalysisVersion:capable?1:0};const p=JSON.parse(m.evidence);submissions.push(p);if(advanceOnAnalysis)changed=true;return {ok:true,output:JSON.stringify({version:1,summary:"Reviewed",limitations:[],tasks:[],findings:[],actions:[]})};}});
  vm.runInContext(ev+"\n"+rp+"\n"+source,ctx);
  vm.runInContext("requestNativeCodex=async m=>send(m);autoAnalysisKey=async()=> 'fixture-key';probeAutoTab=async()=>passive();autoFingerprint=async s=>JSON.stringify(s.messages);",ctx);
  const run=vm.runInContext("runFullHistoryAnalysis",ctx);
@@ -183,6 +183,16 @@ test("manual Analyze routes complete history through all batches and publishes o
  assert.equal(saved.length,2);
  await assert.rejects(auto(9,url,true,"fixture-token",passive,true,async()=>false),/permission changed|conversation changed/i);
  assert.equal(saved.length,2);
+ // A later reply must not discard a valid captured snapshot.
+ changed=false;advanceOnAnalysis=true;
+ const advanced=await auto(9,url,true,"fixture-token",passive,true);
+ assert.equal(advanced.historyCoverage.messages,4);
+ assert.equal(saved.length,3);
+ assert.match(saved[2].limitations[1],/snapshot captured at.*subsequent replies are not included/i);
+ // Revoked permission still prevents publication after capture.
+ changed=false;
+ await assert.rejects(auto(9,url,true,"fixture-token",passive,true,async()=>!changed),/permission changed|conversation changed/i);
+ assert.equal(saved.length,3);
 });
 
 test("full history refuses all Codex evidence when no assistant-linked source patch is retrievable",async()=>{

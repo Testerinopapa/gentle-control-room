@@ -334,6 +334,8 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
     const history=result?.[0]?.result;
     if(!history?.ok)throw Error("Full history retrieval failed: "+(history?.reason||"unavailable")+". No sampled report saved.");
     await checkStableReply();
+    // The validated history is a snapshot; later replies may arrive during review.
+    const capturedAt=new Date().toISOString();
     const plan=GcrCodexEvidence.planHistoryBatches(history);
     if(!plan.batches.some(b=>b.records.some(r=>r.kind==="commit-reference"&&r.role==="assistant")))
       throw Error("No explicit assistant commit links in the complete conversation. Nothing sent for analysis.");
@@ -349,11 +351,13 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
       try{verification.push(await fetchCommitVerification(repository,sha));}catch{}
     }
     const finalReport=attachGitHubVerification(report,verification.filter(Boolean));
+    finalReport.limitations=[finalReport.limitations[0],"Conversation snapshot captured at "+capturedAt+"; subsequent replies are not included.",...finalReport.limitations.slice(1)].slice(0,12);
     const raw=buildCodeAnalyzerReport(finalReport);
     const repositories=[...new Set(review.analyzed.map(k=>k.split("@")[0]))].filter(r=>REPOSITORY.test(r));
     const key=await autoAnalysisKey(url);
+    // Auto Run may continue after capture. Preserve the completed snapshot
+    // while keeping exact-conversation consent and serialized publication.
     await requireConsent();
-    await checkStableReply();
     const saved=await storeAnalyzedReport(raw,silent,allowed,key&&repositories.length?{key,repositories}:null);
     if(!saved.ok)throw Error(saved.error||"Could not save full-history report.");
     return {...saved,raw,analyzed:review.analyzed,observed:[...new Set(plan.batches.flatMap(b=>b.commitKeys))],
