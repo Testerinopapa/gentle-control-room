@@ -239,14 +239,22 @@ async function consolidateHistoryReports(review,job,requireConsent){
 }
 
 
-async function runFullHistoryAnalysis(tabId,url){
+async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
   if(analysisRunning)throw Error("Another analysis is already running.");
-  const job={tabId,automatic:false,cancelled:false,cancel:null,status:"Retrieving complete conversation history…"};
+  const job={tabId,automatic,cancelled:false,cancel:null,status:"Retrieving complete conversation history…"};
   analysisRunning=job;
-  const allowed=async()=>!job.cancelled&&await approvedTab(tabId,url,null);
+  const allowed=async()=>!job.cancelled&&await approvedTab(tabId,url,token)&&await extraPermission();
   const requireConsent=async()=>{if(!await allowed())throw Error("Conversation changed during full-history analysis. Nothing further sent.");};
-  try{
+  const checkStableReply=async()=>{
     await requireConsent();
+    if(!automatic)return;
+    const live=await probeAutoTab(tabId);
+    if(!snapshot?.ok||!live?.ok||await autoFingerprint(live,passiveCommitKeys(live))!==await autoFingerprint(snapshot,passiveCommitKeys(snapshot)))
+      throw Error("Conversation changed during automatic full-history analysis; previous report preserved.");
+    await requireConsent();
+  };
+  try{
+    await checkStableReply();
     const caps=await requestNativeCodex({type:"codex_capabilities",version:1},job);
     const mismatch=codexCapabilityProblem(caps);
     if(mismatch)throw Error(mismatch);
@@ -258,6 +266,7 @@ async function runFullHistoryAnalysis(tabId,url){
     await requireConsent();
     const history=result?.[0]?.result;
     if(!history?.ok)throw Error("Full history retrieval failed: "+(history?.reason||"unavailable")+". No sampled report saved.");
+    await checkStableReply();
     const plan=GcrCodexEvidence.planHistoryBatches(history);
     if(!plan.batches.some(b=>b.records.some(r=>r.kind==="commit-reference"&&r.role==="assistant")))
       throw Error("No explicit assistant commit links in the complete conversation. Nothing sent for analysis.");
@@ -276,7 +285,8 @@ async function runFullHistoryAnalysis(tabId,url){
     const repositories=[...new Set(review.analyzed.map(k=>k.split("@")[0]))].filter(r=>REPOSITORY.test(r));
     const key=await autoAnalysisKey(url);
     await requireConsent();
-    const saved=await storeAnalyzedReport(raw,false,allowed,key&&repositories.length?{key,repositories}:null);
+    await checkStableReply();
+    const saved=await storeAnalyzedReport(raw,silent,allowed,key&&repositories.length?{key,repositories}:null);
     if(!saved.ok)throw Error(saved.error||"Could not save full-history report.");
     return {...saved,raw,analyzed:review.analyzed,observed:[...new Set(plan.batches.flatMap(b=>b.commitKeys))],
       counts:review.coverage.messages+" messages · "+review.coverage.completedBatches+" history batches",
@@ -285,6 +295,9 @@ async function runFullHistoryAnalysis(tabId,url){
 }
 
 async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
+  // Both scheduler and Auto Run call this entry point. Never publish a
+  // bounded passive snapshot in place of a complete conversation review.
+  if(automatic)return runFullHistoryAnalysis(tabId,url,true,token,snapshot,silent,extraPermission);
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null};
   analysisRunning=job;
