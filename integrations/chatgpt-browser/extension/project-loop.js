@@ -238,15 +238,31 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const finalStatusReady=Boolean(natural&&last?.role==="assistant"&&user&&editors.length===1&&!generating&&!approval&&!interrupted&&answer.length<=24000);
   const context=answer.replace(/(?:^|\n)GCR_LOOP [a-f0-9-]{36} (?:CONTINUE|DONE|HUMAN_TEST|BLOCKED)\s*$/,"").trim().slice(-1800);
   const replyReason=!root?"multiple-transcripts":!last?"no-visible-messages":last.role!=="assistant"?"last-message-is-user":!answer?"empty-assistant-body":null;
-  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,finalStatusReady,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,latestUserText:userText.slice(0,4000),userTextTruncated:userText.length>4000,replyText:answer.slice(0,24000),replyTruncated:answer.length>24000,userBoundary,userMessageId,priorAssistantBoundary,latestAssistantBoundary,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
+  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,finalStatusReady,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,latestUserText:userText.slice(0,4000),userTextTruncated:userText.length>4000,replyText:answer.slice(0,24000),replyTruncated:answer.length>24000,userBoundary,userMessageId,priorAssistantBoundary,latestAssistantBoundary,assistantMessageId:messageId(last?.role==="assistant"?last:null),nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
  }
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
+ const verifyFinished=async observed=>{
+  if(observed.generating||observed.approval||observed.interrupted||observed.draft||!observed.hasReply||observed.editors.length!==1||observed.replyTruncated||observed.userTextTruncated)return false;
+  const reader=globalThis.GcrStructuredConversationReader;
+  if(!reader?.readLatest)return false;
+  const result=await reader.readLatest(url);
+  if(!result?.ok)return false;
+  const normalize=text=>String(text||"").replace(/\[([^\]\n]+)\]\(https?:\/\/[^)\n]+\)/g,"$1").replace(/[*_\x60]/g,"").replace(/^\s*#{1,6}\s+/gm,"").replace(/\s+/g," ").trim();
+  if(observed.userMessageId&&result.user?.key!=="user:"+observed.userMessageId)return false;
+  if(observed.assistantMessageId&&result.assistant?.key!=="assistant:"+observed.assistantMessageId)return false;
+  if(normalize(result.user?.text)!==normalize(observed.latestUserText)||normalize(result.assistant?.text)!==normalize(observed.replyText))return false;
+  const fresh=snapshot();
+  return same()&&fresh.signature===observed.signature&&!fresh.generating&&!fresh.approval&&!fresh.interrupted&&!fresh.draft&&fresh.editors.length===1;
+ };
  if(mode==="observe")return publicState(state);
- if(!["send","sendExisting"].includes(mode)||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||(mode==="send"&&state.draft)||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent.",notClicked:true};
+ if(mode==="verify")return {signature:state.signature,structuredReady:await verifyFinished(state)};
+ const verified=mode==="sendVerified"&&await verifyFinished(state);
+ if(mode==="sendVerified"&&!verified)return {error:"Latest finished reply could not be independently confirmed. Nothing sent.",notClicked:true};
+ if(!["send","sendExisting","sendVerified"].includes(mode)||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||(mode!=="sendExisting"&&state.draft)||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent.",notClicked:true};
  const clarification=typeof prompt==="string"&&prompt.includes("Do not perform any new work in this clarification.");
  const simple=prompt==="proceed";
- if(simple&&!state.replyComplete&&!state.finalStatusReady)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
+ if(simple&&!state.replyComplete&&!state.finalStatusReady&&!verified)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
  if(clarification&&!state.replyComplete&&!state.status)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
  const editor=state.editors[0];
  // The generated request is inserted once. Rich-text editors may represent
@@ -283,7 +299,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   await new Promise(r=>setTimeout(r,i===0?1000:300));
   if(!same())return {error:"Conversation changed; check the draft."};
   const fresh=snapshot();
-  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted||(clarification&&!fresh.replyComplete&&!fresh.status)||(simple&&!fresh.replyComplete&&!fresh.finalStatusReady))return {error:"Conversation changed; check the draft."};
+  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted||(clarification&&!fresh.replyComplete&&!fresh.status)||(simple&&!fresh.replyComplete&&!fresh.finalStatusReady&&!verified))return {error:"Conversation changed; check the draft."};
   if(fresh.editors.length!==1){reason="Composer not uniquely available after insertion.";continue;}
   const el=fresh.editors[0];
   if(!matches(el)){reason="Inserted prompt could not be verified.";continue;}
@@ -306,7 +322,7 @@ async function projectLoopObserve(s,mode="observe",token=s.token,prompt="",expec
 async function projectLoopSubmit(s,token,prompt,signature,existing=false){
  const latest=await projectLoopRead();
  if(latest?.id!==s.id||latest.phase!=="submitting"||latest.token!==token)return;
- const sent=await projectLoopObserve(latest,existing?"sendExisting":"send",token,prompt,signature);
+ const sent=await projectLoopObserve(latest,existing?"sendExisting":latest.structuredSend?"sendVerified":"send",token,prompt,signature);
  if(!sent.clicked){
   await projectLoopPatch(s.id,{phase:"paused",retryableDraft:sent.notClicked===true,message:(s.mode==="simple"?"Human needed before continuing. ":"")+String(sent.error||"Unconfirmed submission. Check the conversation.").slice(0,300)});
   return;
@@ -344,15 +360,28 @@ async function projectLoopSimpleTick(s,snap){
   return;
  }
  if(snap.draft)return pause("There is an unsent draft.");
- if(!snap.replyComplete&&!snap.finalStatusReady){
+ let structuredReady=false;
+ if(!snap.replyComplete&&!snap.finalStatusReady&&snap.userBoundary&&snap.latestAssistantBoundary){
+  const cached=s.completionProbe;
+  if(cached?.signature===snap.signature&&Date.now()-cached.at<15000)structuredReady=cached.ready;
+  else{
+   try{
+    await chrome.scripting.executeScript({target:{tabId:s.tabId},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
+    const proof=await projectLoopObserve(s,"verify");
+    structuredReady=proof.signature===snap.signature&&proof.structuredReady===true;
+   }catch{}
+   await projectLoopPatch(s.id,{completionProbe:{signature:snap.signature,at:Date.now(),ready:structuredReady}});
+  }
+ }
+ if(!snap.replyComplete&&!snap.finalStatusReady&&!structuredReady){
   const message="Waiting for a finished reply: completion controls or explicit final status not detected.";
   if(s.unconfirmed?.signature===snap.signature&&Date.now()-s.unconfirmed.at>=60000)return pause("Could not confirm that the latest reply is finished. Nothing was sent.");
   if(s.unconfirmed?.signature!==snap.signature||s.stable||s.message!==message)await projectLoopPatch(s.id,{stable:null,unconfirmed:{signature:snap.signature,at:Date.now()},message});
   return;
  }
- const completionMode=snap.replyComplete?"controls":"final-status";
- if(!s.stable||s.stable.signature!==snap.signature||s.stable.completionMode!==completionMode)return projectLoopPatch(s.id,{unconfirmed:null,stable:{signature:snap.signature,at:Date.now(),completionMode},message:completionMode==="controls"?"Reading the latest reply…":"Final status detected · confirming the reply is settled…"});
- if(Date.now()-s.stable.at<(completionMode==="controls"?4000:15000))return;
+ const completionMode=snap.replyComplete?"controls":snap.finalStatusReady?"final-status":"structured";
+ if(!s.stable||s.stable.signature!==snap.signature||s.stable.completionMode!==completionMode)return projectLoopPatch(s.id,{unconfirmed:null,stable:{signature:snap.signature,at:Date.now(),completionMode},message:completionMode==="controls"?"Reading the latest reply…":completionMode==="structured"?"Finished reply verified · confirming it is settled…":"Final status detected · confirming the reply is settled…"});
+ if(Date.now()-s.stable.at<(completionMode==="final-status"?15000:4000))return;
  const decision=projectLoopDecision(snap);
  if(decision==="done")return projectLoopPatch(s.id,{phase:"done",message:"Project reported complete."});
  if(decision!=="proceed")return pause("ChatGPT needs input, is blocked, or has not proposed a clear next action. See its latest reply.");
@@ -361,7 +390,7 @@ async function projectLoopSimpleTick(s,snap){
  if(s.lastProceedReply===replyKey)return pause("ChatGPT repeated the same recommendation without a new result.");
  if(typeof chatFixBusy!=="undefined"&&chatFixBusy)return;
  const token=crypto.randomUUID(),prompt="proceed";
- const intent=await projectLoopPatch(s.id,{phase:"submitting",token,seenUser:false,beforeUserBoundary:snap.userBoundary,beforeAssistantBoundary:snap.latestAssistantBoundary,receiptBoundary:null,receiptMessageId:null,lastProceedReply:replyKey,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+1,message:"Proceed"});
+ const intent=await projectLoopPatch(s.id,{phase:"submitting",token,structuredSend:completionMode==="structured",seenUser:false,beforeUserBoundary:snap.userBoundary,beforeAssistantBoundary:snap.latestAssistantBoundary,receiptBoundary:null,receiptMessageId:null,lastProceedReply:replyKey,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+1,message:"Proceed"});
  if(intent?.id===s.id&&intent.phase==="submitting"&&intent.token===token)await projectLoopSubmit(intent,token,prompt,snap.signature);
 }
 // Process new evidence before sending another prompt in the pinned chat.
