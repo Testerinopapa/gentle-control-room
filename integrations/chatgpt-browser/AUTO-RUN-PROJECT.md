@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** OPEN DEFECT AR-BUG-01 — project checkpoint missing from live continuation prompts; failure stage not established  
+**Status:** OPEN DEFECT AR-BUG-01 — manual history analysis reached batch 3, then reported Codex usage/rate limit; full checkpoint publication unverified  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -78,7 +78,7 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 
 ### Next action
 
-Investigate AR-BUG-01 using the evidence ledger below. The owner has already successfully run the native host installer; do not ask for another installation or repeated generic Auto Run tests without new evidence. Preserve the working execution engine.
+AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation or code changes are justified by the latest usage/rate-limit message. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -150,7 +150,7 @@ Auto Run uses only the available historical checkpoint, marked untrusted and sub
 
 ## AR-BUG-01 — Project checkpoint missing from live Auto Run prompts
 
-**State:** OPEN — reproduced symptom; root cause not established.  
+**State:** OPEN — a concrete blocker in the latest manual analysis is established (reported Codex usage/rate limit); earlier missing-checkpoint cause and successful end-to-end publication remain unverified.  
 **Priority:** Current primary defect.  
 **Expected:** Once a qualifying full-history Codex analysis produces and retains a valid project checkpoint, subsequent normal Auto Run messages for that exact conversation include it, preserving the original goal, current constraints and unfinished work.  
 **Observed:** Live normal continuation messages contain only the minimal instructions, without the historical project checkpoint. The fallback itself is intentional; its repeated appearance is a symptom, not proof of which upstream stage failed. The underlying owner concern is loss of whole-project context and drift toward recent replies.
@@ -163,12 +163,12 @@ Auto Run uses only the available historical checkpoint, marked untrusted and sub
 | Native installation | Owner supplied installer output: .NET build completed, native host self-check passed, Edge native messaging registration succeeded. | Installation observed; exact installed source revision not independently established |
 | Continuation delivery | Distinct live normal requests reached this conversation before and after the reported installation; the post-install requests both showed continuation step 1 and lacked the historical checkpoint. | Missing checkpoint observed; successive progression and automatic stop not established by these messages |
 | Analysis eligibility / start | In `pollAutoAnalysis()`, automatic reporting requires fresh explicit commit references not already in the seen set; absent fresh references it returns without running a new analysis. Existing consent, capture and retry gates also apply. | Source verified; actual local eligibility and job state unknown |
-| History input / model output | `runFullHistoryAnalysis()` uses complete history and source-backed eligibility. Native instruction requests a checkpoint in history batch/synthesis output. | Source verified; actual history capture and returned checkpoint unknown |
+| History input / model output | `runFullHistoryAnalysis()` uses complete history and source-backed eligibility. Owner reports reaching batch 3, followed by Codex usage/rate-limit error. | Manual job reached batch processing; full completion and returned checkpoint not established |
 | Validation / reduction | `formatActionableReport()` drops invalid optional checkpoints; `normalizeProjectCheckpoint()` enforces field and serialized size limits. Final publication requires checkpoint presence in every batch and a valid final checkpoint with a nonempty goal. | Source verified; actual rejection or missing batch unknown |
 | Local persistence | `storeAnalyzedReport()` indexes the checkpoint by exact conversation key, with capture time, separately from the exported dashboard report. | Source verified; local stored entry unknown |
 | Retrieval / prompt generation | `projectLoopContext()` reads the exact-chat entry; `projectLoopPrompt()` includes a valid checkpoint for normal continuation, otherwise falls back. | Source verified; actual lookup result unknown |
 
-No evidence currently establishes that Codex was running, finished, omitted a field, failed validation, or saved a checkpoint. A successful installation or passing fixture tests cannot establish these facts. The earlier suggestion that the system was simply waiting for Codex was an unverified inference, not a diagnosis.
+The owner now reports that manual analysis reached history batch 3 and then displayed: `Automatic analysis: scroll to the latest reply, or click Analyze coding activity to scan manually. Last manual analysis: Codex usage or rate limit reached. Retry when access is restored.` This establishes a reported interruption at the analysis stage, not a successful consolidated report or a checkpoint validation/storage failure. The scroll-position advisory concerns automatic analysis separately; it does not explain the reported manual Codex error. The native bridge classifies usage/rate-limit CLI errors; the precise limit and reset time are unknown. Source inspection confirms that full history review and consolidation must finish before publishing a new project checkpoint. Earlier missing-checkpoint events are not retrospectively diagnosed by this observation.
 
 ### Investigation procedure
 
@@ -185,6 +185,8 @@ No evidence currently establishes that Codex was running, finished, omitted a fi
 | 2026-12-13 | Installed host; observed live requests. | Installation output successful; checkpoint absent. No root cause established. |
 | 2026-12-13 | Reviewed automatic analysis scheduler. | Fresh-commit eligibility is a real source condition, not proof of the live cause. |
 | 2026-12-13 | Owner requested evidence-led tracking. | Created this defect and stage ledger. Next: locate the first unverified runtime boundary using existing code and evidence. Documentation only; no speculative fix. |
+
+| 2026-12-13 | Owner supplied batch-3 interruption and exact UI status. | Confirmed reported manual-analysis usage/rate-limit blocker; no proof of a checkpoint storage or retrieval defect. Existing session-only history cache retains eligible completed batches by exact digest, subject to storage, eviction, complete patch retrieval and unchanged inputs. Retry after access returns; do not clear cache or restart unnecessarily. No runtime changes. |
 
 **Closure rule:** Do not close AR-BUG-01 on a successful build, a documentation commit, a new fallback prompt, or a proposed explanation. Record the established cause, correction, actual test results and live checkpoint evidence. If inaccessible runtime evidence is indispensable, state precisely what observation is missing instead of repeating installation or generic tests.
 
