@@ -306,7 +306,32 @@ async function consolidateHistoryReports(review,job,requireConsent,checkpoint=nu
 }
 
 
-async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
+
+// A submitted Auto Run request proves its preceding reply was accepted as
+// complete by the continuation loop. Use the exact user request marker to
+// exclude the current in-flight turn, without scrolling or waiting for it.
+function completedLoopHistory(history,token){
+  if(!/^[a-f0-9-]{36}$/i.test(token||"")||history?.ok!==true||history.truncated!==false||
+    history.coverage?.verifiedComplete!==true||history.coverage?.retrievedComplete!==true||
+    history.coverage?.historyMode!=="all-visible-text"||!Array.isArray(history.messages)||
+    history.coverage.visibleMessages!==history.messages.length)return null;
+  const matches=history.messages.flatMap((m,i)=>m.role==="user"&&String(m.text).split(/\r?\n/,1)[0]==="Request ID: "+token?[i]:[]);
+  if(matches.length!==1||matches[0]<2||history.messages[matches[0]-1]?.role!=="assistant")return null;
+  const messages=history.messages.slice(0,matches[0]);
+  return {...history,messages,coverage:{...history.coverage,visibleMessages:messages.length,selectedMessages:messages.length},loopBoundary:token};
+}
+async function captureLoopHistory(tabId,state,loop){
+  if(!loop||loop.tabId!==tabId||loop.url!==state.url||loop.phase!=="waiting"||!loop.seenUser||!loop.token)return null;
+  if(!await approvedTab(tabId,state.url,state.token))return null;
+  await chrome.scripting.executeScript({target:{tabId},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
+  const result=await chrome.scripting.executeScript({target:{tabId},func:async expected=>globalThis.GcrStructuredConversationReader?.readHistory(expected),args:[state.url]});
+  if(!await approvedTab(tabId,state.url,state.token))return null;
+  const current=await projectLoopRead();
+  if(current?.id!==loop.id||!["waiting","submitting","ready"].includes(current.phase))return null;
+  return completedLoopHistory(result?.[0]?.result,loop.token);
+}
+
+async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true,captured=null){
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null,status:"Retrieving complete conversation history…"};
   analysisRunning=job;
@@ -314,7 +339,7 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
   const requireConsent=async()=>{if(!await allowed())throw Error("Conversation changed during full-history analysis. Nothing further sent.");};
   const checkStableReply=async()=>{
     await requireConsent();
-    if(!automatic)return;
+    if(!automatic||captured)return;
     const live=await probeAutoTab(tabId);
     if(!snapshot?.ok||!live?.ok||await autoFingerprint(live,passiveCommitKeys(live))!==await autoFingerprint(snapshot,passiveCommitKeys(snapshot)))
       throw Error("Conversation changed during automatic full-history analysis; previous report preserved.");
@@ -328,14 +353,17 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
     if(caps.actionableReportVersion!==1||caps.historyAnalysisVersion!==1)
       throw Error("Reinstall the updated native host using install-host.ps1 to enable full-history analysis.");
     await requireConsent();
-    await chrome.scripting.executeScript({target:{tabId},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
-    const result=await chrome.scripting.executeScript({target:{tabId},func:async expected=>globalThis.GcrStructuredConversationReader?.readHistory(expected),args:[url]});
+    let history=captured;
+    if(!history){
+      await chrome.scripting.executeScript({target:{tabId},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
+      const result=await chrome.scripting.executeScript({target:{tabId},func:async expected=>globalThis.GcrStructuredConversationReader?.readHistory(expected),args:[url]});
+      history=result?.[0]?.result;
+    }
     await requireConsent();
-    const history=result?.[0]?.result;
     if(!history?.ok)throw Error("Full history retrieval failed: "+(history?.reason||"unavailable")+". No sampled report saved.");
     await checkStableReply();
     // The validated history is a snapshot; later replies may arrive during review.
-    const capturedAt=new Date().toISOString();
+    const capturedAt=typeof history.capturedAt==="string"&&Number.isFinite(Date.parse(history.capturedAt))?history.capturedAt:new Date().toISOString();
     const plan=GcrCodexEvidence.planHistoryBatches(history);
     if(!plan.batches.some(b=>b.records.some(r=>r.kind==="commit-reference"&&r.role==="assistant")))
       throw Error("No explicit assistant commit links in the complete conversation. Nothing sent for analysis.");
@@ -351,7 +379,7 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
       try{verification.push(await fetchCommitVerification(repository,sha));}catch{}
     }
     const finalReport=attachGitHubVerification(report,verification.filter(Boolean));
-    finalReport.limitations=[finalReport.limitations[0],"Conversation snapshot captured at "+capturedAt+"; subsequent replies are not included.",...finalReport.limitations.slice(1)].slice(0,12);
+    finalReport.limitations=[finalReport.limitations[0],"Conversation snapshot captured at "+capturedAt+(history.loopBoundary?"; reviewed through the completed reply before the next Auto Run request; subsequent replies are not included.":"; subsequent replies are not included."),...finalReport.limitations.slice(1)].slice(0,12);
     const raw=buildCodeAnalyzerReport(finalReport);
     const repositories=[...new Set(review.analyzed.map(k=>k.split("@")[0]))].filter(r=>REPOSITORY.test(r));
     const key=await autoAnalysisKey(url);
@@ -366,10 +394,10 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
   }finally{if(analysisRunning===job)analysisRunning=null;}
 }
 
-async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
-  // Both scheduler and Auto Run call this entry point. Never publish a
-  // bounded passive snapshot in place of a complete conversation review.
-  if(automatic)return runFullHistoryAnalysis(tabId,url,true,token,snapshot,silent,extraPermission);
+async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true,captured=null){
+  // The scheduler can reuse a verified completed prefix during Auto Run.
+  // Never publish a bounded passive snapshot as a complete history review.
+  if(automatic)return runFullHistoryAnalysis(tabId,url,true,token,snapshot,silent,extraPermission,captured);
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null};
   analysisRunning=job;
@@ -445,36 +473,45 @@ async function pollAutoAnalysis(){
       const tabId=Number(key.slice(AUTO_PREFIX.length)),token=state.token;
       if(!Number.isInteger(tabId)||!await approvedTab(tabId,state.url,token)){await disableAutoAnalysis(tabId);continue;}
       try{
-        const snapshot=await probeAutoTab(tabId);
+        const loop=typeof projectLoopRead==="function"?await projectLoopRead().catch(()=>null):null;
+        const looping=loop?.tabId===tabId&&loop.url===state.url&&loop.phase==="waiting"&&loop.seenUser&&loop.token;
+        let captured=null;
+        if(looping){
+          if(state.loopBoundary===loop.token||Date.now()<state.retryAt)continue;
+          captured=await captureLoopHistory(tabId,state,loop);
+          if(!captured)continue; // Marker may not yet exist in the server history.
+        }
+        const snapshot=captured||await probeAutoTab(tabId);
         if(!snapshot?.ok){
           const status=({generating:"Automatic analysis: ChatGPT is generating a reply.", "no-messages":"Automatic analysis: no rendered messages detected. Click Analyze coding activity to scan manually.", "no-assistant":"Automatic analysis: no completed assistant reply detected. Click Analyze coding activity to scan manually.", "scroll-position":"Automatic analysis: scroll to the latest reply, or click Analyze coding activity to scan manually."})[snapshot?.reason]||"Automatic analysis: reply not detected. Click Analyze coding activity to scan manually.";
           await autoPatchState(tabId,token,{candidate:null,since:0,status});continue;
         }
         const keys=passiveCommitKeys(snapshot),fresh=keys.filter(k=>!state.seen.includes(k));
         if(!fresh.length){
-          await autoPatchState(tabId,token,{candidate:null,since:0,attempts:0,retryAt:0,status:keys.length?"Up to date · waiting for new commits.":"Waiting for new commit links."});continue;
+          await autoPatchState(tabId,token,{candidate:null,since:0,attempts:0,retryAt:0,...(captured?{loopBoundary:captured.loopBoundary}:{}),status:keys.length?"Up to date · waiting for new commits.":"Waiting for new commit links."});continue;
         }
         const fingerprint=await autoFingerprint(snapshot,keys);
         const batch=await autoDigest(JSON.stringify(fresh.sort()));
-        if(state.candidate!==fingerprint){
+        if(!captured&&state.candidate!==fingerprint){
           await autoPatchState(tabId,token,{candidate:fingerprint,since:Date.now(),batch,attempts:state.batch===batch?state.attempts:0,retryAt:state.batch===batch?state.retryAt:0,status:"New commits detected · waiting for the reply to settle."});continue;
         }
-        if(Date.now()-state.since<AUTO_SETTLE||Date.now()<state.retryAt)continue;
-        if(state.attempts>=AUTO_MAX_ATTEMPTS){await autoPatchState(tabId,token,{status:"Automatic retries exhausted. Use Analyze to retry or wait for new commits."});continue;}
+        if(!captured&&Date.now()-state.since<AUTO_SETTLE||Date.now()<state.retryAt)continue;
+        const attempts=state.batch===batch?state.attempts:0;
+        if(attempts>=AUTO_MAX_ATTEMPTS){await autoPatchState(tabId,token,{...(captured?{loopBoundary:captured.loopBoundary}:{}),status:"Automatic retries exhausted. Use Analyze to retry or wait for new commits."});continue;}
         if(analysisRunning)break;
         if(!await approvedTab(tabId,state.url,token))continue;
         const retryAt=Date.now()+AUTO_RETRY;
-        await rememberAuto(state,{batch,attempts:state.attempts+1,retryAt});
-        if(!await autoPatchState(tabId,token,{attempts:state.attempts+1,retryAt,status:"Analyzing in the background…"}))continue;
-        const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot);
+        await rememberAuto(state,{batch,attempts:attempts+1,retryAt});
+        if(!await autoPatchState(tabId,token,{batch,attempts:attempts+1,retryAt,status:"Analyzing in the background…"}))continue;
+        const result=await runBackgroundAnalysis(tabId,state.url,true,token,snapshot,true,async()=>true,captured);
         // A successful partial report must not mark omitted or unavailable
         // patches as completed. Preserve the retry budget for the remaining
         // batch even if some of the original keys were successfully analyzed.
         const analyzed=new Set(result.analyzed);
         const remaining=fresh.filter(k=>!analyzed.has(k));
-        const pending=remaining.length?{batch:await autoDigest(JSON.stringify(remaining.sort())),attempts:state.attempts+1,retryAt}:{batch:null,attempts:0,retryAt:0};
+        const pending=remaining.length?{batch:await autoDigest(JSON.stringify(remaining.sort())),attempts:attempts+1,retryAt}:{batch:null,attempts:0,retryAt:0};
         const saved=await rememberAuto(state,{seen:result.analyzed,...pending});
-        await autoPatchState(tabId,token,{seen:saved.seen,candidate:null,...pending,status:remaining.length?"Partial report saved · some commits remain unreviewed.":result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
+        await autoPatchState(tabId,token,{seen:saved.seen,candidate:null,...pending,...(captured&&!remaining.length?{loopBoundary:captured.loopBoundary}:{}),status:remaining.length?"Partial report saved · some commits remain unreviewed.":result.delivery==="accepted"?"Report saved and synced.":"Report saved · syncs when dashboard is open."});
         break;
       }catch(e){
         await autoPatchState(tabId,token,{status:"Automatic analysis: "+String(e?.message||"Failed").slice(0,200)});

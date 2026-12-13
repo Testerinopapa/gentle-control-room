@@ -6,18 +6,20 @@ import vm from "node:vm";
 const source=readFileSync(new URL("../extension/auto-analyze.js",import.meta.url),"utf8");
 const url="https://chatgpt.com/c/approved",sha="a".repeat(40);
 function setup(){
- let now=0,currentUrl=url,runs=0,fail=false,ready=true,commit=sha,alarm=false,partial=false;
+ let now=0,currentUrl=url,runs=0,fail=false,ready=true,commit=sha,alarm=false,partial=false,loop=null,history=null;
+ const captures=[];let reads=0;
  const values=new Map(),local=new Map();
  const DateMock=class extends Date{static now(){return now;}};
  const storage=map=>({get:async k=>k===null?Object.fromEntries(map):{[k]:map.get(k)},set:async items=>{for(const [k,v] of Object.entries(items))map.set(k,v);},remove:async k=>map.delete(k)});
  const ctx=vm.createContext({Date:DateMock,crypto:{randomUUID,subtle:webcrypto.subtle},TextEncoder,Uint8Array,URL,setTimeout,clearTimeout,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,eligible:u=>u?.startsWith("https://chatgpt.com/"),
- chrome:{runtime:{},tabs:{get:async()=>({id:9,url:currentUrl}),query:async()=>[{id:9,url:currentUrl}]},storage:{session:storage(values),local:storage(local)},alarms:{get:async()=>alarm?{}:null,create:async()=>{alarm=true;},onAlarm:{addListener(){}}}},
+ projectLoopRead:async()=>loop,
+ chrome:{runtime:{},tabs:{get:async()=>({id:9,url:currentUrl}),query:async()=>[{id:9,url:currentUrl}]},scripting:{executeScript:async arg=>arg.files?[]:(reads++,[{result:history}])},storage:{session:storage(values),local:storage(local)},alarms:{get:async()=>alarm?{}:null,create:async()=>{alarm=true;},onAlarm:{addListener(){}}}},
  probe:()=>ready?{ok:true,messages:[{role:"user",key:"u",text:"Fix"},{role:"assistant",key:"a",text:"Done "+commit,github:{commits:[{repository:"owner/repo",sha:commit}]}}]}:{ok:false,waiting:true},
- perform:async()=>{runs++;if(fail)throw Error("Bridge offline");return {delivery:"accepted",analyzed:partial?[]:["owner/repo@"+commit],observed:["owner/repo@"+commit]};}
+ perform:async captured=>{runs++;captures.push(captured);if(fail)throw Error("Bridge offline");return {delivery:"accepted",analyzed:partial?[]:["owner/repo@"+commit],observed:["owner/repo@"+commit]};}
  });
  vm.runInContext(source,ctx);
- vm.runInContext("probeAutoTab=async()=>probe();runBackgroundAnalysis=async()=>perform();",ctx);
- return {poll:vm.runInContext("pollAutoAnalysis",ctx),disable:vm.runInContext("disableAutoAnalysis",ctx),values,local,runs:()=>runs,advance:ms=>now+=ms,ready:v=>ready=v,fail:v=>fail=v,navigate:v=>currentUrl=v,commit:v=>commit=v,partial:v=>partial=v};
+ vm.runInContext("probeAutoTab=async()=>probe();runBackgroundAnalysis=async(...args)=>perform(args[7]);",ctx);
+ return {poll:vm.runInContext("pollAutoAnalysis",ctx),disable:vm.runInContext("disableAutoAnalysis",ctx),values,local,runs:()=>runs,advance:ms=>now+=ms,ready:v=>ready=v,fail:v=>fail=v,navigate:v=>currentUrl=v,commit:v=>commit=v,partial:v=>partial=v,loop:v=>loop=v,history:v=>history=v,captures,reads:()=>reads};
 }
 test("runs by default, waits for stable reply, deduplicates across session reset and detects new commits",async()=>{
  const h=setup();
@@ -53,6 +55,34 @@ test("a previously unavailable patch can be analyzed on a bounded retry",async()
  h.advance(600000);await h.poll();h.advance(60000);await h.poll();assert.equal(h.runs(),2);
 });
 
+
+test("Auto Run analyzes a completed prefix during generation without waiting for a quiet minute",async()=>{
+ const h=setup(),token="00000000-0000-0000-0000-000000000001";
+ const messages=[{role:"user",key:"u",text:"Original goal"},{role:"assistant",key:"a",text:"Done",github:{commits:[{repository:"owner/repo",sha}]}},{role:"user",key:"u2",text:"Request ID: "+token+"\nContinue"},{role:"assistant",key:"a2",text:"Incomplete streaming reply"}];
+ const history={ok:true,truncated:false,messages,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:messages.length}};
+ h.ready(false);h.loop({id:"loop",tabId:9,url,phase:"waiting",seenUser:true,token});
+ h.history({...history,messages:messages.slice(0,2),coverage:{...history.coverage,visibleMessages:2}});
+ await h.poll();assert.equal(h.runs(),0);
+ h.history(history);await h.poll();assert.equal(h.runs(),1);
+ assert.equal(h.captures[0].messages.length,2);
+ assert.equal(h.captures[0].coverage.visibleMessages,2);
+ assert.equal(h.captures[0].messages.at(-1).text,"Done");
+ const reads=h.reads();h.advance(60000);await h.poll();assert.equal(h.runs(),1);assert.equal(h.reads(),reads);
+ const next="00000000-0000-0000-0000-000000000002",newSha="b".repeat(40);
+ h.commit(newSha);h.loop({id:"loop",tabId:9,url,phase:"waiting",seenUser:true,token:next});
+ const later=[...messages.slice(0,3),{role:"assistant",key:"a2",text:"Next completed reply",github:{commits:[{repository:"owner/repo",sha:newSha}]}},{role:"user",key:"u3",text:"Request ID: "+next+"\nContinue"}];
+ h.history({...history,messages:later,coverage:{...history.coverage,visibleMessages:later.length}});
+ await h.poll();assert.equal(h.runs(),2);assert.equal(h.captures[1].messages.length,4);
+ assert.equal(h.captures[1].messages.at(-1).text,"Next completed reply");
+});
+test("a mismatched or incomplete Auto Run history cannot be analyzed",async()=>{
+ const h=setup(),token="00000000-0000-0000-0000-000000000001";
+ h.ready(false);h.loop({id:"loop",tabId:9,url,phase:"waiting",seenUser:true,token});
+ const messages=[{role:"user",key:"u",text:"Original goal"},{role:"assistant",key:"a",text:"Done",github:{commits:[{repository:"owner/repo",sha}]}},{role:"user",key:"u2",text:"Request ID: different"}];
+ const history={ok:true,truncated:false,messages,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:3}};
+ h.history(history);await h.poll();assert.equal(h.runs(),0);
+ messages[2].text="Request ID: "+token;h.history({...history,truncated:true});await h.poll();assert.equal(h.runs(),0);
+});
 
 function historyReviewFixture(){
  const evidenceSource=readFileSync(new URL("../extension/codex-evidence.js",import.meta.url),"utf8");
