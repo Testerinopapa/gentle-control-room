@@ -152,8 +152,14 @@ test("latest completion probe reads only one newest page and requires a finished
  const h=setup([flat([u,a],true)]);
  const r=await h.readLatest();
  assert.equal(r.ok,true);assert.equal(r.user.key,"user:u");assert.equal(r.assistant.key,"assistant:a");
- assert.equal(h.calls.length,2);assert.match(h.calls[1].path,/num_turns=1$/);
+ assert.equal(h.calls.length,2);assert.match(h.calls[1].path,/num_turns=5$/);
  for(const rows of [[u,{...a,status:"in_progress"}],[u,{...a,end_turn:false}],[u,{...a,channel:"commentary"}],[u,a,msg("new","user","Different request")],[u,a,msg("tool","tool","Hidden")]]){
   assert.equal((await setup([flat(rows)]).readLatest()).ok,false);
  }
+});
+
+test("latest completion supports the existing selected-branch fallback",async()=>{
+ const u=msg("u","user","Proceed"),a=msg("a","assistant","Next: Review validation.",{channel:"final",status:"finished_successfully",end_turn:true});
+ const h=setup([{status:404},{conversation_id:id,current_node:"a",mapping:{root:{parent:null,message:null},u:{parent:"root",message:u},a:{parent:"u",message:a}}}]);
+ assert.equal((await h.readLatest()).assistant.key,"assistant:a");
 });
