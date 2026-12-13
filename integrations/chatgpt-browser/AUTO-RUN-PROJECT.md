@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** Restored baseline; further implementation not started  
+**Status:** Restored baseline; original message lifecycle traced; prompt changes not started  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -60,21 +60,56 @@ Follow the repository's [reuse-first policy](../../AGENTS.md), plus these projec
 
 ## Work queue
 
-Only the documentation and baseline verification are completed. The remaining items are proposed future work, not automatic authorization to edit.
+Baseline verification, documentation, and lifecycle tracing are completed. The remaining items are proposed future work, not automatic authorization to edit.
 
 | ID | Work | Status | Acceptance criterion |
 | --- | --- | --- | --- |
 | AR-01 | Restore last functioning baseline | Done | Git tree matches the selected commit; restored continuation request reaches ChatGPT. |
 | AR-02 | Record baseline and lessons | Done | This tracker exists in the repository. |
-| AR-03 | Trace original prompt and submission lifecycle | Next | Identify every dependency on the request ID, response status, prior reply, and analysis data. No behavior change. |
-| AR-04 | Shorten generated message with the existing engine | Planned | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
+| AR-03 | Trace original prompt and submission lifecycle | Done | Identify every dependency on the request ID, response status, prior reply, and analysis data. No behavior change. |
+| AR-04 | Shorten generated message with the existing engine | Next | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
 | AR-05 | Evaluate literal `proceed` compatibility | Planned | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
 
 ### Next action
 
-Inspect the restored engine in `extension/project-loop.js` and the existing reporting integration in `extension/auto-analyze.js`. Trace the original working message lifecycle before proposing a minimal prompt change. Do not start another rewrite.
+Make a narrow edit to the prose assembled by `projectLoopPrompt()` only. Keep the request ID, exact response-status contract, clarification discriminator, structured evidence blocks, and current execution engine intact. Measure the reduction in prompt length, retain existing functional assertions, and update only assertions tied to intentionally changed wording. Do not change the reader, sender, scheduler, or acknowledgement logic for AR-04.
+
+## AR-03 — Original message lifecycle (verified from source)
+
+Inspected the restored implementation at [8b57b66](https://github.com/Testerinopapa/gentle-control-room/blob/8b57b669df29d10a20e5f9935106e045cb65cc2a/integrations/chatgpt-browser/extension/project-loop.js) and the corresponding [automatic reporting code](https://github.com/Testerinopapa/gentle-control-room/blob/8b57b669df29d10a20e5f9935106e045cb65cc2a/integrations/chatgpt-browser/extension/auto-analyze.js). No runtime code changed.
+
+### How a message travels
+
+1. Auto Run pins the chosen tab and conversation, checks generation, approval and draft state, and observes a stable reply.
+2. The original engine reads optional saved evidence for this conversation, creates a UUID, and assembles the continuation message.
+3. It stores the UUID, exact prompt, and reply fingerprint before attempting the Send click. The existing composer mechanism checks the draft and conversation again before clicking once.
+4. The reader recognizes the submitted user message by its UUID. Only after that receipt is confirmed does the loop enter its waiting state. An unconfirmed click is not automatically retried.
+5. The assistant's final nonempty line is interpreted only for the matching request. A recognized final status or turn-local completion control allows processing after stabilization.
+6. The state machine sends another request, schedules a bounded dependency check, asks once for clarification, or stops. Repeated no-progress actions are bounded.
+7. CodeAnalyzer independently locates the exact UUID in structured history and captures the completed prefix before the next request; it does not delay the continuation engine.
+
+### Prompt dependency map
+
+| Element | Why it exists | AR-04 treatment |
+| --- | --- | --- |
+| First line: `Request ID: <UUID>` | Submission receipt, current-request status association, exclusion from saved human excerpts, completed-history reporting boundary and deduplication. Reporting requires the exact first line. | Preserve exactly. |
+| Project identity and step number | Model context; step number is also asserted in existing regression checks. Neither controls receipt identity. | Retain concise project/step header. |
+| Scope, progress and verification prose | Helps the assistant select authorized unfinished work, avoid busywork and report real results. | Condense repeated wording without changing obligations. |
+| Optional saved analysis | Supplemental exact-chat context; absence is not a blocker. | Keep data and provenance; shorten surrounding instructions only. |
+| Saved human excerpts | Bounded historical context; not a complete specification or independent authorization. | Keep data and its qualification. |
+| Previous reply and suggested objective | Supply the last action, scheduled dependency check or alternative to a repeated action. | Keep payload and special cases; shorten surrounding text. |
+| `Do not perform any new work in this clarification.` | Literal substring used by the composer to apply the stricter clarification-completion check. | Preserve exact phrase and recovery behavior. |
+| `Progress: None.` | No-progress tracking; repeated identical replies also contribute to loop detection. | Preserve. |
+| Final line: `Next: ...`, `Wait: ...`, `Project complete.`, `Human testing needed.`, `Blocked.` | Machine-readable continuation, dependency scheduling or stop. Next/Wait descriptions must contain 3–500 characters. | Preserve all five formats and require a standalone final line. |
+| Verified commit link before final status | Enables evidence-linked CodeAnalyzer reporting; the label is presentation, the full commit URL is evidence. | Preserve existing link convention and placement. |
+
+### Decision
+
+Literal `proceed` is not a drop-in replacement: it would remove the shared identity used by both Auto Run and reporting. The first reduction should keep the UUID and existing response protocol, and shorten only repetitive instruction text. Do not remove context blocks or introduce a new classifier during that change. The size of optional saved evidence may still dominate long messages; reducing that payload is a separate decision requiring evidence of its usefulness.
+
+**Verification:** Source inspection completed; the runtime baseline remains unchanged. No new automated execution or live browser test was needed for this documentation-only step. Prior baseline validation remains the recorded evidence.
 
 ## Change log
 
@@ -85,6 +120,8 @@ Inspect the restored engine in `extension/project-loop.js` and the existing repo
 | 2026-12-13 | [68c807e](https://github.com/Testerinopapa/gentle-control-room/commit/68c807e8aac8ee1f9fb32df50465a1666c25b04e) through [5b1eea7](https://github.com/Testerinopapa/gentle-control-room/commit/5b1eea7a87ae6efeeb7c93dede75f68f608515f1) | Simplified continuation experiment and subsequent fixes; reverted after live failures. |
 | 2026-12-13 | [a99f22e](https://github.com/Testerinopapa/gentle-control-room/commit/a99f22eac8bed8b17d002850b8c417a928cb3009) | Briefly restored an intermediate experimental version at the owner's request. |
 | 2026-12-13 | [c532836](https://github.com/Testerinopapa/gentle-control-room/commit/c532836f79dce183d938d1f75e80b7c3b695d321) | Restored the exact pre-simplification source; automated checks passed and a live continuation was received. |
+
+| 2026-12-13 | AR-03 | Traced the restored submission, response-status and independent reporting contracts. Identified the narrow prompt-only change for AR-04. |
 
 ## Update this tracker after each meaningful change
 
