@@ -192,7 +192,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const userText=bodyText(user?.el,"user"),answer=last?.role==="assistant"?bodyText(last.el,"assistant"):"";
   const messageId=turn=>{
    const el=turn?.el;
-   const candidate=el?.getAttribute?.("data-message-id")||el?.querySelector?.('[data-message-id][data-message-author-role="'+turn.role+'"]')?.getAttribute("data-message-id")||el?.getAttribute?.("data-chatgpt-search-message-ids")||"";
+   const candidate=el?.getAttribute?.("data-message-id")||el?.closest?.("[data-message-id]")?.getAttribute("data-message-id")||el?.querySelector?.('[data-message-id][data-message-author-role="'+turn.role+'"]')?.getAttribute("data-message-id")||el?.getAttribute?.("data-chatgpt-search-message-ids")||"";
    return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(candidate)?candidate.toLowerCase():null;
   };
   const previousAssistant=user?turns.slice(0,turns.indexOf(user)).filter(t=>t.role==="assistant").at(-1):null;
@@ -200,7 +200,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const priorAssistantBoundary=assistantBoundary(previousAssistant);
   const userMessageId=messageId(user);
   const turnKey=user?.el?.getAttribute?.("data-content-search-unit-key")||user?.el?.getAttribute?.("data-chatgpt-search-unit-key")||user?.el?.getAttribute?.("data-turn-key");
-  const userBoundary=user?userMessageId||(turnKey?"turn:"+turnKey:priorAssistantBoundary?priorAssistantBoundary+"|"+fingerprint(userText):null):null;
+  const userBoundary=user?userMessageId||(turnKey?"turn:"+turnKey:(priorAssistantBoundary||"first")+"|"+fingerprint(userText)):null;
   const latestAssistantBoundary=last?.role==="assistant"?assistantBoundary(last):null;
   // Only already rendered human requests; no scrolling or history request.
   const human=turns.filter(t=>t.role==="user").map(t=>bodyText(t.el,"user")).filter(t=>t&&!/^Request ID:\s*[a-f0-9-]{36}\b/i.test(t));
@@ -243,20 +243,22 @@ async function projectLoopPage(url,mode,token,prompt,expected){
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
  const verifyFinished=async observed=>{
-  if(observed.generating||observed.approval||observed.interrupted||observed.draft||!observed.hasReply||observed.editors.length!==1||observed.replyTruncated||observed.userTextTruncated)return false;
+  if(observed.generating||observed.approval||observed.interrupted||observed.draft||!observed.hasReply||observed.editors.length!==1||observed.replyTruncated||observed.userTextTruncated)return null;
   const reader=globalThis.GcrStructuredConversationReader;
-  if(!reader?.readLatest)return false;
+  if(!reader?.readLatest)return null;
   const result=await reader.readLatest(url);
-  if(!result?.ok)return false;
-  const normalize=text=>String(text||"").replace(/\[([^\]\n]+)\]\(https?:\/\/[^)\n]+\)/g,"$1").replace(/[*_\x60]/g,"").replace(/^\s*#{1,6}\s+/gm,"").replace(/\s+/g," ").trim();
-  if(observed.userMessageId&&result.user?.key!=="user:"+observed.userMessageId)return false;
-  if(observed.assistantMessageId&&result.assistant?.key!=="assistant:"+observed.assistantMessageId)return false;
-  if(normalize(result.user?.text)!==normalize(observed.latestUserText)||normalize(result.assistant?.text)!==normalize(observed.replyText))return false;
+  if(!result?.ok||!result.user?.text||!result.assistant?.text)return null;
+  // Message IDs are stronger evidence than rendered formatting. Compare
+  // text only when the page does not expose a stable ID for that message.
+  const normalize=text=>String(text||"").replace(/\[([^\]\n]+)\]\([^)\n]+\)/g,"$1").replace(/[*_\x60]/g,"").replace(/^\s*(?:#{1,6}|[-+•]|\d+[.)])\s+/gm,"").replace(/\s+/g," ").trim();
+  const matches=(id,role,row,text)=>id?row.key===role+":"+id:normalize(row.text)===normalize(text);
+  if(!matches(observed.userMessageId,"user",result.user,observed.latestUserText)||!matches(observed.assistantMessageId,"assistant",result.assistant,observed.replyText))return null;
   const fresh=snapshot();
-  return same()&&fresh.signature===observed.signature&&!fresh.generating&&!fresh.approval&&!fresh.interrupted&&!fresh.draft&&fresh.editors.length===1;
+  if(!same()||fresh.signature!==observed.signature||fresh.generating||fresh.approval||fresh.interrupted||fresh.draft||fresh.editors.length!==1)return null;
+  return {replyText:result.assistant.text,latestUserText:result.user.text};
  };
  if(mode==="observe")return publicState(state);
- if(mode==="verify")return {signature:state.signature,structuredReady:await verifyFinished(state)};
+ if(mode==="verify"){const proof=await verifyFinished(state);return {signature:state.signature,structuredReady:Boolean(proof),...proof};}
  const verified=mode==="sendVerified"&&await verifyFinished(state);
  if(mode==="sendVerified"&&!verified)return {error:"Latest finished reply could not be independently confirmed. Nothing sent.",notClicked:true};
  if(!["send","sendExisting","sendVerified"].includes(mode)||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||(mode!=="sendExisting"&&state.draft)||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent.",notClicked:true};
@@ -360,17 +362,18 @@ async function projectLoopSimpleTick(s,snap){
   return;
  }
  if(snap.draft)return pause("There is an unsent draft.");
- let structuredReady=false;
+ let structuredReady=false,structuredReply=null;
  if(!snap.replyComplete&&!snap.finalStatusReady&&snap.userBoundary&&snap.latestAssistantBoundary){
   const cached=s.completionProbe;
-  if(cached?.signature===snap.signature&&Date.now()-cached.at<15000)structuredReady=cached.ready;
+  if(cached?.signature===snap.signature&&Date.now()-cached.at<15000){structuredReady=cached.ready;structuredReply=cached.replyText||null;}
   else{
    try{
     await chrome.scripting.executeScript({target:{tabId:s.tabId},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
     const proof=await projectLoopObserve(s,"verify");
     structuredReady=proof.signature===snap.signature&&proof.structuredReady===true;
+    if(structuredReady)structuredReply=proof.replyText||null;
    }catch{}
-   await projectLoopPatch(s.id,{completionProbe:{signature:snap.signature,at:Date.now(),ready:structuredReady}});
+   await projectLoopPatch(s.id,{completionProbe:{signature:snap.signature,at:Date.now(),ready:structuredReady,replyText:structuredReply}});
   }
  }
  if(!snap.replyComplete&&!snap.finalStatusReady&&!structuredReady){
@@ -382,11 +385,11 @@ async function projectLoopSimpleTick(s,snap){
  const completionMode=snap.replyComplete?"controls":snap.finalStatusReady?"final-status":"structured";
  if(!s.stable||s.stable.signature!==snap.signature||s.stable.completionMode!==completionMode)return projectLoopPatch(s.id,{unconfirmed:null,stable:{signature:snap.signature,at:Date.now(),completionMode},message:completionMode==="controls"?"Reading the latest reply…":completionMode==="structured"?"Finished reply verified · confirming it is settled…":"Final status detected · confirming the reply is settled…"});
  if(Date.now()-s.stable.at<(completionMode==="final-status"?15000:4000))return;
- const decision=projectLoopDecision(snap);
+ const decision=projectLoopDecision(structuredReply?{...snap,replyText:structuredReply}:snap);
  if(decision==="done")return projectLoopPatch(s.id,{phase:"done",message:"Project reported complete."});
  if(decision!=="proceed")return pause("ChatGPT needs input, is blocked, or has not proposed a clear next action. See its latest reply.");
  if(!snap.userBoundary||!snap.latestAssistantBoundary)return pause("The latest conversation turn cannot be identified safely.");
- const replyKey=projectLoopActionKey(snap.replyText||snap.context);
+ const replyKey=projectLoopActionKey(structuredReply||snap.replyText||snap.context);
  if(s.lastProceedReply===replyKey)return pause("ChatGPT repeated the same recommendation without a new result.");
  if(typeof chatFixBusy!=="undefined"&&chatFixBusy)return;
  const token=crypto.randomUUID(),prompt="proceed";
