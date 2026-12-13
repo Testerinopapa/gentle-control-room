@@ -216,7 +216,7 @@
    if(allow404&&response.status===404)return null;
    if(!response.ok)throw Error("http-"+response.status);
    let parsed;
-   if(authenticated)parsed=await projectedPage(response,fullHistory);
+   if(authenticated)parsed=await projectedPage(response,fullHistory||latestOnly);
    else{
     const body=await response.text();
     if(body.length>MAX_SESSION_CHARS)throw Error("session-response-too-large");
@@ -230,7 +230,7 @@
    auth=typeof session?.accessToken==="string"?session.accessToken:null;
    if(!auth)return {ok:false,reason:"not-signed-in"};
    const base="/backend-api/conversations/"+expected.id+"?num_turns=";
-   let sizeIndex=latestOnly?PAGE_SIZES.length-1:0,sizeReductions=0;
+   let sizeIndex=latestOnly?PAGE_SIZES.indexOf(5):0,sizeReductions=0;
    // Tool-heavy chats can contain megabytes of non-visible payload data.
    // Retry the same cursor with fewer turns, never skip an oversized page.
    // The reduced page size is retained for the remainder of this retrieval.
@@ -247,7 +247,6 @@
    }
    let page=await paged(null,true);
    if(page===null){
-    if(latestOnly)return {ok:false,reason:"latest-page-unavailable"};
     try{page=await json("/backend-api/conversation/"+expected.id);}
     catch(e){if(e?.message==="response-too-large")throw Error("legacy-response-too-large");throw e;}
    }
@@ -256,10 +255,13 @@
    if(latestOnly){
     // One bounded newest page only. Do not scan older history to infer that
     // a reply finished; require the current last message's explicit state.
-    if(!Array.isArray(page.messages)||page.page_info?.has_next_page===true||typeof page.page_info?.has_previous_page!=="boolean")return {ok:false,reason:"latest-page-unavailable"};
-    const raw=page.messages,last=raw.at(-1),visible=raw.map(m=>m.row).filter(Boolean);
+    let raw;
+    if(page.mapping&&typeof page.mapping==="object")raw=branch(page);
+    else if(Array.isArray(page.messages)&&page.page_info?.has_next_page!==true&&typeof page.page_info?.has_previous_page==="boolean")raw=page.messages;
+    else return {ok:false,reason:"latest-page-unavailable"};
+    const last=raw.at(-1),visible=raw.map(m=>m.row).filter(Boolean);
     const user=visible.filter(m=>m.role==="user").at(-1),assistant=visible.at(-1);
-    if(!last?.finished||last.row?.role!=="assistant"||!user||assistant!==last.row||user.omitted||assistant.omitted)return {ok:false,reason:"latest-reply-not-finished"};
+    if(!last?.finished||last.row?.role!=="assistant"||!user||assistant!==last.row||user.omitted||assistant.omitted||user.text.length>4000||assistant.text.length>24000)return {ok:false,reason:"latest-reply-not-finished"};
     if(!same())return {ok:false,reason:"conversation-changed"};
     return {ok:true,user:{key:user.key,text:user.text},assistant:{key:assistant.key,text:assistant.text}};
    }
