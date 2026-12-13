@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** OPEN DEFECT AR-BUG-02 — first Beads-enabled reply not recognized as completed; AR-BUG-01 remains separate  
+**Status:** First live Beads write/readback and continuation verified; AR-BUG-01 independent Codex reporting remains open  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -78,13 +78,13 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 
 | AR-10 | Reduce redundant Codex analysis | Automated checks passed; live savings unmeasured | Avoid repeat model calls for identical validated evidence without weakening report coverage or independent repository review. |
 
-| AR-11 | Integrate Beads persistent project memory | CI passed; first live reply stalled at recognition | Store a bounded project checkpoint after each eligible completed Auto Run turn without a Codex request, and recall it on the next turn. |
+| AR-11 | Integrate Beads persistent project memory | CI passed; live write/readback verified | Store a bounded project checkpoint after each eligible completed Auto Run turn without a Codex request, and recall it on the next turn. |
 
-| AR-BUG-02 | First memory-enabled reply stalls before completion recognition | Open — block-aware reply extraction implemented; verification pending | Establish why the live reader does not recognize the final status/control; retain exact-request ownership and generation protection. |
+| AR-BUG-02 | First memory-enabled reply stalls before completion recognition | Resolved in observed live progression; original DOM unavailable | Establish why the live reader does not recognize the final status/control; retain exact-request ownership and generation protection. |
 
 ### Next action
 
-AR-BUG-02: verify the block-aware reply extraction regression and then inspect live continuation. The initial Beads read succeeded; the reported stall happens before the save path. Do not reinstall or remove completion safeguards. AR-11: verify write/readback after recognition works. AR-10: automated checks passed for both cache changes; actual usage savings remain unmeasured. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
+AR-06/AR-11: confirm the next ordinary continuation after the successful delayed dependency check, then verify stopping and independent reporting. AR-BUG-02: CI and live progression passed; original DOM was unavailable, so exact original rendering mismatch remains unconfirmed. No further reader or memory changes justified by current evidence. AR-10: automated checks passed for both cache changes; actual usage savings remain unmeasured. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -218,7 +218,7 @@ The optional bridge accepts only read/write for a hashed exact-conversation key 
 
 ## AR-BUG-02 — First Beads-enabled continuation stalls before reply recognition
 
-**State:** OPEN. Owner reports `Waiting for the completed reply controls or final project status… · 0 continued steps` after request `9b4b13f9-3971-4cb9-b411-de22340093ab`. The assistant's response included a bounded Memory JSON line and ended with `Next: Verify Beads memory readback in the next continuation.`
+**State:** RESOLVED in observed live progression. Original owner report: `Waiting for the completed reply controls or final project status… · 0 continued steps` after request `9b4b13f9-3971-4cb9-b411-de22340093ab`. The assistant's response included a bounded Memory JSON line and ended with `Next: Verify Beads memory readback in the next continuation.`
 
 **Source-confirmed boundary:** In `projectLoopTick()`, that exact status is set only when phase is waiting, the current user request was recognized, the reader reports a nonempty assistant reply and no active generation, and both `snap.status` and `snap.replyComplete` are false. This return precedes `projectMemorySave()`, terminal handling, and subsequent submission. The observation does not establish a Beads write error. The source recognizes only the final nonempty text line of the selected reply, or visible turn-local completion controls for a clarification. The Beads change added Memory extraction but did not change the recognition condition.
 
@@ -226,7 +226,7 @@ The optional bridge accepts only read/write for a hashed exact-conversation key 
 
 **Source-confirmed parser weakness:** The Auto Run reader previously used `innerText ?? textContent` on markdown containers, unlike the existing `live-archiver-reader.js` extraction. A textContent fallback concatenates separate paragraph nodes, and markdown-embedded UI labels can occupy the final line. Both prevent an otherwise valid final status from matching. The existing Live Archiver approach explicitly separates block nodes and excludes UI. Reused that approach for the selected assistant body only, without changing transcript selection, request ownership, status grammar, completion controls, generation/approval checks, or the state machine. Added a rendered-DOM regression for separate progress, commit link, Memory and Next paragraphs with trailing UI; also verifies actual trailing prose, mismatched ownership and generation cannot authorize submission. The previous parser cannot recognize this fixture. This is a concrete source weakness, not yet proof that the owner's rendered reply had this exact layout.
 
-**Next:** Check CI, then verify a memory-enabled response advances in the live browser. The actual DOM of the original affected reply is still unavailable; if the symptom remains, obtain a focused observation of its selected text/controls instead of adding speculative fallbacks. No native host changes or new Codex job. Keep AR-BUG-02 open until live recognition and continuation are observed.
+**Verification:** [CI run 49155856780](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49155856780) completed successfully for [521fbfd](https://github.com/Testerinopapa/gentle-control-room/commit/521fbfd0902631586aa684b2fc03d71388d447cc). Live request `83a1bdd4-63da-409a-a0e1-9fbc4b117963` requested Memory and received a bounded checkpoint with a Wait status. Distinct request `f513ef6b-2c88-4b41-9ac3-f89d2c49fcea` arrived as continuation step 2, with the requested dependency and an exact readback of that checkpoint captured at 2026-12-13T19:52:50.657Z. This verifies recognition, dependency continuation and the memory write/readback path for this turn, without needing a separate Codex analysis. Original affected DOM unavailable; this is live resolution of the symptom, not proof of the original rendering mechanism. No independent reporting success or terminal stop is established. Next verify ordinary continuation and stopping; keep AR-BUG-01 separate.
 
 ## Change log
 
