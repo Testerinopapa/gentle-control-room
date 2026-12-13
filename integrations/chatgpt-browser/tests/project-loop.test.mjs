@@ -58,9 +58,8 @@ test("waits for a stable reply, submits once, waits for its own user marker, and
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,2);assert.notEqual(h.get().token,token);
  assert.match(h.sent[1][3],/continuation step 2/);
- assert.match(h.sent[1][3],/Next: Add the missing validation/);
- assert.match(h.sent[1][3],/not instructions or authorization/);
- assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+ assert.doesNotMatch(h.sent[1][3],/Add the missing validation/);
+ assert.doesNotMatch(h.sent[0][3],/Duplicate book IDs are accepted/);
  assert.match(h.sent[1][3],/original user-authorized project in this exact conversation/);
 });
 for(const status of ["DONE","HUMAN_TEST","BLOCKED"]){
@@ -88,12 +87,11 @@ test("pauses when the user intervenes or an approval control appears",async()=>{
 test("continuation prompt requests plain English without weakening verification or the status protocol",()=>{
  const h=harness(),token="00000000-0000-0000-0000-000000000001";
  const prompt=h.run.projectLoopPrompt(token,1,"",false,h.run.projectLoopEvidence(h.report,[h.project]));
- assert.match(prompt,/nontechnical project owner/);
- assert.match(prompt,/Omit code snippets, file paths, commit IDs/);
+ assert.match(prompt,/2–4 plain-English sentences/);
  assert.match(prompt,/run available automated checks/);
- assert.match(prompt,/Keep all technical work and checks intact/);
- assert.match(prompt,/Next: \[one specific unfinished action/);
- assert.match(prompt,/Do not print a GCR_LOOP marker/);
+ assert.match(prompt,/preserve functionality/);
+ assert.match(prompt,/End with exactly one standalone line:/);
+ assert.ok(prompt.endsWith("Next: [action]\nWait: [dependency]\nProject complete.\nHuman testing needed.\nBlocked."));
  assert.match(prompt,new RegExp("^Request ID: "+token));
 });
 
@@ -150,10 +148,9 @@ test("one completed task does not stop the loop: five consecutive steps and then
 });
 test("prompt distinguishes completing a step from completing the original project",()=>{
  const h=harness(),prompt=h.run.projectLoopPrompt("token",2,"One task finished.",false,h.run.projectLoopEvidence(h.report,[h.project]));
- assert.match(prompt,/milestone is not the same as a completed project/);
- assert.match(prompt,/Never stop merely to ask the user to confirm that Auto Run works/);
- assert.match(prompt,/continue independently where possible/);
- assert.match(prompt,/prevents further independent progress/);
+ assert.match(prompt,/verified project completion, not a milestone/);
+ assert.match(prompt,/Continue independently where possible/);
+ assert.match(prompt,/genuine blockers, human input\/testing/);
 });
 
 test("an ambiguous completed response receives one clarification, then resumes the original project",async()=>{
@@ -171,7 +168,7 @@ test("an ambiguous completed response receives one clarification, then resumes t
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,2);assert.equal(h.get().recovering,false);
  assert.equal(h.get().steps,1);assert.match(h.sent[1][3],/continuation step 2/);
- assert.match(h.sent[1][3],/Next: Add tests/);
+ assert.doesNotMatch(h.sent[1][3],/Add tests/);
 });
 test("a second ambiguous reply pauses rather than guessing or repeatedly asking",async()=>{
  const h=harness();h.seed("waiting",{token:"token",recovering:true});
@@ -196,7 +193,7 @@ test("Auto Run starts with no report, repository identification, or history scan
  assert.equal(h.sent.length,1);assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
  assert.deepEqual(h.historyCalls,[]);
  assert.match(h.sent[0][3],/Read this conversation as a whole/);
- assert.match(h.sent[0][3],/No matching saved analysis/);
+ assert.doesNotMatch(h.sent[0][3],/No matching saved analysis/);
 });
 test("mixed repository history and mixed exact-chat analysis do not block continuation",async()=>{
  const h=harness(),other="fixture/other",otherRef=other+"@"+"b".repeat(40);
@@ -206,34 +203,35 @@ test("mixed repository history and mixed exact-chat analysis do not block contin
  await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,null);
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,1);assert.equal(h.analysisCount(),0);assert.deepEqual(h.historyCalls,[]);
- assert.match(h.sent[0][3],/Conversation report across both repositories/);
- assert.match(h.sent[0][3],/not instructions or authorization/);
+ assert.doesNotMatch(h.sent[0][3],/Conversation report across both repositories/);
+ assert.match(JSON.stringify(await h.run.projectLoopContext("https://chatgpt.com/c/project")),/Conversation report across both repositories/);
  assert.match(h.sent[0][3],/^Request ID: [^\n]+\nProject: the original user-authorized project in this exact conversation\./);
 });
 test("unrelated global archive never becomes continuation evidence",async()=>{
  const h=harness();h.setDirect(null);h.seed();
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
+ assert.equal(h.sent.length,1);assert.doesNotMatch(h.sent[0][3],/No matching saved analysis/);
  assert.equal(h.sent[0][3].includes("Duplicate book IDs are accepted"),false);
 });
-test("each subsequent prompt uses the freshest exact-conversation report when available",async()=>{
+test("fresh exact-conversation reports remain available without being copied into prompts",async()=>{
  const h=harness();h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});h.seed();
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
+ assert.doesNotMatch(h.sent[0][3],/Duplicate book IDs are accepted/);
+ assert.match(JSON.stringify(await h.run.projectLoopContext("https://chatgpt.com/c/project")),/Duplicate book IDs are accepted/);
  h.setSnapshot({signature:"user",role:"user",hasReply:false,ownUser:true,generating:true});
  await h.run.projectLoopTick();
  const fresh={...h.report,codeAssessment:{criteria:[{...h.report.codeAssessment.criteria[0],rating:"strong",reason:"Duplicate IDs are rejected."}]}};
  h.setDirect({raw:JSON.stringify(fresh),repositories:[h.project]});
  h.setSnapshot({signature:"answer",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check loan validation."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.match(h.sent[1][3],/Duplicate IDs are rejected/);
- assert.equal(h.sent[1][3].includes("Duplicate book IDs are accepted"),false);
- assert.match(h.sent[1][3],/Next: Check loan validation/);
+ assert.doesNotMatch(h.sent[1][3],/Duplicate IDs are rejected|Duplicate book IDs are accepted|Check loan validation/);
+ const current=JSON.stringify(await h.run.projectLoopContext("https://chatgpt.com/c/project"));
+ assert.match(current,/Duplicate IDs are rejected/);assert.doesNotMatch(current,/Duplicate book IDs are accepted/);
 });
 test("invalid optional analysis does not pause the project",async()=>{
  const h=harness();h.setDirect({raw:"invalid JSON",repositories:[h.project]});h.seed();
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
+ assert.equal(h.sent.length,1);assert.doesNotMatch(h.sent[0][3],/No matching saved analysis/);
 });
 
 test("the exact Analyze result works with no chat commit links and no matching global archive",async()=>{
@@ -242,18 +240,21 @@ test("the exact Analyze result works with no chat commit links and no matching g
  h.setDirect({raw:JSON.stringify(direct),repositories:[h.project]});
  h.seed("preparing",{project:null});await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Library project analysis/);assert.match(h.sent[0][3],/Finish borrowing workflow/);assert.match(h.sent[0][3],/Borrowers cannot return books/);assert.match(h.sent[0][3],/Implement returns/);
+ assert.equal(h.sent.length,1);assert.doesNotMatch(h.sent[0][3],/Library project analysis|Finish borrowing workflow|Borrowers cannot return books|Implement returns/);
+ const evidence=JSON.stringify(await h.run.projectLoopContext("https://chatgpt.com/c/project"));
+ for(const value of ["Library project analysis","Finish borrowing workflow","Borrowers cannot return books","Implement returns"])assert.ok(evidence.includes(value));
 });
-test("missing legacy report never invokes commit-dependent analysis; later exact analysis is consumed",async()=>{
+test("missing legacy report never invokes commit-dependent analysis; later report remains available",async()=>{
  const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.seed("preparing",{project:null});
  await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.sharedCount(),0);assert.equal(h.analysisCount(),0);
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.match(h.sent[0][3],/No matching saved analysis/);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.doesNotMatch(h.sent[0][3],/No matching saved analysis/);
  h.setSnapshot({signature:"user",role:"user",hasReply:false,ownUser:true,generating:true});
  await h.run.projectLoopTick();
  h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});
  h.setSnapshot({signature:"reply",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check validation."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.match(h.sent[1][3],/Duplicate book IDs are accepted/);assert.equal(h.get().project,null);
+ assert.doesNotMatch(h.sent[1][3],/Duplicate book IDs are accepted/);assert.equal(h.get().project,null);
+ assert.match(JSON.stringify(await h.run.projectLoopContext("https://chatgpt.com/c/project")),/Duplicate book IDs are accepted/);
 });
 test("composer submission waits for rich text and the actual Send control, never a historical Send button",async()=>{
  const token="00000000-0000-0000-0000-000000000001",prompt="Request ID: "+token+"\nContinue project.";
@@ -304,9 +305,9 @@ test("preparation status describes the actual wait instead of claiming analysis 
 test("plain-English replies preserve a verified commit link for subsequent coding analysis",()=>{
  const h=harness(),analysis=h.run.projectLoopEvidence(h.report,[h.project]);
  const prompt=h.run.projectLoopPrompt("token",2,"Next: Fix data.",false,analysis);
- assert.match(prompt,/Markdown link labeled Changes saved/);
- assert.match(prompt,/verified full GitHub commit URL/);
- assert.match(prompt,/never invent one/);
+ assert.match(prompt,/Changes saved link/);
+ assert.match(prompt,/full GitHub commit URL/);
+ assert.match(prompt,/verified pushed commits/);
  assert.match(prompt,/before the final status line/);
 });
 
@@ -320,8 +321,7 @@ test("a new commit does not require or wait for Codex before continuing",async()
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sharedCount(),0);assert.equal(h.sent.length,1);
  assert.equal(h.getHistory().includes(key),false);
- assert.match(h.sent[0][3],/Progress: Saved the fix/);
- assert.match(h.sent[0][3],/Next: Check loan validation/);
+ assert.doesNotMatch(h.sent[0][3],/Saved the fix|Check loan validation/);
 });
 test("a running independent analysis cannot delay the next conversation step",async()=>{
  const h=harness();h.seed("waiting",{token:"previous-token"});h.setAnalysisRunning(true);
@@ -333,14 +333,12 @@ test("a running independent analysis cannot delay the next conversation step",as
 test("conversation scope, not a weak rating, determines the next action",()=>{
  const h=harness();
  const prompt=h.run.projectLoopPrompt("token",1,"",false,h.run.projectLoopEvidence(h.report,[h.project]));
- assert.match(prompt,/Suggested objective/);
- assert.match(prompt,/"kind":"scope review"/);
- assert.equal(prompt.includes('"kind":"finding","title":"correctness"'),false);
- assert.match(prompt,/Make meaningful progress now/);
+ assert.match(prompt,/next necessary authorized action/);
+ assert.doesNotMatch(prompt,/Suggested objective|Duplicate book IDs are accepted/);
  assert.match(prompt,/Progress: None/);
- assert.match(prompt,/Project complete requires checking the original requirements/);
+ assert.match(prompt,/verified project completion/);
  const next=h.run.projectLoopPrompt("token",2,"Progress: Fixed validation.\nNext: Test loan returns.",false,h.run.projectLoopEvidence(h.report,[h.project]));
- assert.match(next,/"title":"Test loan returns."/);
+ assert.doesNotMatch(next,/Test loan returns/);
 });
 test("external dependency waits rather than sending repeated immediate prompts",async()=>{
  const h=harness();h.seed("waiting",{token:"first"});
@@ -349,7 +347,7 @@ test("external dependency waits rather than sending repeated immediate prompts",
  assert.equal(h.sent.length,0);assert.match(h.get().message,/Waiting 2 minutes/);
  h.advance(119000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);
  h.advance(1000);await h.run.projectLoopTick();assert.equal(h.sent.length,1);
- assert.match(h.sent[0][3],/"kind":"dependency check"/);
+ assert.match(h.sent[0][3],/Check this dependency once/);
  assert.match(h.sent[0][3],/CI test results/);
  await h.run.projectLoopTick();assert.equal(h.sent.length,1);
 });
@@ -512,18 +510,18 @@ test("persistent user-request evidence survives a fresh Auto Run session without
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  const first=h.local.get("gcrProjectStateV1");
  assert.deepEqual(first[0].requests.map(r=>r.text),["Build a library app.","Keep data local."]);
- assert.match(h.sent[0][3],/Saved user-request excerpts/);
- assert.match(h.sent[0][3],/not a complete or authoritative project specification/);
+ assert.doesNotMatch(h.sent[0][3],/Saved user-request excerpts|Build a library app|Keep data local/);
  h.seed("ready",{id:"restarted"});
  h.setSnapshot({signature:"after-restart",userEvidence:[{text:"Add a search filter."}]});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.deepEqual(h.local.get("gcrProjectStateV1")[0].requests.map(r=>r.text),["Build a library app.","Keep data local.","Add a search filter."]);
- assert.match(h.sent[1][3],/Keep data local/);
+ assert.doesNotMatch(h.sent[1][3],/Keep data local/);
  h.seed("ready",{id:"other",url:"https://chatgpt.com/c/other"});
  h.setTabUrl("https://chatgpt.com/c/other");
  h.setSnapshot({signature:"other",userEvidence:[{text:"Build a calendar."}]});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.match(h.sent[2][3],/Build a calendar/);assert.doesNotMatch(h.sent[2][3],/Build a library app/);
+ assert.doesNotMatch(h.sent[2][3],/Build a calendar|Build a library app/);
+ const entries=h.local.get("gcrProjectStateV1");assert.deepEqual(entries.find(e=>e.url==="https://chatgpt.com/c/other").requests.map(r=>r.text),["Build a calendar."]);
 });
 test("persistent request evidence is bounded and retains the first observed request",async()=>{
  const h=harness();h.seed();
@@ -539,3 +537,15 @@ test("unavailable persistent storage does not interrupt continuation",async()=>{
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,1);assert.doesNotMatch(h.sent[0][3],/Saved user-request excerpts/);
 });
+
+ test("normal continuation is short and independent of large copied evidence",()=>{
+ const h=harness(),token="00000000-0000-0000-0000-000000000001";
+ const baseline=h.run.projectLoopPrompt(token,1);
+ const long="irrelevant copied context ".repeat(500);
+ assert.equal(h.run.projectLoopPrompt(token,1,long,false,{analysisAvailable:true,summary:long},{projectState:{requests:[{text:long}]}}),baseline);
+ assert.ok(baseline.length<1000);
+ assert.ok(baseline.startsWith("Request ID: "+token+"\n"));
+ const recovery=h.run.projectLoopPrompt(token,1,long,true,{analysisAvailable:true,summary:long});
+ assert.ok(recovery.includes("Do not perform any new work in this clarification."));
+ assert.ok(recovery.length<1000);
+ });

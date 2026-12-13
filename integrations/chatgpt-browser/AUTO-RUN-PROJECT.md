@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** Compact prompt verified across successive live turns; literal proceed evaluated and deferred; stopping and reporting verification remain  
+**Status:** Minimal continuation prompt implemented; CI and live verification pending  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -70,11 +70,12 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-04 | Shorten generated message with the existing engine | Done | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
 | AR-05 | Evaluate literal `proceed` compatibility | Done — retain compact prompt | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
-| AR-07 | Confirm reporting remains independent | Next | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
+| AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
+| AR-08 | Remove copied context from prompt | Implemented; verification pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
 
 ### Next action
 
-Review available evidence for independent CodeAnalyzer capture/reporting during the compact-prompt run. Then exercise the existing terminal-stop protocol when no independent work remains. Keep the compact prompt unchanged; do not introduce literal proceed without a separately justified identity migration.
+Verify the new minimal prompt in automated checks and successive live turns. Keep the execution engine unchanged.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -127,6 +128,12 @@ Reviewed the actual compact-prompt source at [bfe6247](https://github.com/Tester
 - **Potential future reuse:** The structured reader already returns a stable role/message-ID key. A future identity migration could use that existing capability, but would need reliable correlation with the actual send, persisted receipt ownership, compatible reporting boundaries, and a way to retain the response-status and recovery instructions. The restored engine does not currently provide that correlation. Do not infer it from equal text or add a parallel classifier.
 
 **Decision:** A literal `proceed` is not a safe isolated prompt edit. Keep the verified compact prompt. No runtime changes or new dependency. AR-05 is complete as a compatibility evaluation, not as implementation of literal proceed. If the owner requires that exact text, explain the dependency change and seek direction before altering the identity mechanism. No new live test was required for this source-only decision.
+
+## AR-08 — Remove copied conversation context (owner requested)
+
+Replaced only `projectLoopPrompt()` output with a 893-character normal message (36-character UUID, first continuation step). The prompt no longer serializes prior replies, user excerpts, saved analysis, or suggested-objective JSON. Retains UUID, scope, action/verification instructions, progress and commit evidence, exact terminal status lines and the literal clarification discriminator. Dependency waits and repeated-action redirection still carry their short targeted instruction. Local evidence collection, optional report retrieval and independent reporting are unchanged. Existing report and persistence tests now verify those capabilities independently of outgoing prompt contents; tests for the execution engine are retained. Added a regression for bounded normal prompt size and absence of copied context. Older AR-04 evidence applies to the prior prompt, not this revision. The tradeoff is that automatic messages now rely on the active conversation's context instead of re-injecting saved analysis/excerpts.
+
+**Verification:** Source diff restricted to the prompt function, associated tests and tracker. Automated and live results pending.
 
 ## Change log
 
