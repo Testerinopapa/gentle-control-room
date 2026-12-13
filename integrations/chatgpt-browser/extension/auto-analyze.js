@@ -222,6 +222,52 @@ async function consolidateHistoryReports(review,job,requireConsent){
   return {...nodes[0].report,limitations:[...limitations,...nodes[0].report.limitations.filter(l=>!limitations.includes(l))].slice(0,12)};
 }
 
+
+async function runFullHistoryAnalysis(tabId,url){
+  if(analysisRunning)throw Error("Another analysis is already running.");
+  const job={tabId,automatic:false,cancelled:false,cancel:null,status:"Retrieving complete conversation history…"};
+  analysisRunning=job;
+  const allowed=async()=>!job.cancelled&&await approvedTab(tabId,url,null);
+  const requireConsent=async()=>{if(!await allowed())throw Error("Conversation changed during full-history analysis. Nothing further sent.");};
+  try{
+    await requireConsent();
+    const caps=await requestNativeCodex({type:"codex_capabilities",version:1},job);
+    const mismatch=codexCapabilityProblem(caps);
+    if(mismatch)throw Error(mismatch);
+    if(caps.actionableReportVersion!==1||caps.historyAnalysisVersion!==1)
+      throw Error("Reinstall the updated native host using install-host.ps1 to enable full-history analysis.");
+    await requireConsent();
+    await chrome.scripting.executeScript({target:{tabId},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
+    const result=await chrome.scripting.executeScript({target:{tabId},func:async expected=>globalThis.GcrStructuredConversationReader?.readHistory(expected),args:[url]});
+    await requireConsent();
+    const history=result?.[0]?.result;
+    if(!history?.ok)throw Error("Full history retrieval failed: "+(history?.reason||"unavailable")+". No sampled report saved.");
+    const plan=GcrCodexEvidence.planHistoryBatches(history);
+    if(!plan.batches.some(b=>b.records.some(r=>r.kind==="commit-reference"&&r.role==="assistant")))
+      throw Error("No explicit assistant commit links in the complete conversation. Nothing sent for analysis.");
+    const review=await reviewHistoryBatches(plan,job,requireConsent,(i,total)=>{job.status="Analyzing history batch "+i+" of "+total+"…";});
+    job.status="Consolidating all history batches…";
+    const report=await consolidateHistoryReports(review,job,requireConsent);
+    const cited=[...new Set([...(report.tasks||[]),...report.findings].flatMap(x=>x.evidence.filter(e=>e.commit&&review.analyzed.includes(e.commit)).map(e=>e.commit)))].slice(0,8);
+    const verification=[];
+    for(const key of cited){
+      await requireConsent();
+      const [repository,sha]=key.split("@");
+      try{verification.push(await fetchCommitVerification(repository,sha));}catch{}
+    }
+    const finalReport=attachGitHubVerification(report,verification.filter(Boolean));
+    const raw=buildCodeAnalyzerReport(finalReport);
+    const repositories=[...new Set(review.analyzed.map(k=>k.split("@")[0]))].filter(r=>REPOSITORY.test(r));
+    const key=await autoAnalysisKey(url);
+    await requireConsent();
+    const saved=await storeAnalyzedReport(raw,false,allowed,key&&repositories.length?{key,repositories}:null);
+    if(!saved.ok)throw Error(saved.error||"Could not save full-history report.");
+    return {...saved,raw,analyzed:review.analyzed,observed:[...new Set(plan.batches.flatMap(b=>b.commitKeys))],
+      counts:review.coverage.messages+" messages · "+review.coverage.completedBatches+" history batches",
+      historyCoverage:review.coverage};
+  }finally{if(analysisRunning===job)analysisRunning=null;}
+}
+
 async function runBackgroundAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true){
   if(analysisRunning)throw Error("Another analysis is already running.");
   const job={tabId,automatic,cancelled:false,cancel:null};
@@ -273,11 +319,11 @@ async function handleAutoAnalysisMessage(message){
   const allowed=eligible(tab.url),url=autoChatUrl(tab.url);
   if(message.type==="getAutoAnalyze"){
     const state=await autoGet(tabId);
-    return {ok:true,allowed,enabled:Boolean(url),running:Boolean(analysisRunning),status:state?.url===url?state.status:url?"Automatic analysis on · waiting for coding activity.":"Open a ChatGPT conversation."};
+    return {ok:true,allowed,enabled:Boolean(url),running:Boolean(analysisRunning),status:analysisRunning?.tabId===tabId&&analysisRunning.status?analysisRunning.status:state?.url===url?state.status:url?"Automatic analysis on · waiting for coding activity.":"Open a ChatGPT conversation."};
   }
   if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed.");
   const state=await ensureAutoTab(tab);
-  const result=await runBackgroundAnalysis(tabId,tab.url);
+  const result=await runFullHistoryAnalysis(tabId,tab.url);
   if(state){
     const saved=await rememberAuto(state,{seen:result.analyzed,batch:null,attempts:0,retryAt:0});
     await autoPatchState(tabId,state.token,{seen:saved.seen,status:"Latest report saved.",candidate:null,batch:null,attempts:0,retryAt:0});

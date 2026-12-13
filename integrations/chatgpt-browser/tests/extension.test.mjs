@@ -2028,7 +2028,7 @@ test("side panel exposes Analyze and Auto Run in ChatGPT, with dashboard-only co
  assert.equal(doc.getElementById("fix-diagnostics").hidden,true);
  assert.equal(doc.getElementById("project-loop-button").textContent,"Start Auto Run");
  assert.match(doc.body.textContent,/Automatic analysis on/);
- vm.runInNewContext(panelSource,{document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:true,enabled:true,running:false,status:"Waiting for coding activity."})},tabs:{query:async()=>[{id:9,url:"https://chatgpt.com/c/test"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ vm.runInNewContext(panelSource,{document:doc,setInterval(){},clearInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:true,enabled:true,running:false,status:"Waiting for coding activity."})},tabs:{query:async()=>[{id:9,url:"https://chatgpt.com/c/test"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();assert.equal(doc.getElementById("prepare-codex").disabled,false);
  assert.equal(doc.getElementById("codex-status").textContent,"Waiting for coding activity.");
  }finally{dom.window.close();}
@@ -2039,7 +2039,7 @@ test("website audit appears on eligible public pages, not ChatGPT",async()=>{
  try{
  const doc=dom.window.document;
  assert.equal(doc.getElementById("active-audit-section").hidden,true);
- vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},clearInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();
  assert.equal(doc.getElementById("active-audit-section").hidden,false);
  assert.equal(doc.getElementById("active-audit-preview"),null);
@@ -2052,7 +2052,7 @@ test("ungranted active tab allows site-specific permission request without a nul
  const dom=new JSDOM(markup);
  try{
  const doc=dom.window.document;
- vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},clearInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();
  assert.equal(doc.getElementById("active-audit-section").hidden,false);
  assert.equal(doc.getElementById("active-audit-access-hint").hidden,false);
@@ -2065,7 +2065,7 @@ test("site access is requested only for a selected HTTPS origin",async()=>{
  const dom=new JSDOM(markup);
  try{
  const requests=[];
- const context=vm.createContext({URL,document:dom.window.document,setInterval(){},chrome:{permissions:{request:async value=>{requests.push(JSON.parse(JSON.stringify(value)));return true;}},runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ const context=vm.createContext({URL,document:dom.window.document,setInterval(){},clearInterval(){},chrome:{permissions:{request:async value=>{requests.push(JSON.parse(JSON.stringify(value)));return true;}},runtime:{sendMessage:async()=>({ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."})},tabs:{query:async()=>[{id:9}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  vm.runInContext(panelSource,context);
  await tick();
  assert.equal(context.selectedAuditOrigin("example.com"),"https://example.com");
@@ -2133,7 +2133,7 @@ async function oneClickPanel({ response = oneClickFixture(), capability = { ok: 
   vm.runInContext(codexEvidence+"\n"+sharedReport+"\n"+autoSource,worker);
   const runner=vm.runInContext("runBackgroundAnalysis",worker);
   vm.runInNewContext(codexEvidence+"\n"+panel,{
-    document:doc,Option:dom.window.Option,Date,TextEncoder,setInterval(){},
+    document:doc,Option:dom.window.Option,Date,TextEncoder,setInterval(){},clearInterval(){},
     chrome:{runtime:{sendMessage:async message=>message.type==="runCodexAnalysis"?runner(message.tabId,message.url).catch(e=>({ok:false,error:e.message})):message.type==="getAutoAnalyze"?{ok:true,allowed:true,enabled:false}:h.send(message)},
       storage:{local:{async get(){return {};},async set(){throw Error("Isolated output must not write history");}}},
       tabs:{query:async()=>[{id:9,url}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}
@@ -2158,7 +2158,7 @@ test("single click validates real linked patches and calls Codex without separat
   } finally { p.dom.window.close(); }
 });
 test("actionable report rejects fabricated evidence and malformed drafts", () => {
-  const start = panel.indexOf("function formatActionableReport(raw, payload) {");
+  const start = panel.indexOf("function formatActionableReport(");
   const end = sharedReport.length;
   const format = new Function(panel.slice(start, end) + "\nreturn formatActionableReport;")();
   const payload = { conversationCorrelation: { requests: [{ turn: 1 }] }, commits: {} };
@@ -2176,7 +2176,7 @@ test("actionable report rejects fabricated evidence and malformed drafts", () =>
   assert.throws(() => format(JSON.stringify(good), payload), /failed validation/);
 });
 test("actionable report rejects commit references and files in the wrong commit", () => {
-  const start = panel.indexOf("function formatActionableReport(raw, payload) {");
+  const start = panel.indexOf("function formatActionableReport(");
   const end = sharedReport.length;
   const format = new Function(panel.slice(start, end) + "\nreturn formatActionableReport;")();
   const payload = { commits: { "fixture/repo@a": { files: [{ path: "src/a.js" }] },
@@ -2559,7 +2559,7 @@ test("saved conversations are never returned for unrelated browser tabs", async 
 });
 
 test("CodeAnalyzer export excludes raw evidence and draft code and validates task refs",()=>{
- const start=panel.indexOf("function formatActionableReport(raw, payload)");
+ const start=panel.indexOf("function formatActionableReport(");
  const end=sharedReport.length;
  const {format,build}=new Function(panel.slice(start,end)+"\nreturn {format:formatActionableReport,build:buildCodeAnalyzerReport};")();
  const payload={conversationCorrelation:{requests:[{turn:1}]},commits:{}};
@@ -2793,7 +2793,7 @@ test("standalone sidebar renders saved audit without a dashboard",async()=>{
  const dom=new JSDOM(markup);
  try{
  const doc=dom.window.document,report={id:"saved",url:"https://example.com/",createdAt:"2026-12-09T00:00:00Z",summary:"Saved structural findings",observations:[],metrics:{h1:1}};
- vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},chrome:{runtime:{sendMessage:async m=>m.type==="activeAuditReadHistory"?{ok:true,reports:[report]}:{ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."}},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
+ vm.runInNewContext(panelSource,{URL,document:doc,setInterval(){},clearInterval(){},chrome:{runtime:{sendMessage:async m=>m.type==="activeAuditReadHistory"?{ok:true,reports:[report]}:{ok:true,allowed:false,running:false,status:"Open a ChatGPT conversation."}},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();
  assert.equal(doc.getElementById("audit-history-section").hidden,false);
  assert.equal(doc.getElementById("audit-report-controls").hidden,false);
@@ -2806,7 +2806,7 @@ test("one trusted audit click captures and approves the same snapshot; failures 
   const dom=new JSDOM(markup),doc=dom.window.document,messages=[];
   let url="https://example.com/";
   try{
-   const ctx=vm.createContext({URL,document:doc,setInterval(){},chrome:{permissions:{request:async()=>scenario!=="denied"},tabs:{query:async()=>[{id:9,url}],onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
+   const ctx=vm.createContext({URL,document:doc,setInterval(){},clearInterval(){},chrome:{permissions:{request:async()=>scenario!=="denied"},tabs:{query:async()=>[{id:9,url}],onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
     if(m.type==="activeAuditPreview"){
      messages.push(JSON.parse(JSON.stringify(m)));
      if(scenario==="tab-changed")url="https://example.com/other";
@@ -2926,7 +2926,7 @@ test("audit button sequentially visits only explicitly queued same-origin public
   const dom=new JSDOM(markup),doc=dom.window.document,messages=[],visits=[];
   let url="https://example.com/",ctx;
   try{
-   ctx=vm.createContext({URL,document:doc,setInterval(){},setTimeout,chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:9,url,status:"complete"}],update:async(id,details)=>{
+   ctx=vm.createContext({URL,document:doc,setInterval(){},clearInterval(){},setTimeout,chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:9,url,status:"complete"}],update:async(id,details)=>{
     assert.equal(id,9);visits.push(details.url);url=scenario==="redirect"?"https://other.example/":details.url;return {id,url,status:"complete"};
    },onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
     if(m.type==="activeAuditPreview"){messages.push(JSON.parse(JSON.stringify(m)));return {ok:true,id:"capture-"+messages.length};}
@@ -2975,7 +2975,7 @@ test("empty page queue discovers eligible links once and audits at most five pag
  const dom=new JSDOM(markup),doc=dom.window.document,visits=[],previews=[],requests=[];
  let url="https://example.com/";
  try{
- const ctx=vm.createContext({URL,document:doc,setInterval(){},setTimeout,AbortSignal:{timeout:()=>null},fetch:async (address,options)=>{
+ const ctx=vm.createContext({URL,document:doc,setInterval(){},clearInterval(){},setTimeout,AbortSignal:{timeout:()=>null},fetch:async (address,options)=>{
   requests.push(address);assert.equal(options.credentials,"omit");assert.equal(options.redirect,"error");
   if(scenario==="robots-unavailable")throw Error("unavailable");
   return {ok:true,status:200,headers:{get:k=>k==="content-type"?"text/plain":null},text:async()=>scenario==="robots-blocked"?"User-agent: *\nDisallow: /":"User-agent: *\nDisallow: /blocked"};
@@ -3004,7 +3004,7 @@ test("hidden current address is resolved by optional tab metadata permission wit
   const dom=new JSDOM(markup),doc=dom.window.document,requests=[],audits=[];
   let tab={id:9};
   try{
-   const ctx=vm.createContext({URL,document:doc,setInterval(){},chrome:{permissions:{request:async value=>{
+   const ctx=vm.createContext({URL,document:doc,setInterval(){},clearInterval(){},chrome:{permissions:{request:async value=>{
      requests.push(JSON.parse(JSON.stringify(value)));
      if(value.permissions){
       if(scenario==="denied")return false;
@@ -3037,7 +3037,7 @@ test("recent completed exact-page audit is reused without new captures; refresh 
   const dom=new JSDOM(markup),doc=dom.window.document,previews=[],analyses=[];
   const report={id:"cached",mode:"active-tab",source:"local-automated-checks",scope:"security",url:scenario==="other"?"https://example.com/other":"https://example.com/",createdAt:new Date(Date.now()-(scenario==="old"?90000000:1000)).toISOString(),headers:{status:scenario==="incomplete"?"not-captured":"completed"},security:{status:"completed"},summary:"Saved report",observations:[]};
   try{
-   const ctx=vm.createContext({URL,document:doc,setInterval(){},chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
+   const ctx=vm.createContext({URL,document:doc,setInterval(){},clearInterval(){},chrome:{permissions:{request:async()=>true},tabs:{query:async()=>[{id:9,url:"https://example.com/"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}},runtime:{sendMessage:async m=>{
     if(m.type==="activeAuditReadHistory")return {ok:true,reports:[report]};
     if(m.type==="activeAuditPreview"){previews.push(m);return {ok:true,id:"new"};}
     if(m.type==="activeAuditAnalyze"){analyses.push(m);return {ok:true,reports:[report]};}

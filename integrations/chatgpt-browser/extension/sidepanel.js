@@ -77,9 +77,17 @@ async function analyzeWithCodex(){
   try{
     tab=await activeTab();
     if(!Number.isInteger(tab?.id))throw Error("Open a ChatGPT conversation.");
-    const result=await chrome.runtime.sendMessage({type:"runCodexAnalysis",tabId:tab.id,url:tab.url});
+    const progressTimer=setInterval(async()=>{
+      try{
+        const progress=await chrome.runtime.sendMessage({type:"getAutoAnalyze",tabId:tab.id});
+        if(busy&&progress?.running&&progress.status)statusNode.textContent=progress.status;
+      }catch{}
+    },2500);
+    let result;
+    try{result=await chrome.runtime.sendMessage({type:"runCodexAnalysis",tabId:tab.id,url:tab.url});}
+    finally{clearInterval(progressTimer);}
     if(!result?.ok)throw Error(result?.error||"Analysis failed.");
-    statusNode.textContent=result.delivery==="accepted"?"Analysis complete · report synced.":result.delivery==="rejected"?"Analysis complete · saved locally; dashboard rejected the report.":"Analysis complete · report saved.";
+    statusNode.textContent=(result.delivery==="accepted"?"Analysis complete · report synced.":result.delivery==="rejected"?"Analysis complete · saved locally; dashboard rejected the report.":"Analysis complete · report saved.")+(result.historyCoverage?" "+result.historyCoverage.messages+" messages · "+result.historyCoverage.completedBatches+" history batches.":"");
   }catch(e){statusNode.textContent=e.message||"Analysis failed.";}
   finally{manualMessage=Number.isInteger(tab?.id)?{tabId:tab.id,url:tab.url,text:statusNode.textContent,until:Date.now()+MANUAL_STATUS_MS}:null;busy=false;analyzeButton.textContent="Analyze coding activity";void refresh();}
 }

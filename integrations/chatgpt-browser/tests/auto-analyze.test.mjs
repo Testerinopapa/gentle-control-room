@@ -144,3 +144,28 @@ test("synthesis rejects fabricated evidence and does not manufacture raw patch p
  const supported=build({firstBatch:1,lastBatch:1,report:assessed},{firstBatch:2,lastBatch:2,report:base});
  assert.equal(validate(JSON.stringify(assessed),supported.payload,supported.validatedPatchRefs).report.codeAssessment.criteria.length,6);
 });
+
+
+test("manual Analyze routes complete history through all batches and publishes only after consolidation",async()=>{
+ const ev=readFileSync(new URL("../extension/codex-evidence.js",import.meta.url),"utf8"),rp=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8");
+ const messages=[{role:"user",key:"u",text:"First requirement "+"z".repeat(42000)},{role:"assistant",key:"a",text:"Saved https://github.com/owner/repo/commit/"+sha},{role:"user",key:"u2",text:"Latest requirement"},{role:"assistant",key:"a2",text:"Latest response"}];
+ const history={ok:true,truncated:false,messages,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:messages.length}};
+ const submissions=[],saved=[],calls=[];
+ let capable=true;
+ const ctx=vm.createContext({URL,TextEncoder,Date,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,
+ eligible:u=>u===url,chrome:{tabs:{get:async()=>({id:9,url})},scripting:{executeScript:async arg=>{calls.push(arg);return arg.files?[]:[{result:history}];}}},
+ fetchExplicitCommit:async(repository,sha)=>({status:"retrieved",repository,sha,files:[{path:"src/a.js",patch:"@@ -0,0 +1 @@\n+change"}]}),
+ fetchCommitVerification:async()=>null,storeAnalyzedReport:async(raw)=>{saved.push(JSON.parse(raw));return {ok:true,delivery:"accepted"};},
+ send:async m=>{if(m.type==="codex_capabilities")return {ok:true,codexAnalyze:true,protocolVersion:1,actionableReportVersion:1,historyAnalysisVersion:capable?1:0};const p=JSON.parse(m.evidence);submissions.push(p);return {ok:true,output:JSON.stringify({version:1,summary:"Reviewed",limitations:[],tasks:[],findings:[],actions:[]})};}});
+ vm.runInContext(ev+"\n"+rp+"\n"+source,ctx);
+ vm.runInContext("requestNativeCodex=async m=>send(m);autoAnalysisKey=async()=> 'fixture-key';",ctx);
+ const run=vm.runInContext("runFullHistoryAnalysis",ctx);
+ const result=await run(9,url);
+ assert.equal(saved.length,1);assert.equal(result.historyCoverage.messages,4);
+ assert.ok(result.historyCoverage.completedBatches>1);
+ assert.ok(submissions.some(p=>p.historySynthesis));
+ assert.ok(saved[0].limitations[0].includes("4 messages"));
+ assert.ok(calls[1].func.toString().includes("readHistory"));
+ capable=false;await assert.rejects(run(9,url),/Reinstall the updated native host/);
+ assert.equal(saved.length,1);assert.equal(calls.length,2);
+});
