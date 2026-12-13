@@ -72,7 +72,7 @@ function historyReviewFixture(){
  const plan=messages=>ctx.GcrCodexEvidence.planHistoryBatches({ok:true,truncated:false,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:messages.length},messages});
  const allowed=async()=>{if(denied)throw Error("Consent revoked");};
  const msgs=[{key:"u1",role:"user",text:"Original goal "+"z".repeat(42000)},{key:"a1",role:"assistant",text:"Saved https://github.com/owner/repo/commit/"+sha},{key:"u2",role:"user",text:"New requirement"},{key:"a2",role:"assistant",text:"Finished"}];
- return {run:(p=plan(msgs),progress)=>run(p,{},allowed,progress),plan,requests,msgs,key,deny:()=>{denied=true;},fail:n=>{failAt=n;},size:(n,f)=>{patchSize=n;extraFiles=f;},noPatch:()=>{noPatch=true;}};
+ return {run:(p=plan(msgs),progress,checkpoint)=>run(p,{},allowed,progress,checkpoint),plan,requests,msgs,key,deny:()=>{denied=true;},fail:n=>{failAt=n;},size:(n,f)=>{patchSize=n;extraFiles=f;},noPatch:()=>{noPatch=true;}};
 }
 test("history reviews submit every batch in chronological order including context-only batches",async()=>{
  const h=historyReviewFixture(),result=await h.run();
@@ -84,12 +84,14 @@ test("history reviews submit every batch in chronological order including contex
  assert.equal(all.filter(r=>r.messageKey==="u1").map(r=>r.text).join(""),h.msgs[0].text);
  assert.ok(all.some(r=>r.text==="Finished"));
 });
-test("oversized combined history evidence reviews every source file separately",async()=>{
+test("oversized combined history evidence packs multiple files without losing patches",async()=>{
  const h=historyReviewFixture();h.size(22000,7);
  const result=await h.run();
  const files=h.requests.flatMap(p=>Object.values(p.commits).flatMap(c=>c.files.map(f=>f.path)));
  assert.equal(new Set(files).size,8);
  assert.ok(h.requests.length>result.coverage.batches);
+ assert.ok(h.requests.some(p=>Object.values(p.commits).some(c=>c.files.length>1)));
+ assert.ok(h.requests.length<result.coverage.batches+8);
  assert.equal(result.coverage.completedBatches,result.coverage.batches);
 });
 test("a failed or revoked batch stops further submissions without returning complete coverage",async()=>{
@@ -187,4 +189,30 @@ test("full history refuses all Codex evidence when no assistant-linked source pa
  const h=historyReviewFixture();h.noPatch();
  await assert.rejects(h.run(),/no retrieved source patch linked to an assistant reply/);
  assert.equal(h.requests.length,0);
+});
+
+
+test("unchanged validated history batches are reused and appended text is reviewed",async()=>{
+ const h=historyReviewFixture(),entries=new Map();
+ const checkpoint={digest:async(kind,value)=>JSON.stringify([kind,value]),get:id=>entries.get(id),put:async(id,v)=>entries.set(id,v)};
+ const first=await h.run(undefined,undefined,checkpoint);
+ const initial=h.requests.length;
+ const repeat=await h.run(undefined,undefined,checkpoint);
+ assert.equal(h.requests.length,initial);
+ assert.equal(repeat.coverage.completedBatches,first.coverage.completedBatches);
+ assert.deepEqual(Array.from(repeat.analyzed),Array.from(first.analyzed));
+ const newPlan=h.plan([...h.msgs,{key:"u3",role:"user",text:"New requirement"},{key:"a3",role:"assistant",text:"New response"}]);
+ await h.run(newPlan,undefined,checkpoint);
+ assert.ok(h.requests.length>initial);
+ assert.ok(h.requests.length<initial+newPlan.batches.length);
+ assert.ok(h.requests.slice(initial).some(p=>p.historyBatch.records.some(r=>r.text==="New response")));
+});
+test("completed batches survive a later bridge failure and resume without repeating old requests",async()=>{
+ const h=historyReviewFixture(),entries=new Map();
+ const checkpoint={digest:async(kind,value)=>JSON.stringify([kind,value]),get:id=>entries.get(id),put:async(id,v)=>entries.set(id,v)};
+ h.fail(2);await assert.rejects(h.run(undefined,undefined,checkpoint),/Bridge failed/);
+ assert.equal(entries.size,1);
+ h.fail(0);const result=await h.run(undefined,undefined,checkpoint);
+ assert.equal(result.coverage.completedBatches,result.coverage.batches);
+ assert.equal(h.requests.filter(p=>p.historyBatch.index===1).length,1);
 });

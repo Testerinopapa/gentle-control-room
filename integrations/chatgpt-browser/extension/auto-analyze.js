@@ -116,7 +116,45 @@ function requestNativeCodex(message,job,timeoutMs=195_000,onProgress=null){
 // Execute all chronological batches through the existing read-only bridge.
 // Consent is rechecked before each request and accepting each result.
 // Publication is separate: no partial run can be marked complete here.
-async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
+
+// Session-only checkpoint of already validated model reviews, keyed by the
+// exact input digest and conversation. No raw history, patches or drafts are
+// retained. The browser session retains progress through worker restarts.
+const HISTORY_CHECKPOINT="gcrHistoryCheckpointV1",HISTORY_CHECKPOINT_BYTES=1500000;
+async function historyCheckpoint(url,requireConsent){
+  const key=await autoAnalysisKey(url);
+  const storage=chrome.storage?.session;
+  if(!key||!storage?.get||!storage?.set)return null;
+  let data;
+  try{data=(await storage.get(HISTORY_CHECKPOINT))[HISTORY_CHECKPOINT];}catch{return null;}
+  const entries=data?.key===key&&Array.isArray(data.entries)?data.entries:[];
+  const clean=report=>({
+    version:report.version,summary:report.summary,limitations:report.limitations,
+    ...(report.tasks?{tasks:report.tasks.map(({id,title,objective,implementation,status,verification,practices,blocker,evidence})=>({id,title,objective,implementation,status,verification,practices,blocker,evidence}))}:{}),
+    findings:report.findings.map(({id,kind,title,observation,hypothesis,impact,evidence})=>({id,kind,title,observation,hypothesis,impact,evidence})),
+    actions:(report.actions||[]).map(({findingId,kind,priority,title,destination,validation})=>({findingId,kind,priority,title,destination,validation})),
+    ...(report.codeAssessment?{codeAssessment:report.codeAssessment}:{}),
+    ...(report.approachAssessment?{approachAssessment:report.approachAssessment}:{}),
+    ...(report.clientCopy?{clientCopy:report.clientCopy}:{})
+  });
+  return {
+    digest:async(kind,value)=>autoDigest(JSON.stringify(["history-review-v1",kind,value])),
+    get:id=>entries.find(e=>e.id===id)?.value||null,
+    async put(id,value){
+      await requireConsent();
+      const safe=value.reports?{...value,reports:value.reports.map(r=>({...r,report:clean(r.report)}))}:clean(value);
+      const next={id,value:safe};
+      if(new TextEncoder().encode(JSON.stringify(next)).length>HISTORY_CHECKPOINT_BYTES)return;
+      const previous=entries.findIndex(e=>e.id===id);
+      if(previous>=0)entries.splice(previous,1);
+      entries.push(next);
+      while(entries.length&&new TextEncoder().encode(JSON.stringify({key,entries})).length>HISTORY_CHECKPOINT_BYTES)entries.shift();
+      try{await storage.set({[HISTORY_CHECKPOINT]:{key,entries}});}catch{/* Optional cache; quota cannot prevent analysis. */}
+    }
+  };
+}
+
+async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{},checkpoint=null){
   if(!Array.isArray(plan?.batches)||!plan.batches.length||plan.coverage?.batches!==plan.batches.length)
     throw Error("Invalid full-history batch plan.");
   const reports=[],analyzed=new Set(),unavailable=new Set();
@@ -156,6 +194,16 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
   for(const [i,batch] of plan.batches.entries()){
     if(batch.index!==i+1)throw Error("History batch order changed.");
     await requireConsent();onProgress(i+1,plan.batches.length);
+    const id=checkpoint?await checkpoint.digest("batch",batch):null;
+    const cached=id&&checkpoint.get(id);
+    if(cached){
+      reports.push(...cached.reports);
+      for(const key of cached.analyzed)analyzed.add(key);
+      hasSourceLink=hasSourceLink||cached.hasSourceLink;
+      completed++;submissions+=cached.reports.length;
+      continue;
+    }
+    const firstReport=reports.length;
     const commits=Object.create(null),events=[];
     for(const key of batch.commitKeys){
       const [repository,sha]=key.split("@");
@@ -182,13 +230,28 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
       await submit(GcrCodexEvidence.buildHistoryBatch(batch,{}));
       for(const [key,commit] of Object.entries(commits)){
         const linkBatch={index:batch.index,records:batch.records.filter(r=>r.kind==="commit-reference"&&r.commit===key),commitKeys:[key]};
+        // Pack several files into each bounded review instead of launching
+        // a fresh Codex process for every file of a large commit.
+        const build=files=>GcrCodexEvidence.buildHistoryBatch(linkBatch,{
+          commits:{[key]:{...commit,files}},events:events.filter(e=>e.repository+"@"+e.commitSha===key)
+        });
+        let files=[],packed=null;
         for(const file of commit.files){
           await requireConsent();
-          await submit(GcrCodexEvidence.buildHistoryBatch(linkBatch,{
-            commits:{[key]:{...commit,files:[file]}},events:events.filter(e=>e.repository+"@"+e.commitSha===key)
-          }));
+          try{packed=build([...files,file]);files.push(file);}
+          catch(e){
+            if(!/too large for a single Codex review/.test(String(e?.message))||!packed)throw e;
+            await submit(packed);files=[file];packed=build(files);
+          }
         }
+        if(packed)await submit(packed);
       }
+    }
+    if(id&&batch.commitKeys.every(k=>Object.hasOwn(commits,k))){
+      const localAnalyzed=batch.commitKeys.filter(k=>commits[k]?.files?.some(f=>typeof f.patch==="string"&&f.patch.trim()));
+      const localSource=batch.records.some(r=>r.kind==="commit-reference"&&r.role==="assistant"&&commits[r.commit]?.files?.some(f=>isSource(f.path)&&f.patch?.trim()));
+      // Only cache fully available batches. Failed GitHub lookups stay retryable.
+      await checkpoint.put(id,{reports:reports.slice(firstReport),analyzed:localAnalyzed,hasSourceLink:localSource});
     }
     completed++;
   }
@@ -202,7 +265,7 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
 // Balanced reduction avoids a latest-batch-only report and avoids repeatedly
 // passing an increasingly large accumulated transcript into the bridge.
 // A failed reduction never returns a complete consolidated report.
-async function consolidateHistoryReports(review,job,requireConsent){
+async function consolidateHistoryReports(review,job,requireConsent,checkpoint=null){
   if(!Array.isArray(review?.reports)||!review.reports.length||
       review.coverage?.completedBatches!==review.coverage?.batches||
       review.coverage?.submissions!==review.reports.length)
@@ -219,11 +282,15 @@ async function consolidateHistoryReports(review,job,requireConsent){
       const left=nodes[i],right=nodes[i+1];
       const synthesis=historySynthesisPayload(left,right);
       await requireConsent();
+      const id=checkpoint?await checkpoint.digest("synthesis",synthesis.json):null;
+      const cached=id&&checkpoint.get(id);
+      if(cached){next.push({firstBatch:left.firstBatch,lastBatch:right.lastBatch,report:cached});continue;}
       const result=await requestNativeCodex({type:"codex_analyze",version:1,approved:true,evidence:synthesis.json},job);
       const problem=codexResponseProblem(result);
       if(problem)throw Error(problem);
       await requireConsent();
       const formatted=formatActionableReport(result.output,synthesis.payload,synthesis.validatedPatchRefs);
+      if(id)await checkpoint.put(id,formatted.report);
       next.push({firstBatch:left.firstBatch,lastBatch:right.lastBatch,report:formatted.report});
     }
     nodes=next;
@@ -270,9 +337,10 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
     const plan=GcrCodexEvidence.planHistoryBatches(history);
     if(!plan.batches.some(b=>b.records.some(r=>r.kind==="commit-reference"&&r.role==="assistant")))
       throw Error("No explicit assistant commit links in the complete conversation. Nothing sent for analysis.");
-    const review=await reviewHistoryBatches(plan,job,requireConsent,(i,total)=>{job.status="Analyzing history batch "+i+" of "+total+"…";});
+    const checkpoint=await historyCheckpoint(url,requireConsent);
+    const review=await reviewHistoryBatches(plan,job,requireConsent,(i,total)=>{job.status="Analyzing history batch "+i+" of "+total+"…";},checkpoint);
     job.status="Consolidating all history batches…";
-    const report=await consolidateHistoryReports(review,job,requireConsent);
+    const report=await consolidateHistoryReports(review,job,requireConsent,checkpoint);
     const cited=[...new Set([...(report.tasks||[]),...report.findings].flatMap(x=>x.evidence.filter(e=>e.commit&&review.analyzed.includes(e.commit)).map(e=>e.commit)))].slice(0,8);
     const verification=[];
     for(const key of cited){
