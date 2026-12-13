@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** AR-04 verified across successive live turns; terminal stopping and reporting verification remain  
+**Status:** Compact prompt verified across successive live turns; literal proceed evaluated and deferred; stopping and reporting verification remain  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -68,13 +68,13 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-02 | Record baseline and lessons | Done | This tracker exists in the repository. |
 | AR-03 | Trace original prompt and submission lifecycle | Done | Identify every dependency on the request ID, response status, prior reply, and analysis data. No behavior change. |
 | AR-04 | Shorten generated message with the existing engine | Done | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
-| AR-05 | Evaluate literal `proceed` compatibility | Next | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
+| AR-05 | Evaluate literal `proceed` compatibility | Done — retain compact prompt | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
-| AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
+| AR-07 | Confirm reporting remains independent | Next | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
 
 ### Next action
 
-Evaluate whether a literal `proceed` can preserve request identity and reporting without a new execution path. Retain the verified compact prompt unless a narrowly scoped alternative can be justified. Terminal stopping and independent reporting still need verification.
+Review available evidence for independent CodeAnalyzer capture/reporting during the compact-prompt run. Then exercise the existing terminal-stop protocol when no independent work remains. Keep the compact prompt unchanged; do not introduce literal proceed without a separately justified identity migration.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -117,6 +117,17 @@ Only three prose lines in `projectLoopPrompt()` were shortened: the continuation
 
 **Verification:** Checked the source diff and preserved prompt-contract assertions. The compact prompt was received in the live ChatGPT conversation after the change, including its request ID, context blocks and final-status instructions. A second compact continuation request with a distinct UUID, incremented continuation step, and the first step's actual reply and next action was then received in the same live conversation. This demonstrates receipt acknowledgement and progression across successive turns. Terminal stopping, exhaustive duplicate protection and reporting publication have not yet been independently observed. [Automated validation](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49068653597) was completed (success) at the time of this update. Optional evidence may still make an individual prompt long. Literal `proceed` is not implemented by this change.
 
+## AR-05 — Literal proceed compatibility (decision)
+
+Reviewed the actual compact-prompt source at [bfe6247](https://github.com/Testerinopapa/gentle-control-room/commit/bfe62471ac34290570387f76d799ea47a5f7a45a), including the existing structured reader.
+
+- **Receipt and reply ownership:** `projectLoopPage()` matches the UUID in the latest user text; its fingerprint contains text, not unique message identity. Repeated identical `proceed` text cannot establish ownership or distinguish a manual send, stale receipt, or a new automatic request.
+- **Reporting:** `completedLoopHistory()` requires exactly one matching first-line UUID and uses it to capture the completed history prefix and deduplicate reporting. A text-only replacement would remove this boundary.
+- **Human context:** `projectStateMerge()` and the visible human-request collection exclude generated requests by their UUID header. Plain `proceed` cannot be reliably distinguished from actual owner instructions.
+- **Potential future reuse:** The structured reader already returns a stable role/message-ID key. A future identity migration could use that existing capability, but would need reliable correlation with the actual send, persisted receipt ownership, compatible reporting boundaries, and a way to retain the response-status and recovery instructions. The restored engine does not currently provide that correlation. Do not infer it from equal text or add a parallel classifier.
+
+**Decision:** A literal `proceed` is not a safe isolated prompt edit. Keep the verified compact prompt. No runtime changes or new dependency. AR-05 is complete as a compatibility evaluation, not as implementation of literal proceed. If the owner requires that exact text, explain the dependency change and seek direction before altering the identity mechanism. No new live test was required for this source-only decision.
+
 ## Change log
 
 | Date | Evidence | Outcome |
@@ -130,6 +141,8 @@ Only three prose lines in `projectLoopPrompt()` were shortened: the continuation
 | 2026-12-13 | AR-03 | Traced the restored submission, response-status and independent reporting contracts. Identified the narrow prompt-only change for AR-04. |
 
 | 2026-12-13 | [bfe6247](https://github.com/Testerinopapa/gentle-control-room/commit/bfe62471ac34290570387f76d799ea47a5f7a45a) | Shortened prompt prose only; original continuation engine retained. Compact prompt delivered in two successive live turns; automated validation passed. Terminal stopping and reporting still unverified. |
+
+| 2026-12-13 | AR-05 | Evaluated literal proceed against receipt, reporting and human-context contracts; retained working compact prompt. |
 
 ## Update this tracker after each meaningful change
 
