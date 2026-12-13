@@ -210,7 +210,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   // Require a turn-local completion control before clarifying a reply
   // that has no explicit final project status.
   const replyTurn=last?.role==="assistant"?(last.el.closest?.('article[data-testid^="conversation-turn-"],article[data-turn="assistant"],[data-turn-key]')||last.el):null;
-  const completionSelector='[data-testid="copy-turn-action-button"],[data-testid="good-response-turn-action-button"],[data-testid="bad-response-turn-action-button"],[data-testid="regenerate-turn-action-button"]';
+  const completionSelector='[data-testid="copy-turn-action-button"],[data-testid="good-response-turn-action-button"],[data-testid="bad-response-turn-action-button"],[data-testid="regenerate-turn-action-button"],button[aria-label="Copy response"],button[aria-label="Good response"],button[aria-label="Bad response"],button[aria-label="Regenerate response"],button[aria-label="Try again"]';
   const replyComplete=Boolean(replyTurn&&[...replyTurn.querySelectorAll(completionSelector)].some(el=>visible(el)&&!el.disabled&&el.getAttribute("aria-disabled")!=="true"));
   const generating=[...document.querySelectorAll('[data-testid="stop-button"],[data-testid="stop-generating-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"],[data-is-streaming="true"]')].some(rendered);
   const approval=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].some(visible)||
@@ -230,9 +230,15 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const wait=/^Wait:\s+(.{3,500})$/i.exec(lastLine);
   const natural=next?"CONTINUE":wait?"WAIT":/^(?:Project complete\.)$/i.test(lastLine)?"DONE":/^Human testing needed\.$/i.test(lastLine)?"HUMAN_TEST":/^Blocked\.$/i.test(lastLine)?"BLOCKED":null;
   const status=ownUser?(natural||(legacy&&legacy[1]===token?legacy[2]:null)):null;
+  // Some layouts omit the old turn-action test IDs. An explicit final
+  // status in the latest reply plus an idle, uniquely identified composer
+  // is a second completion signal, subject to a longer stability check.
+  // Generic commentary and recommendations without a final status cannot
+  // use this fallback.
+  const finalStatusReady=Boolean(natural&&last?.role==="assistant"&&user&&editors.length===1&&!generating&&!approval&&!interrupted&&answer.length<=24000);
   const context=answer.replace(/(?:^|\n)GCR_LOOP [a-f0-9-]{36} (?:CONTINUE|DONE|HUMAN_TEST|BLOCKED)\s*$/,"").trim().slice(-1800);
   const replyReason=!root?"multiple-transcripts":!last?"no-visible-messages":last.role!=="assistant"?"last-message-is-user":!answer?"empty-assistant-body":null;
-  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,latestUserText:userText.slice(0,4000),userTextTruncated:userText.length>4000,replyText:answer.slice(0,24000),replyTruncated:answer.length>24000,userBoundary,userMessageId,priorAssistantBoundary,latestAssistantBoundary,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
+  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,finalStatusReady,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,latestUserText:userText.slice(0,4000),userTextTruncated:userText.length>4000,replyText:answer.slice(0,24000),replyTruncated:answer.length>24000,userBoundary,userMessageId,priorAssistantBoundary,latestAssistantBoundary,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
  }
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
@@ -240,7 +246,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
  if(!["send","sendExisting"].includes(mode)||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||(mode==="send"&&state.draft)||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent.",notClicked:true};
  const clarification=typeof prompt==="string"&&prompt.includes("Do not perform any new work in this clarification.");
  const simple=prompt==="proceed";
- if(simple&&!state.replyComplete)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
+ if(simple&&!state.replyComplete&&!state.finalStatusReady)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
  if(clarification&&!state.replyComplete&&!state.status)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
  const editor=state.editors[0];
  // The generated request is inserted once. Rich-text editors may represent
@@ -277,7 +283,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   await new Promise(r=>setTimeout(r,i===0?1000:300));
   if(!same())return {error:"Conversation changed; check the draft."};
   const fresh=snapshot();
-  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted||(clarification&&!fresh.replyComplete&&!fresh.status)||(simple&&!fresh.replyComplete))return {error:"Conversation changed; check the draft."};
+  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted||(clarification&&!fresh.replyComplete&&!fresh.status)||(simple&&!fresh.replyComplete&&!fresh.finalStatusReady))return {error:"Conversation changed; check the draft."};
   if(fresh.editors.length!==1){reason="Composer not uniquely available after insertion.";continue;}
   const el=fresh.editors[0];
   if(!matches(el)){reason="Inserted prompt could not be verified.";continue;}
@@ -332,13 +338,21 @@ async function projectLoopSimpleTick(s,snap){
   return pause("The conversation received a different user message.");
  }
  if(s.missingSince)await projectLoopPatch(s.id,{missingSince:null});
- if(snap.generating||!snap.hasReply||snap.role!=="assistant"||!snap.replyComplete){
-  if(s.stable)await projectLoopPatch(s.id,{stable:null});
+ if(snap.generating||!snap.hasReply||snap.role!=="assistant"){
+  const message=snap.generating?"Waiting for ChatGPT to finish…":"Waiting for the latest assistant reply…";
+  if(s.stable||s.unconfirmed||s.message!==message)await projectLoopPatch(s.id,{stable:null,unconfirmed:null,message});
   return;
  }
  if(snap.draft)return pause("There is an unsent draft.");
- if(!s.stable||s.stable.signature!==snap.signature)return projectLoopPatch(s.id,{stable:{signature:snap.signature,at:Date.now()}});
- if(Date.now()-s.stable.at<4000)return;
+ if(!snap.replyComplete&&!snap.finalStatusReady){
+  const message="Waiting for a finished reply: completion controls or explicit final status not detected.";
+  if(s.unconfirmed?.signature===snap.signature&&Date.now()-s.unconfirmed.at>=60000)return pause("Could not confirm that the latest reply is finished. Nothing was sent.");
+  if(s.unconfirmed?.signature!==snap.signature||s.stable||s.message!==message)await projectLoopPatch(s.id,{stable:null,unconfirmed:{signature:snap.signature,at:Date.now()},message});
+  return;
+ }
+ const completionMode=snap.replyComplete?"controls":"final-status";
+ if(!s.stable||s.stable.signature!==snap.signature||s.stable.completionMode!==completionMode)return projectLoopPatch(s.id,{unconfirmed:null,stable:{signature:snap.signature,at:Date.now(),completionMode},message:completionMode==="controls"?"Reading the latest reply…":"Final status detected · confirming the reply is settled…"});
+ if(Date.now()-s.stable.at<(completionMode==="controls"?4000:15000))return;
  const decision=projectLoopDecision(snap);
  if(decision==="done")return projectLoopPatch(s.id,{phase:"done",message:"Project reported complete."});
  if(decision!=="proceed")return pause("ChatGPT needs input, is blocked, or has not proposed a clear next action. See its latest reply.");
