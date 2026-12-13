@@ -58,9 +58,9 @@ function historyReviewFixture(){
  const evidenceSource=readFileSync(new URL("../extension/codex-evidence.js",import.meta.url),"utf8");
  const reportSource=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8");
  const key="owner/repo@"+sha,requests=[];
- let denied=false,failAt=0,patchSize=10,extraFiles=0;
+ let denied=false,failAt=0,patchSize=10,extraFiles=0,noPatch=false;
  const ctx=vm.createContext({chrome:{},TextEncoder,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,
- fetchExplicitCommit:async(repository,sha)=>({status:"retrieved",repository,sha,files:Array.from({length:extraFiles+1},(_,i)=>({path:"src/file"+i+".js",patch:"@@ -0,0 +1 @@\n+"+"x".repeat(patchSize)}))}),
+ fetchExplicitCommit:async(repository,sha)=>noPatch?{status:"unavailable",files:[]} : ({status:"retrieved",repository,sha,files:Array.from({length:extraFiles+1},(_,i)=>({path:"src/file"+i+".js",patch:"@@ -0,0 +1 @@\n+"+"x".repeat(patchSize)}))}),
  send:async message=>{
    const p=JSON.parse(message.evidence);requests.push(p);
    if(failAt===requests.length)return {ok:false,error:"Bridge failed"};
@@ -72,7 +72,7 @@ function historyReviewFixture(){
  const plan=messages=>ctx.GcrCodexEvidence.planHistoryBatches({ok:true,truncated:false,coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:messages.length},messages});
  const allowed=async()=>{if(denied)throw Error("Consent revoked");};
  const msgs=[{key:"u1",role:"user",text:"Original goal "+"z".repeat(42000)},{key:"a1",role:"assistant",text:"Saved https://github.com/owner/repo/commit/"+sha},{key:"u2",role:"user",text:"New requirement"},{key:"a2",role:"assistant",text:"Finished"}];
- return {run:(p=plan(msgs),progress)=>run(p,{},allowed,progress),plan,requests,msgs,key,deny:()=>{denied=true;},fail:n=>{failAt=n;},size:(n,f)=>{patchSize=n;extraFiles=f;}};
+ return {run:(p=plan(msgs),progress)=>run(p,{},allowed,progress),plan,requests,msgs,key,deny:()=>{denied=true;},fail:n=>{failAt=n;},size:(n,f)=>{patchSize=n;extraFiles=f;},noPatch:()=>{noPatch=true;}};
 }
 test("history reviews submit every batch in chronological order including context-only batches",async()=>{
  const h=historyReviewFixture(),result=await h.run();
@@ -168,4 +168,10 @@ test("manual Analyze routes complete history through all batches and publishes o
  assert.ok(calls[1].func.toString().includes("readHistory"));
  capable=false;await assert.rejects(run(9,url),/Reinstall the updated native host/);
  assert.equal(saved.length,1);assert.equal(calls.length,2);
+});
+
+test("full history refuses all Codex evidence when no assistant-linked source patch is retrievable",async()=>{
+ const h=historyReviewFixture();h.noPatch();
+ await assert.rejects(h.run(),/no retrieved source patch linked to an assistant reply/);
+ assert.equal(h.requests.length,0);
 });

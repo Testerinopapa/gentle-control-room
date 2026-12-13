@@ -2113,7 +2113,7 @@ function oneClickFixture() {
       { role: "assistant", text: "Implemented " + COMMIT }] },
     diagnostics: { discovered: 1, retrieved: 1, sourceFiles: ["src/feature.ts"], unavailable: 0, metadataOnly: 0, omitted: 0 } };
 }
-async function oneClickPanel({ response = oneClickFixture(), capability = { ok: true, codexAnalyze: true, protocolVersion: 1, actionableReportVersion: 1 } } = {}) {
+async function oneClickPanel({ response = oneClickFixture(), capability = { ok: true, codexAnalyze: true, protocolVersion: 1, actionableReportVersion: 1, historyAnalysisVersion: 1 } } = {}) {
   const h = harness(), dom = new JSDOM(markup), doc = dom.window.document, messages = [];
   const url="https://chatgpt.com/c/test-conversation";
   const native=payload=>{
@@ -2124,14 +2124,15 @@ async function oneClickPanel({ response = oneClickFixture(), capability = { ok: 
       actions:[{findingId:"F1",kind:"project-rule",priority:"high",title:"Verify edits",destination:"AGENTS.md",content:"Run the relevant test before reporting success.",validation:"Check that the report includes actual test results."}]
     })};
   };
-  const worker=vm.createContext({URL,Date,TextEncoder,setTimeout,clearTimeout,crypto:{randomUUID,subtle:webcrypto.subtle},REPOSITORY:/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,eligible:u=>u===url,testConversationGitHub:async()=>response,storeAnalyzedReport:async()=>({ok:true,delivery:"accepted"}),
-    chrome:{tabs:{get:async()=>({id:9,url})},storage:{session:{get:async()=>({})}},runtime:{connectNative(host){
+  const history={ok:true,truncated:false,messages:response.snapshot.messages.map((m,i)=>({...m,key:m.role+":"+i})),coverage:{verifiedComplete:true,retrievedComplete:true,historyMode:"all-visible-text",visibleMessages:response.snapshot.messages.length}};
+  const worker=vm.createContext({URL,Date,TextEncoder,setTimeout,clearTimeout,crypto:{randomUUID,subtle:webcrypto.subtle},REPOSITORY:/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,eligible:u=>u===url,fetchExplicitCommit:async(repository,sha)=>response.data.commits[repository+"@"+sha],fetchCommitVerification:async()=>null,storeAnalyzedReport:async()=>({ok:true,delivery:"accepted"}),
+    chrome:{scripting:{executeScript:async arg=>arg.files?[]:[{result:history}]},tabs:{get:async()=>({id:9,url})},storage:{session:{get:async()=>({})}},runtime:{connectNative(host){
       assert.equal(host,"org.gentlecontrolroom.chatgpt");
       let receive;
       return {onMessage:{addListener(fn){receive=fn;}},onDisconnect:{addListener(){}},postMessage(payload){receive(native(payload));},disconnect(){}};
     }}}});
   vm.runInContext(codexEvidence+"\n"+sharedReport+"\n"+autoSource,worker);
-  const runner=vm.runInContext("runBackgroundAnalysis",worker);
+  const runner=vm.runInContext("runFullHistoryAnalysis",worker);
   vm.runInNewContext(codexEvidence+"\n"+panel,{
     document:doc,Option:dom.window.Option,Date,TextEncoder,setInterval(){},clearInterval(){},
     chrome:{runtime:{sendMessage:async message=>message.type==="runCodexAnalysis"?runner(message.tabId,message.url).catch(e=>({ok:false,error:e.message})):message.type==="getAutoAnalyze"?{ok:true,allowed:true,enabled:false}:h.send(message)},
@@ -2196,18 +2197,28 @@ test("old compatible host without actionable output support is not sent evidence
   try {
     await p.click();
     assert.deepEqual(p.messages, [{ type: "codex_capabilities", version: 1 }]);
-    assert.match(p.doc.getElementById("codex-status").textContent, /enable actionable improvement reports/);
+    assert.match(p.doc.getElementById("codex-status").textContent, /enable full-history analysis/);
   } finally { p.dom.window.close(); }
 });
-test("single click does not submit when stage 2 has no explicit source link", async () => {
+test("single click does not submit evidence when history has no assistant commit link", async () => {
   const response = oneClickFixture();
   response.snapshot.messages[1].text = "Done.";
   const p = await oneClickPanel({ response });
   try {
     await p.click();
-    assert.equal(p.messages.length, 0);
-    assert.match(p.doc.getElementById("codex-status").textContent, /Stage 2 check failed/);
+    assert.deepEqual(p.messages, [{ type: "codex_capabilities", version: 1 }]);
+    assert.match(p.doc.getElementById("codex-status").textContent, /No explicit assistant commit links/);
   } finally { p.dom.window.close(); }
+});
+test("single click refuses to send text without retrieved assistant-linked source patches", async () => {
+  const response=oneClickFixture();
+  response.data.commits={};
+  const p=await oneClickPanel({response});
+  try{
+    await p.click();
+    assert.deepEqual(p.messages,[{type:"codex_capabilities",version:1}]);
+    assert.match(p.doc.getElementById("codex-status").textContent,/no retrieved source patch linked to an assistant reply/i);
+  }finally{p.dom.window.close();}
 });
 test("legacy native host rejection never receives coding evidence", async () => {
   const p = await oneClickPanel({ capability: { ok: false } });

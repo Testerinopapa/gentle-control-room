@@ -122,6 +122,22 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
   const reports=[],analyzed=new Set(),unavailable=new Set();
   let completed=0,submissions=0,hasSourceLink=false;
   const isSource=path=>/\.(?:[cm]?[jt]sx?|py|cs|rs|go|java|kt|rb|php|cpp|c|h|sql|ps1|sh|html|css|xaml)$/i.test(path);
+  // Preserve the source-backed gate before sending any conversation text.
+  const assistantKeys=[...new Set(plan.batches.flatMap(b=>b.records.filter(r=>r.kind==="commit-reference"&&r.role==="assistant").map(r=>r.commit)))];
+  const preflight=new Map();
+  for(const key of assistantKeys){
+    await requireConsent();
+    const [repository,sha]=key.split("@");
+    if(!REPOSITORY.test(repository||"")||!COMMIT_SHA.test(sha||"")||key!==repository+"@"+sha)
+      throw Error("Invalid history commit reference.");
+    let commit;
+    try{commit=await fetchExplicitCommit(repository,sha);}catch{}
+    await requireConsent();
+    if(commit?.status==="retrieved"&&Array.isArray(commit.files)&&commit.files.some(f=>isSource(f.path)&&typeof f.patch==="string"&&f.patch.trim())){
+      preflight.set(key,commit);break;
+    }
+  }
+  if(!preflight.size)throw Error("Full history has no retrieved source patch linked to an assistant reply. Nothing sent to Codex.");
   const submit=async evidence=>{
     const payload=JSON.parse(evidence.json);
     await requireConsent();
@@ -147,7 +163,7 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{}){
         throw Error("Invalid history commit reference.");
       await requireConsent();
       let commit;
-      try{commit=await fetchExplicitCommit(repository,sha);}
+      try{commit=preflight.has(key)?preflight.get(key):await fetchExplicitCommit(repository,sha);}
       catch{unavailable.add(key);continue;}
       await requireConsent();
       if(commit?.status!=="retrieved"||!Array.isArray(commit.files)||!commit.files.length){
