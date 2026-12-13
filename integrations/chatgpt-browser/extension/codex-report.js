@@ -205,7 +205,8 @@ function normalizeProjectCheckpoint(value){
   if(Object.values(clean).reduce((n,s)=>n+s.length,0)>850)return null;
   // Never allow a data field to activate the sender's literal recovery marker.
   if(Object.values(clean).some(s=>s.includes("Do not perform any new work in this clarification.")))return null;
-  return {version:1,...clean};
+  const checkpoint={version:1,...clean};
+  return JSON.stringify(checkpoint).length<=1150?checkpoint:null;
 }
 
 function historySynthesisPayload(left,right){
