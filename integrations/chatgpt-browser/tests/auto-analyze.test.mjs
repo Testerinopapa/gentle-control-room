@@ -273,3 +273,32 @@ test("Pi-style checkpoints survive history synthesis but stay out of exported re
  assert.equal(validate(JSON.stringify({...input,projectCheckpoint:{...state,goal:"x".repeat(161)}}),batch).report.projectCheckpoint,undefined);
  assert.equal(validate(JSON.stringify(input),{commits:{}}).report.projectCheckpoint,undefined);
 });
+
+test("an interrupted split batch resumes only missing exact submissions",async()=>{
+ const reference=historyReviewFixture();reference.size(22000,12);
+ const full=await reference.run();
+ const splitIndex=reference.requests.findIndex(p=>p.historyBatch.records.some(r=>r.kind==="commit-reference")&&Object.keys(p.commits).length===0);
+ assert.ok(splitIndex>=0,"fixture must produce a split text-only submission");
+ // Fail after the split text and first patch pack succeeded.
+ const failingIndex=splitIndex+2;
+ assert.ok(failingIndex<reference.requests.length);
+ assert.equal(reference.requests[failingIndex].historyBatch.index,reference.requests[splitIndex].historyBatch.index);
+ const h=historyReviewFixture();h.size(22000,12);
+ const entries=new Map();
+ const checkpoint={digest:async(kind,value)=>JSON.stringify([kind,value]),get:id=>entries.get(id),put:async(id,v)=>entries.set(id,v)};
+ h.fail(failingIndex+1);
+ await assert.rejects(h.run(undefined,undefined,checkpoint),/Bridge failed/);
+ const first=h.requests.slice();
+ h.fail(0);
+ const result=await h.run(undefined,undefined,checkpoint);
+ const retried=h.requests.slice(first.length);
+ assert.equal(retried.length,reference.requests.length-failingIndex);
+ assert.deepEqual(retried.map(p=>JSON.stringify(p)),reference.requests.slice(failingIndex).map(p=>JSON.stringify(p)));
+ assert.equal(result.coverage.completedBatches,full.coverage.completedBatches);
+ assert.equal(result.coverage.submissions,full.coverage.submissions);
+ assert.deepEqual(Array.from(result.analyzed),Array.from(full.analyzed));
+ // No extra calls when the same history is analyzed again.
+ const count=h.requests.length;
+ await h.run(undefined,undefined,checkpoint);
+ assert.equal(h.requests.length,count);
+});

@@ -177,15 +177,24 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{},ch
     }
   }
   if(!preflight.size)throw Error("Full history has no retrieved source patch linked to an assistant reply. Nothing sent to Codex.");
-  const submit=async evidence=>{
+  const submit=async (evidence,cacheSplit=false)=>{
     const payload=JSON.parse(evidence.json);
     await requireConsent();
-    const result=await requestNativeCodex({type:"codex_analyze",version:1,approved:true,evidence:evidence.json},job);
-    const problem=codexResponseProblem(result);
-    if(problem)throw Error(problem);
+    // Large batches can require several independent Codex submissions. Save
+    // each validated split by its exact evidence digest, so an interrupted
+    // batch does not repeat already successful work on retry.
+    const id=cacheSplit&&checkpoint?await checkpoint.digest("split-submission",evidence.json):null;
+    let report=id&&checkpoint.get(id);
     await requireConsent();
-    const formatted=formatActionableReport(result.output,payload);
-    const report=reconcileCodeChangeUnits(formatted.report,payload);
+    if(!report){
+      const result=await requestNativeCodex({type:"codex_analyze",version:1,approved:true,evidence:evidence.json},job);
+      const problem=codexResponseProblem(result);
+      if(problem)throw Error(problem);
+      await requireConsent();
+      const formatted=formatActionableReport(result.output,payload);
+      report=reconcileCodeChangeUnits(formatted.report,payload);
+      if(id)await checkpoint.put(id,report);
+    }
     for(const [key,commit] of Object.entries(payload.commits))
       if(commit.files?.some(f=>typeof f.patch==="string"&&f.patch.trim()))analyzed.add(key);
     if(payload.conversationCorrelation.requests.some(r=>r.candidateCommits.some(c=>
@@ -228,7 +237,7 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{},ch
     else{
       // Review all original text first, then each linked source file.
       // No patch is silently removed to fit the bridge's input limit.
-      await submit(GcrCodexEvidence.buildHistoryBatch(batch,{}));
+      await submit(GcrCodexEvidence.buildHistoryBatch(batch,{}),true);
       for(const [key,commit] of Object.entries(commits)){
         const linkBatch={index:batch.index,records:batch.records.filter(r=>r.kind==="commit-reference"&&r.commit===key),commitKeys:[key]};
         // Pack several files into each bounded review instead of launching
@@ -242,10 +251,10 @@ async function reviewHistoryBatches(plan,job,requireConsent,onProgress=()=>{},ch
           try{packed=build([...files,file]);files.push(file);}
           catch(e){
             if(!/too large for a single Codex review/.test(String(e?.message))||!packed)throw e;
-            await submit(packed);files=[file];packed=build(files);
+            await submit(packed,true);files=[file];packed=build(files);
           }
         }
-        if(packed)await submit(packed);
+        if(packed)await submit(packed,true);
       }
     }
     if(id&&batch.commitKeys.every(k=>Object.hasOwn(commits,k))){

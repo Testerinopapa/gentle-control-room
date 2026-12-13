@@ -74,11 +74,13 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-08 | Remove copied context from prompt | Delivered live; successive continuation pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
 | AR-09 | Reuse Pi's structured context checkpoint | Open defect AR-BUG-01; automated checks passed | Existing history analysis produces a bounded local checkpoint covering goals, constraints, progress and next steps; no new analysis job or continuation gate. |
 
-| AR-BUG-01 | Locate and resolve missing project checkpoint | Open — root cause unknown | Trace the live checkpoint from analysis eligibility through generation, validation, persistence, retrieval and submission; identify the first failing stage with evidence before fixing it. |
+| AR-BUG-01 | Locate and resolve missing project checkpoint | Open — latest run rate-limited | Trace the live checkpoint from analysis eligibility through generation, validation, persistence, retrieval and submission; identify the first failing stage with evidence before fixing it. |
+
+| AR-10 | Reduce redundant Codex analysis | In progress — exact split-submission reuse | Avoid repeat model calls for identical validated evidence without weakening report coverage or independent repository review. |
 
 ### Next action
 
-AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation or code changes are justified by the latest usage/rate-limit message. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
+AR-10: verify the split-submission cache regression and retain existing full-history and repository review contracts. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -189,6 +191,16 @@ The owner now reports that manual analysis reached history batch 3 and then disp
 | 2026-12-13 | Owner supplied batch-3 interruption and exact UI status. | Confirmed reported manual-analysis usage/rate-limit blocker; no proof of a checkpoint storage or retrieval defect. Existing session-only history cache retains eligible completed batches by exact digest, subject to storage, eviction, complete patch retrieval and unchanged inputs. Retry after access returns; do not clear cache or restart unnecessarily. No runtime changes. |
 
 **Closure rule:** Do not close AR-BUG-01 on a successful build, a documentation commit, a new fallback prompt, or a proposed explanation. Record the established cause, correction, actual test results and live checkpoint evidence. If inaccessible runtime evidence is indispensable, state precisely what observation is missing instead of repeating installation or generic tests.
+
+## AR-10 — Reduce redundant Codex analysis
+
+Owner requested eliminating redundant analysis without breaking functionality. Existing history analysis already caches completed batches and synthesis nodes. Source inspection identified a smaller uncovered boundary: oversized history batches split into text-only and patch-pack submissions, but their cache entry is written only after the entire batch succeeds. If a later submission fails (including a Codex rate limit), earlier successful submissions within that batch are repeated on retry.
+
+**Change:** Reuse the existing session-only checkpoint storage and digest mechanism for individual validated split submissions. Cache by exact outbound evidence JSON, not merely commit or file name. Recheck consent before reuse, retain original coverage accounting and source-backed eligibility, and never cache failed/invalid model results. Completed-batch and synthesis caches are unchanged. Ordinary unsplit batches continue to use the existing batch cache. No extra model requests, native host change, UI change, or reporting-schema change.
+
+**Boundary:** Repository review includes repository-only evidence and targeted reassessment of prior concerns; it is not necessarily interchangeable with conversation analysis. Do not skip that review merely because a commit SHA appears in a conversation report. No evidence establishes how many duplicate calls the owner actually incurred. This change addresses a source-confirmed retry inefficiency, not the Codex allowance itself or all redundant model work.
+
+**Verification:** Added a focused regression simulating an interrupted split batch, then checking that only previously uncompleted exact submissions are sent and the complete report retains coverage. CI and live usage savings pending.
 
 ## Change log
 
