@@ -135,11 +135,17 @@ async function projectLoopRepository(target){
  const live=await probeAutoTab(target.id).catch(()=>null);
  const project=projectLoopRepositoryFrom(live?.ok?live:null,history);
  if(project)return project;
- // Reuse the existing bounded conversation scanner, which restores scroll.
- await chrome.scripting.executeScript({target:{tabId:target.id},files:["live-archiver-reader.js"]});
- const results=await chrome.scripting.executeScript({target:{tabId:target.id},func:async()=>globalThis.GcrLiveArchiverReader?.testRead()}).catch(()=>null);
- const scan=results?.[0]?.result;
- if(!scan?.ok)return null;
+ // Retrieve older project references without moving the viewport or
+ // relying on mounted message windows. Never fall back to a scrolling scan.
+ let scan;
+ try{
+  await chrome.scripting.executeScript({target:{tabId:target.id},files:["third_party/clarinet.js","structured-conversation-reader.js"]});
+  const results=await chrome.scripting.executeScript({target:{tabId:target.id},func:async expected=>globalThis.GcrStructuredConversationReader?.readHistory(expected),args:[target.url]});
+  scan=results?.[0]?.result;
+ }catch{}
+ const current=await chrome.tabs.get(target.id).catch(()=>null);
+ if(current?.url!==target.url)throw Error("The project conversation changed during history retrieval.");
+ if(!scan?.ok||scan.truncated!==false||scan.coverage?.verifiedComplete!==true||scan.coverage?.historyMode!=="all-visible-text")return null;
  return projectLoopRepositoryFrom(scan,history);
 }
 async function projectLoopPrepare(s){
