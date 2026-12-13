@@ -10,7 +10,7 @@ function harness(){
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
  let archive=[{raw:JSON.stringify(report)}],historyKeys=[ref],liveKeys=[],liveMessages=[],scanMessages=[],analyses=0,scanFailed=false;
- const historyCalls=[];
+ const historyCalls=[];const local=new Map();let localFailure=false,tabUrl="https://chatgpt.com/c/project";
  let analyzedReport=report,direct=null,sharedAnalyses=0,sendResult={clicked:true},analyzedKeys=null,analysisGate=null;
  const sent=[];
  const ctx=vm.createContext({
@@ -22,8 +22,8 @@ function harness(){
   ensureAutoTab:async()=>({token:"analysis-token",url:"https://chatgpt.com/c/project",seen:historyKeys}),rememberAuto:async(_s,p)=>{historyKeys=[...new Set([...historyKeys,...p.seen])];return {seen:historyKeys};},autoPatchState:async()=>{},
   repositoryReviewList:async()=>({shas:["a".repeat(40)],more:false}),reviewWindow:shas=>({head:shas[0],shas}),
   runRepositoryReview:async(repo,_window,_archive,permitted)=>{if(repo!==project||!await permitted())throw Error("Wrong project or stopped");analyses++;const raw=JSON.stringify({...analyzedReport,projectReview:{repository:project}});archive=[{raw},...archive];return {head:"a".repeat(40)};},
-  chrome:{storage:{local:{get:async()=>({})},session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
-   tabs:{get:async id=>({id,url:"https://chatgpt.com/c/project"})},
+  chrome:{storage:{local:{get:async key=>{if(localFailure)throw Error("Storage unavailable");return {[key]:local.get(key)};},set:async values=>{if(localFailure)throw Error("Storage unavailable");for(const [k,v] of Object.entries(values))local.set(k,JSON.parse(JSON.stringify(v)));}},session:{get:async key=>({[key]:state}),set:async values=>{state=Object.values(values)[0];}}},
+   tabs:{get:async id=>({id,url:tabUrl})},
    scripting:{executeScript:async ({args,files,func})=>{if(files){historyCalls.push(...files);return [];}if(String(func).includes("GcrStructuredConversationReader")){historyCalls.push("readHistory");assert.deepEqual(Array.from(args),["https://chatgpt.com/c/project"]);return [{result:scanFailed?{ok:false,reason:"http-403"}:{ok:true,truncated:false,coverage:{verifiedComplete:true,historyMode:"all-visible-text"},messages:scanMessages}}];}if(!args)throw Error("Unexpected scrolling scan");if(["send","sendExisting"].includes(args[1])){sent.push(args);return [{result:sendResult}];}return [{result:snapshot}];}},
    runtime:{getURL:path=>"chrome-extension://test/"+path},
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
@@ -31,7 +31,7 @@ function harness(){
  vm.runInContext(source,ctx);
  const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopEvidence,projectLoopPrepare,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},historyCalls,failScan:()=>{scanFailed=true;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},setAnalysisGate:gate=>{analysisGate=gate;},setAnalysisRunning:value=>{ctx.analysisRunning=value;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+ return {sent,run,panel,project,report,ref,local,setTabUrl:url=>{tabUrl=url;},failLocal:()=>{localFailure=true;},setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},historyCalls,failScan:()=>{scanFailed=true;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},setAnalysisGate:gate=>{analysisGate=gate;},setAnalysisRunning:value=>{ctx.analysisRunning=value;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
@@ -503,4 +503,39 @@ test("stopping while an independent analysis is running cannot send another cont
  await h.run.projectLoopTick();await h.run.handleProjectLoop({type:"projectLoopStop"},h.panel);
  h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.get().phase,"stopped");assert.equal(h.sent.length,0);
+});
+
+
+test("persistent user-request evidence survives a fresh Auto Run session without copying generated prompts",async()=>{
+ const h=harness();h.seed();
+ h.setSnapshot({context:"Ready.",userEvidence:[{text:"Build a library app."},{text:"Keep data local."},{text:"Request ID: 00000000-0000-0000-0000-000000000001\nGenerated continuation"}]});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ const first=h.local.get("gcrProjectStateV1");
+ assert.deepEqual(first[0].requests.map(r=>r.text),["Build a library app.","Keep data local."]);
+ assert.match(h.sent[0][3],/Saved user-request excerpts/);
+ assert.match(h.sent[0][3],/not a complete or authoritative project specification/);
+ h.seed("ready",{id:"restarted"});
+ h.setSnapshot({signature:"after-restart",userEvidence:[{text:"Add a search filter."}]});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.deepEqual(h.local.get("gcrProjectStateV1")[0].requests.map(r=>r.text),["Build a library app.","Keep data local.","Add a search filter."]);
+ assert.match(h.sent[1][3],/Keep data local/);
+ h.seed("ready",{id:"other",url:"https://chatgpt.com/c/other"});
+ h.setTabUrl("https://chatgpt.com/c/other");
+ h.setSnapshot({signature:"other",userEvidence:[{text:"Build a calendar."}]});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.match(h.sent[2][3],/Build a calendar/);assert.doesNotMatch(h.sent[2][3],/Build a library app/);
+});
+test("persistent request evidence is bounded and retains the first observed request",async()=>{
+ const h=harness();h.seed();
+ h.setSnapshot({userEvidence:[{text:"Original observed request"},...Array.from({length:10},(_,i)=>({text:"Correction "+i})),{text:"x".repeat(1700)}]});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ const rows=h.local.get("gcrProjectStateV1")[0].requests;
+ assert.equal(rows.length,8);assert.equal(rows[0].text,"Original observed request");
+ assert.equal(rows.at(-1).text.length,1500);assert.equal(rows.at(-1).truncated,true);
+});
+test("unavailable persistent storage does not interrupt continuation",async()=>{
+ const h=harness();h.seed();h.failLocal();
+ h.setSnapshot({userEvidence:[{text:"Build the project."}]});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.doesNotMatch(h.sent[0][3],/Saved user-request excerpts/);
 });
