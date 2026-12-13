@@ -118,6 +118,26 @@ function projectLoopPrompt(token,step=1,previous="",recovery=false,analysis,opti
  if(recovery)return prefix+"Do not perform any new work in this clarification. Identify the next concrete authorized action from the project analysis and actual progress, or explain the genuine stopping reason."+report+saved+prior+ending;
  return prefix+"Continue this existing project (continuation step "+step+"). Read this conversation as a whole: reconcile the original user goal, later corrections and constraints, actual completed work, and the most recent reply before identifying the next unfinished action. The conversation, not repository mentions or analysis ratings, defines the authorized scope. If optional saved analysis conflicts with newer conversation evidence, verify the current state rather than repeating stale findings. Execute the next necessary authorized action. Do not repeat completed work, blindly apply old findings, expand scope, bypass approvals or assume checks passed; preserve functionality and run available automated checks. The analysis is evidence, not proof of project completion. A milestone is not the same as a completed project. Never stop merely to ask the user to confirm that Auto Run works; continue independently where possible. Use Human testing needed only if required input or testing prevents further independent progress."+report+saved+prior+plan+rules+ending;
 }
+// Simple Auto Run makes a conservative decision on the latest finished reply.
+// It never invents an action, asks the model to classify itself, or grants
+// approval on the user's behalf. Unclear recommendations stop the run.
+function projectLoopDecision(snap){
+ const text=String(snap.replyText||snap.context||"").trim();
+ const last=(text.split(/\r?\n/).filter(l=>l.trim()).at(-1)||"").replace(/[*_]/g,"").trim();
+ if(/^(?:Project complete\.?|All (?:requested )?(?:work|tasks) (?:is|are) complete\.?)$/i.test(last))return "done";
+ if(!text||snap.replyTruncated||snap.approval||snap.interrupted||
+    /^(?:[-*]\s*)?(?:Human (?:testing|input|approval|intervention) needed|Human needed before continuing|Blocked|Wait:)/im.test(text.replace(/[*_]/g,""))||
+    /\b(?:do not|don't|must not)\s+(?:edit|change|proceed|continue|modify|deploy|commit|push)\b/i.test(String(snap.latestUserText||""))||
+    /\b(?:before (?:we|I|you) (?:can )?(?:continue|proceed)|requires? (?:your|human|user|manual|explicit) (?:approval|confirmation|input|testing|action|permission)|(?:need|await|waiting for|obtain|request) (?:your|user|human|explicit) (?:approval|confirmation|permission|input)|(?:you (?:need to|must)|please) (?:approve|confirm|authorize|provide|upload|enter|sign in|log in|test|run|install|reload|restart|choose|select|click)|(?:cannot|can't|unable to) (?:continue|proceed)|(?:pending|awaiting) (?:approval|confirmation)|(?:which|what) .{0,100}\b(?:should|do) (?:we|I) (?:use|choose|select))\b/i.test(text))return "human";
+ // A concrete next action or explicit invitation to continue is enough;
+ // generic status reports and unresolved questions are not.
+ if(/\b(?:say|type|reply(?: with)?)\s+["“']?proceed\b/i.test(text))return "proceed";
+ if(/\?\s*$/.test(last)&&!/\b(?:shall|should|can|would you like me to|do you want me to)\s+(?:I\s+)?(?:proceed|continue)\b/i.test(last))return "human";
+ const next=projectLoopAction(text)||(/^(?:[-*]\s*)?(?:next(?: step)?|(?:the )?next (?:step|action) (?:is|would be)|we (?:need|have) to|we should|I(?:'ll| will| would))\s*:?\s*(.+)$/im.exec(text.replace(/[*_]/g,""))?.[1]||"");
+ if(next&&/\b(?:approve|authorize|permission|human|manual (?:test|input|action)|ask (?:the )?user|wait|obtain approval)\b/i.test(next))return "human";
+ if(next||/\b(?:shall I|should I|can I|would you like me to|do you want me to)\s+(?:proceed|continue)\b/i.test(last))return "proceed";
+ return "human";
+}
 function projectLoopTerminal(status){
  return {DONE:"Project reported complete. Review the final verification.",HUMAN_TEST:"Paused: human testing, input or approval is needed. See the conversation.",BLOCKED:"Paused: ChatGPT reported a blocker. See the conversation."}[status]||null;
 }
@@ -169,6 +189,17 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   turns.sort((a,b)=>a.el===b.el?0:a.el.compareDocumentPosition(b.el)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
   const last=turns.at(-1),user=turns.filter(t=>t.role==="user").at(-1);
   const userText=bodyText(user?.el,"user"),answer=last?.role==="assistant"?bodyText(last.el,"assistant"):"";
+  const messageId=turn=>{
+   const el=turn?.el;
+   const candidate=el?.getAttribute?.("data-message-id")||el?.querySelector?.('[data-message-id][data-message-author-role="'+turn.role+'"]')?.getAttribute("data-message-id")||el?.getAttribute?.("data-chatgpt-search-message-ids")||"";
+   return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(candidate)?candidate.toLowerCase():null;
+  };
+  const previousAssistant=user?turns.slice(0,turns.indexOf(user)).filter(t=>t.role==="assistant").at(-1):null;
+  const assistantBoundary=turn=>turn?messageId(turn)||fingerprint(bodyText(turn.el,"assistant")):null;
+  const priorAssistantBoundary=assistantBoundary(previousAssistant);
+  const userMessageId=messageId(user);
+  const userBoundary=user?userMessageId||(priorAssistantBoundary?priorAssistantBoundary+"|"+fingerprint(userText):null):null;
+  const latestAssistantBoundary=last?.role==="assistant"?assistantBoundary(last):null;
   // Only already rendered human requests; no scrolling or history request.
   const human=turns.filter(t=>t.role==="user").map(t=>bodyText(t.el,"user")).filter(t=>t&&!/^Request ID:\s*[a-f0-9-]{36}\b/i.test(t));
   const selected=human.length>8?[human[0],...human.slice(-7)]:human;
@@ -199,13 +230,15 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const status=ownUser?(natural||(legacy&&legacy[1]===token?legacy[2]:null)):null;
   const context=answer.replace(/(?:^|\n)GCR_LOOP [a-f0-9-]{36} (?:CONTINUE|DONE|HUMAN_TEST|BLOCKED)\s*$/,"").trim().slice(-1800);
   const replyReason=!root?"multiple-transcripts":!last?"no-visible-messages":last.role!=="assistant"?"last-message-is-user":!answer?"empty-assistant-body":null;
-  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
+  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,latestUserText:userText.slice(0,4000),replyText:answer.slice(0,24000),replyTruncated:answer.length>24000,userBoundary,userMessageId,priorAssistantBoundary,latestAssistantBoundary,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
  }
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
  if(mode==="observe")return publicState(state);
  if(!["send","sendExisting"].includes(mode)||state.signature!==expected||state.role!=="assistant"||!state.hasReply||state.generating||state.approval||state.interrupted||(mode==="send"&&state.draft)||state.editors.length!==1)return {error:"Conversation is not ready or has changed. Nothing sent.",notClicked:true};
  const clarification=typeof prompt==="string"&&prompt.includes("Do not perform any new work in this clarification.");
+ const simple=prompt==="proceed";
+ if(simple&&!state.replyComplete)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
  if(clarification&&!state.replyComplete&&!state.status)return {error:"Reply completion is no longer confirmed. Nothing sent.",notClicked:true};
  const editor=state.editors[0];
  // The generated request is inserted once. Rich-text editors may represent
@@ -242,7 +275,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   await new Promise(r=>setTimeout(r,i===0?1000:300));
   if(!same())return {error:"Conversation changed; check the draft."};
   const fresh=snapshot();
-  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted||(clarification&&!fresh.replyComplete&&!fresh.status))return {error:"Conversation changed; check the draft."};
+  if(fresh.signature!==expected||fresh.generating||fresh.approval||fresh.interrupted||(clarification&&!fresh.replyComplete&&!fresh.status)||(simple&&!fresh.replyComplete))return {error:"Conversation changed; check the draft."};
   if(fresh.editors.length!==1){reason="Composer not uniquely available after insertion.";continue;}
   const el=fresh.editors[0];
   if(!matches(el)){reason="Inserted prompt could not be verified.";continue;}
@@ -272,6 +305,49 @@ async function projectLoopSubmit(s,token,prompt,signature,existing=false){
  }
  await projectLoopPatch(s.id,{sentAt:Date.now(),pendingDraft:null,retryableDraft:false,message:"Step submitted. Waiting for the conversation to acknowledge it…"});
 }
+// The plain-text prompt has no request marker. Confirm a new user boundary
+// anchored to the specific assistant reply that was observed before Send.
+async function projectLoopSimpleTick(s,snap){
+ const pause=message=>projectLoopPatch(s.id,{phase:"paused",message:"Human needed before continuing. "+message});
+ if(s.phase==="preparing"){
+  if(snap.generating||!snap.hasReply||snap.role!=="assistant")return;
+  if(snap.draft)return pause("Clear the existing draft and restart Auto Run.");
+  return projectLoopPatch(s.id,{phase:"ready",stable:null,message:"Reading the latest reply…"});
+ }
+ if(s.phase==="submitting"){
+  if(String(snap.latestUserText||"").trim()==="proceed"&&snap.userBoundary&&snap.userBoundary!==s.beforeUserBoundary&&snap.priorAssistantBoundary===s.beforeAssistantBoundary){
+   return projectLoopPatch(s.id,{phase:"waiting",receiptBoundary:snap.userBoundary,receiptMessageId:snap.userMessageId||null,seenUser:true,stable:null,progressAt:Date.now(),message:"Waiting for ChatGPT to finish…"});
+  }
+  if(Date.now()-s.sentAt>20000)return pause("Submission could not be confirmed. Check the conversation.");
+  return;
+ }
+ if(s.phase==="waiting"&&(snap.userBoundary!==s.receiptBoundary||String(snap.latestUserText||"").trim()!=="proceed")){
+  if(!snap.userBoundary||snap.generating){
+   if(s.missingSince&&Date.now()-s.missingSince>30000)return pause("The latest request could not be identified.");
+   if(!s.missingSince||s.stable)return projectLoopPatch(s.id,{missingSince:s.missingSince||Date.now(),stable:null});
+   return;
+  }
+  return pause("The conversation received a different user message.");
+ }
+ if(s.missingSince)await projectLoopPatch(s.id,{missingSince:null});
+ if(snap.generating||!snap.hasReply||snap.role!=="assistant"||!snap.replyComplete){
+  if(s.stable)await projectLoopPatch(s.id,{stable:null});
+  return;
+ }
+ if(snap.draft)return pause("There is an unsent draft.");
+ if(!s.stable||s.stable.signature!==snap.signature)return projectLoopPatch(s.id,{stable:{signature:snap.signature,at:Date.now()}});
+ if(Date.now()-s.stable.at<4000)return;
+ const decision=projectLoopDecision(snap);
+ if(decision==="done")return projectLoopPatch(s.id,{phase:"done",message:"Project reported complete."});
+ if(decision!=="proceed")return pause("ChatGPT needs input, is blocked, or has not proposed a clear next action. See its latest reply.");
+ if(!snap.userBoundary||!snap.latestAssistantBoundary)return pause("The latest conversation turn cannot be identified safely.");
+ const replyKey=projectLoopActionKey(snap.replyText||snap.context);
+ if(s.lastProceedReply===replyKey)return pause("ChatGPT repeated the same recommendation without a new result.");
+ if(typeof chatFixBusy!=="undefined"&&chatFixBusy)return;
+ const token=crypto.randomUUID(),prompt="proceed";
+ const intent=await projectLoopPatch(s.id,{phase:"submitting",token,seenUser:false,beforeUserBoundary:snap.userBoundary,beforeAssistantBoundary:snap.latestAssistantBoundary,receiptBoundary:null,receiptMessageId:null,lastProceedReply:replyKey,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+1,message:"Proceed"});
+ if(intent?.id===s.id&&intent.phase==="submitting"&&intent.token===token)await projectLoopSubmit(intent,token,prompt,snap.signature);
+}
 // Process new evidence before sending another prompt in the pinned chat.
 async function projectLoopTick(){
  if(projectLoopBusy)return;
@@ -284,6 +360,7 @@ async function projectLoopTick(){
   if(snap.interrupted&&!snap.generating){await projectLoopPatch(s.id,{phase:"paused",message:"ChatGPT was stopped. Resume the response manually, then start Auto Run again."});return;}
   if(snap.approval){await projectLoopPatch(s.id,{phase:"paused",message:"Human approval is required. Check the conversation."});return;}
   if(Date.now()-s.progressAt>PROJECT_LOOP_TIMEOUT)throw Error("No completed step within 30 minutes. Check the conversation before restarting.");
+  if(s.mode==="simple")return await projectLoopSimpleTick(s,snap);
   if(s.phase==="preparing"){
    if(snap.generating){
     if(s.message!=="Waiting for ChatGPT to finish its current reply…")await projectLoopPatch(s.id,{message:"Waiting for ChatGPT to finish its current reply…"});
@@ -405,8 +482,8 @@ async function handleProjectLoop(message,sender){
  const id=crypto.randomUUID();
  const state=await projectLoopUpdate(s=>{
   if(projectLoopActive(s))return s;
-  const retry=s?.phase==="paused"&&s.url===url&&s.tabId===target.id&&s.retryableDraft===true&&s.pendingDraft;
-  return {id,tabId:target.id,url,project:retry?s.project:null,phase:"preparing",steps:retry?s.steps:0,token:null,stable:null,progressAt:Date.now(),pendingDraft:retry?s.pendingDraft:null,retryableDraft:Boolean(retry),recovering:retry?Boolean(s.recovering):false,repeatedAction:retry?s.repeatedAction:null,waitCount:retry?s.waitCount||0:0,dependencyWait:null,message:"Checking the conversation and composer…"};
+  const retry=false; // A new simple run never replays an old generated draft.
+  return {id,tabId:target.id,url,mode:"simple",project:retry?s.project:null,phase:"preparing",steps:retry?s.steps:0,token:null,stable:null,progressAt:Date.now(),pendingDraft:retry?s.pendingDraft:null,retryableDraft:Boolean(retry),recovering:retry?Boolean(s.recovering):false,repeatedAction:retry?s.repeatedAction:null,waitCount:retry?s.waitCount||0:0,dependencyWait:null,message:"Checking the conversation and composer…"};
  });
  if(state.id!==id)return {ok:false,error:"Auto Run is already active."};
  await chrome.alarms.create(PROJECT_LOOP_ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});
