@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** OPEN DEFECT AR-BUG-01 — manual history analysis reached batch 3, then reported Codex usage/rate limit; full checkpoint publication unverified  
+**Status:** OPEN DEFECT AR-BUG-02 — first Beads-enabled reply not recognized as completed; AR-BUG-01 remains separate  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -78,11 +78,13 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 
 | AR-10 | Reduce redundant Codex analysis | Automated checks passed; live savings unmeasured | Avoid repeat model calls for identical validated evidence without weakening report coverage or independent repository review. |
 
-| AR-11 | Integrate Beads persistent project memory | CI passed; first live memory-enabled request observed | Store a bounded project checkpoint after each eligible completed Auto Run turn without a Codex request, and recall it on the next turn. |
+| AR-11 | Integrate Beads persistent project memory | CI passed; first live reply stalled at recognition | Store a bounded project checkpoint after each eligible completed Auto Run turn without a Codex request, and recall it on the next turn. |
+
+| AR-BUG-02 | First memory-enabled reply stalls before completion recognition | Open — recognition gate isolated | Establish why the live reader does not recognize the final status/control; retain exact-request ownership and generation protection. |
 
 ### Next action
 
-AR-11: verify that the first completed memory-enabled response is persisted and recalled in a subsequent live continuation. The first request already contains the Memory instruction, which indicates the bridge read returned success. Do not request another installation without evidence. AR-10: automated checks passed for both cache changes; actual usage savings remain unmeasured. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
+AR-BUG-02: inspect the rendered first memory-enabled reply and the exact status/control recognition boundary before altering the reader. The initial Beads read succeeded; the new reported stall happens before the save path. Do not reinstall or remove completion safeguards. AR-11: verify write/readback after recognition works. AR-10: automated checks passed for both cache changes; actual usage savings remain unmeasured. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -213,6 +215,16 @@ Owner explicitly chose Beads to avoid reconstructing the entire project state vi
 The optional bridge accepts only read/write for a hashed exact-conversation key and bounded eight-field checkpoint. It uses fixed local paths and argument lists, no shell, no Codex call, no remote repository changes or raw transcript persistence. When enabled, normal Auto Run requests ask ChatGPT to emit a single bounded Memory JSON line before its existing final status. A stable owned response saves it before normal continuation or terminal handling. Readback takes precedence over the historical Codex checkpoint; absent or unavailable Beads retains existing fallback. Memory is untrusted evidence, not authority or proof of completion. No additional model job, no change to receipt/status protocol, independent reporting or permission rules. This uses Beads memory primitives, not its task dependency graph. The first memory is created by the first eligible response; prior projects are not silently imported. Actual local persistence is opt-in and requires the updated host plus `install-beads.ps1`. The checkpoint is still a model-authored compact summary; it cannot guarantee full historical recall.
 
 **Verification:** Added native request-validation self-tests and extension tests for memory creation, readback, invalid data, terminal handling and absence of Codex calls. [CI run 49153457184](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49153457184) passed for [6e566e1](https://github.com/Testerinopapa/gentle-control-room/commit/6e566e16d59a6de9c793294e2eae8cbe8583d729). [AR-10 cross-chat cache CI run 49152045490](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49152045490) also passed. Live request 9b4b13f9-3971-4cb9-b411-de22340093ab contains the Memory instruction without an existing checkpoint. In the shipped source, this instruction is gated by a successful native Beads read; therefore this is evidence of the enabled read path, not proof of write/readback, installation self-test logs or memory accuracy. Next verify that this response's bounded memory is saved and appears in a distinct subsequent request. No additional Codex invocation or runtime edit is needed for this observation. AR-BUG-01 remains open for the independent Codex history checkpoint path.
+
+## AR-BUG-02 — First Beads-enabled continuation stalls before reply recognition
+
+**State:** OPEN. Owner reports `Waiting for the completed reply controls or final project status… · 0 continued steps` after request `9b4b13f9-3971-4cb9-b411-de22340093ab`. The assistant's response included a bounded Memory JSON line and ended with `Next: Verify Beads memory readback in the next continuation.`
+
+**Source-confirmed boundary:** In `projectLoopTick()`, that exact status is set only when phase is waiting, the current user request was recognized, the reader reports a nonempty assistant reply and no active generation, and both `snap.status` and `snap.replyComplete` are false. This return precedes `projectMemorySave()`, terminal handling, and subsequent submission. The observation does not establish a Beads write error. The source recognizes only the final nonempty text line of the selected reply, or visible turn-local completion controls for a clarification. The Beads change added Memory extraction but did not change the recognition condition.
+
+**Evidence gap:** The actual rendered reply text selected by the reader and its DOM boundaries are not available remotely. Tests of the initial Beads implementation supplied a synthetic already-recognized snapshot, so CI did not establish that the live rendered multi-paragraph reply is parsed correctly. Do not claim a JSON parsing, storage, quota, or renderer root cause without evidence. Do not weaken the completion or ownership gates.
+
+**Next:** Obtain a focused observation of the affected reply's actual final rendered line, selected text blocks and completion-control presence. If a concrete parser mismatch is established, reproduce it in a regression and make the smallest compatible correction. Keep the request ID, final status, generation, approval and no-double-send protections intact. No reinstall or new Codex job is needed to diagnose this boundary.
 
 ## Change log
 
