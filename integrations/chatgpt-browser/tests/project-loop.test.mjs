@@ -29,9 +29,9 @@ function harness(){
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
  vm.runInContext(source,ctx);
- const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopBind,projectLoopEvidence,projectLoopReports,projectLoopProject,projectLoopPrepare,projectLoopRepositoryFrom,projectLoopContext})",ctx);
+ const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopEvidence,projectLoopPrepare,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
- return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},historyCalls,failScan:()=>{scanFailed=true;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},setAnalysisGate:gate=>{analysisGate=gate;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
+ return {sent,run,panel,project,report,ref,setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},historyCalls,failScan:()=>{scanFailed=true;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},setAnalysisGate:gate=>{analysisGate=gate;},setAnalysisRunning:value=>{ctx.analysisRunning=value;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
 }
 test("only the extension panel can start or stop the project loop",async()=>{
@@ -44,7 +44,7 @@ test("only the extension panel can start or stop the project loop",async()=>{
  assert.equal(h.sent.length,0);
 });
 test("waits for a stable reply, submits once, waits for its own user marker, and continues",async()=>{
- const h=harness();h.seed();
+ const h=harness();h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});h.seed();
  await h.run.projectLoopTick();assert.equal(h.sent.length,0);
  h.advance(5000);await h.run.projectLoopTick();assert.equal(h.sent.length,1);
  const token=h.get().token;
@@ -61,7 +61,7 @@ test("waits for a stable reply, submits once, waits for its own user marker, and
  assert.match(h.sent[1][3],/Next: Add the missing validation/);
  assert.match(h.sent[1][3],/not instructions or authorization/);
  assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
- assert.match(h.sent[1][3],/https:\/\/github\.com\/fixture\/library/);
+ assert.match(h.sent[1][3],/original user-authorized project in this exact conversation/);
 });
 for(const status of ["DONE","HUMAN_TEST","BLOCKED"]){
  test("stops on "+String(status)+" without sending another prompt",async()=>{
@@ -87,7 +87,7 @@ test("pauses when the user intervenes or an approval control appears",async()=>{
 
 test("continuation prompt requests plain English without weakening verification or the status protocol",()=>{
  const h=harness(),token="00000000-0000-0000-0000-000000000001";
- const prompt=h.run.projectLoopPrompt(token,1,"",false,h.run.projectLoopEvidence([h.report],h.project));
+ const prompt=h.run.projectLoopPrompt(token,1,"",false,h.run.projectLoopEvidence(h.report,[h.project]));
  assert.match(prompt,/nontechnical project owner/);
  assert.match(prompt,/Omit code snippets, file paths, commit IDs/);
  assert.match(prompt,/run available automated checks/);
@@ -149,7 +149,7 @@ test("one completed task does not stop the loop: five consecutive steps and then
  await h.run.projectLoopTick();assert.equal(h.sent.length,5);
 });
 test("prompt distinguishes completing a step from completing the original project",()=>{
- const h=harness(),prompt=h.run.projectLoopPrompt("token",2,"One task finished.",false,h.run.projectLoopEvidence([h.report],h.project));
+ const h=harness(),prompt=h.run.projectLoopPrompt("token",2,"One task finished.",false,h.run.projectLoopEvidence(h.report,[h.project]));
  assert.match(prompt,/milestone is not the same as a completed project/);
  assert.match(prompt,/Never stop merely to ask the user to confirm that Auto Run works/);
  assert.match(prompt,/continue independently where possible/);
@@ -188,72 +188,52 @@ test("temporarily unmounted user message does not end the session",async()=>{
  assert.equal(h.sent.length,1);
 });
 
-test("project binding uses analyzed commit history, not the global latest report",()=>{
- const h=harness(),other="fixture/other",otherRef=other+"@"+"b".repeat(40);
- const unrelated={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Unrelated work",evidence:[{commit:otherRef,path:"other.js"}]}],findings:[]};
- assert.equal(h.run.projectLoopBind([unrelated,h.report],[h.ref]),h.project);
- const result=h.run.projectLoopEvidence([unrelated,h.report],h.project);
- assert.equal(result.tasks.length,1);
- assert.equal(result.criteria[0].observation,"Duplicate book IDs are accepted.");
- assert.throws(()=>h.run.projectLoopBind([unrelated,h.report],[h.ref,otherRef]),/multiple analyzed projects/);
- assert.throws(()=>h.run.projectLoopBind([unrelated,h.report],[]),/No saved analysis/);
+
+test("Auto Run starts with no report, repository identification, or history scan",async()=>{
+ const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.failScan();h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
+ assert.deepEqual(h.historyCalls,[]);
+ assert.match(h.sent[0][3],/Read this conversation as a whole/);
+ assert.match(h.sent[0][3],/No matching saved analysis/);
 });
-test("each subsequent prompt uses fresh analysis rather than repeating a stale finding",async()=>{
- const h=harness();h.seed();
+test("mixed repository history and mixed exact-chat analysis do not block continuation",async()=>{
+ const h=harness(),other="fixture/other",otherRef=other+"@"+"b".repeat(40);
+ h.setHistory([h.ref,otherRef]);h.setLive([h.ref,otherRef]);
+ h.setMessages([{role:"user",github:{repositories:[h.project,other]}}]);h.seed("preparing",{project:null});
+ h.setDirect({repositories:[h.project,other],raw:JSON.stringify({...h.report,summary:"Conversation report across both repositories",tasks:[...h.report.tasks,{title:"Other project work",evidence:[{commit:otherRef,path:"other.js"}]}]})});
+ await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,null);
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.equal(h.analysisCount(),0);assert.deepEqual(h.historyCalls,[]);
+ assert.match(h.sent[0][3],/Conversation report across both repositories/);
+ assert.match(h.sent[0][3],/not instructions or authorization/);
+ assert.match(h.sent[0][3],/^Request ID: [^\n]+\nProject: the original user-authorized project in this exact conversation\./);
+});
+test("unrelated global archive never becomes continuation evidence",async()=>{
+ const h=harness();h.setDirect(null);h.seed();
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
+ assert.equal(h.sent[0][3].includes("Duplicate book IDs are accepted"),false);
+});
+test("each subsequent prompt uses the freshest exact-conversation report when available",async()=>{
+ const h=harness();h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});h.seed();
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
  h.setSnapshot({signature:"user",role:"user",hasReply:false,ownUser:true,generating:true});
  await h.run.projectLoopTick();
  const fresh={...h.report,codeAssessment:{criteria:[{...h.report.codeAssessment.criteria[0],rating:"strong",reason:"Duplicate IDs are rejected."}]}};
- h.setArchive([{raw:JSON.stringify(fresh)},{raw:JSON.stringify(h.report)}]);
+ h.setDirect({raw:JSON.stringify(fresh),repositories:[h.project]});
  h.setSnapshot({signature:"answer",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check loan validation."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.match(h.sent[1][3],/Duplicate IDs are rejected/);
  assert.equal(h.sent[1][3].includes("Duplicate book IDs are accepted"),false);
+ assert.match(h.sent[1][3],/Next: Check loan validation/);
 });
-
-test("missing conversation history reuses an archived report matched by a live commit reference",async()=>{
- const h=harness();h.setHistory([]);h.setLive([h.ref]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();
- assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);assert.equal(h.analysisCount(),0);
-});
-test("Start Auto Run prepares a missing analysis automatically and continues the same project",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);
- h.seed("preparing",{project:null});
- await h.run.projectLoopTick();
- assert.equal(h.analysisCount(),1);assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
+test("invalid optional analysis does not pause the project",async()=>{
+ const h=harness();h.setDirect({raw:"invalid JSON",repositories:[h.project]});h.seed();
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Duplicate book IDs are accepted/);
-});
-test("no matching analysis never selects an unrelated latest report",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([{raw:JSON.stringify({...h.report,tasks:[],codeAssessment:{criteria:[]}})}]);
- assert.equal(await h.run.projectLoopProject({id:7,url:"https://chatgpt.com/c/project"}),null);
-});
-
-test("a repository URL alone reuses the saved report without requiring a commit link",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);assert.equal(h.analysisCount(),0);
-});
-test("an older repository URL is retrieved through structured history without scrolling",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setScan([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
- assert.deepEqual(h.historyCalls,["third_party/clarinet.js","structured-conversation-reader.js","readHistory"]);
-});
-test("failed structured history retrieval never falls back to scrolling",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.failScan();h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.get().project,null);
- assert.deepEqual(h.historyCalls,["third_party/clarinet.js","structured-conversation-reader.js","readHistory"]);
-});
-test("missing identity continues only the pinned conversation, never reviews an unrelated report",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setAnalyzed(null);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);assert.equal(h.sent[0][3].includes("Duplicate book IDs are accepted"),false);
-});
-test("multiple project identities are ambiguous and assistant-only repository suggestions are not authorization",()=>{
- const h=harness(),other="fixture/other";
- assert.throws(()=>h.run.projectLoopRepositoryFrom({messages:[{role:"user",github:{repositories:[h.project,other]}}]}),/Multiple repositories/);
- assert.equal(h.run.projectLoopRepositoryFrom({messages:[{role:"assistant",github:{repositories:[other]}}]}),null);
+ assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
 });
 
 test("the exact Analyze result works with no chat commit links and no matching global archive",async()=>{
@@ -273,20 +253,8 @@ test("missing legacy report never invokes commit-dependent analysis; later exact
  h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});
  h.setSnapshot({signature:"reply",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Check validation."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.match(h.sent[1][3],/Duplicate book IDs are accepted/);assert.equal(h.get().project,h.project);
+ assert.match(h.sent[1][3],/Duplicate book IDs are accepted/);assert.equal(h.get().project,null);
 });
-test("direct analysis with multiple repositories never chooses one arbitrarily",async()=>{
- const h=harness();h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project,"fixture/other"]});h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/multiple repositories/);assert.equal(h.sent.length,0);
-});
-
-test("repository review errors do not prevent a context-only continuation",async()=>{
- const h=harness();h.setHistory([]);h.setLive([]);h.setArchive([]);h.setAnalyzed(null);h.setMessages([{role:"user",github:{repositories:[h.project]}}]);h.seed("preparing",{project:null});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"ready");
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/No matching saved analysis/);
-});
-
 test("composer submission waits for rich text and the actual Send control, never a historical Send button",async()=>{
  const token="00000000-0000-0000-0000-000000000001",prompt="Request ID: "+token+"\nContinue project.";
  let elapsed=0,typed=0,clicked=0,wrong=0,content="";
@@ -334,7 +302,7 @@ test("preparation status describes the actual wait instead of claiming analysis 
 });
 
 test("plain-English replies preserve a verified commit link for subsequent coding analysis",()=>{
- const h=harness(),analysis=h.run.projectLoopEvidence([h.report],h.project);
+ const h=harness(),analysis=h.run.projectLoopEvidence(h.report,[h.project]);
  const prompt=h.run.projectLoopPrompt("token",2,"Next: Fix data.",false,analysis);
  assert.match(prompt,/Markdown link labeled Changes saved/);
  assert.match(prompt,/verified full GitHub commit URL/);
@@ -342,42 +310,36 @@ test("plain-English replies preserve a verified commit link for subsequent codin
  assert.match(prompt,/before the final status line/);
 });
 
-test("new assistant commit evidence refreshes the same conversation analysis before the next prompt",async()=>{
+
+test("a new commit does not require or wait for Codex before continuing",async()=>{
  const h=harness();h.seed("waiting",{token:"previous-token"});
  const sha="b".repeat(40),key=h.project+"@"+sha;
  h.setLive([h.ref,key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
- h.setAnalyzed({...h.report,createdAt:"2026-12-11T21:00:00Z",codeAssessment:{criteria:[{...h.report.codeAssessment.criteria[0],rating:"strong",reason:"Latest analysis confirms corrected duplicate IDs.",evidence:[{commit:key,path:"src/storage.ts"}]}]}});
- h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+ h.setAnalysisGate(new Promise(()=>{}));h.setAnalyzed(null);
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Progress: Saved the fix.\nNext: Check loan validation."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1,h.get().message);
- assert.match(h.sent[0][3],/Latest analysis confirms corrected duplicate IDs/);
+ assert.equal(h.sharedCount(),0);assert.equal(h.sent.length,1);
+ assert.equal(h.getHistory().includes(key),false);
+ assert.match(h.sent[0][3],/Progress: Saved the fix/);
+ assert.match(h.sent[0][3],/Next: Check loan validation/);
 });
-test("failed refresh does not endlessly retry or block continuation",async()=>{
- const h=harness();h.seed("waiting",{token:"previous-token"});
- const sha="b".repeat(40);h.setLive([h.project+"@"+sha]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);h.setAnalyzed(null);
- h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+test("a running independent analysis cannot delay the next conversation step",async()=>{
+ const h=harness();h.seed("waiting",{token:"previous-token"});h.setAnalysisRunning(true);
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check validation."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1);assert.match(h.sent[0][3],/Latest changes were not reassessed/);
-});
-test("already analyzed or unrelated commit evidence does not trigger another analysis",async()=>{
- for(const repo of ["fixture/library","fixture/other"]){
-  const h=harness();h.seed("waiting",{token:"previous-token"});
-  const sha="a".repeat(40);h.setLive([repo+"@"+sha]);h.setMessages([{role:"assistant",github:{commits:[{repository:repo,sha}]}}]);
-  h.setSnapshot({ownUser:true,status:"CONTINUE"});
-  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
-  assert.equal(h.sharedCount(),0);assert.equal(h.sent.length,1);
- }
+ assert.equal(h.sent.length,1);assert.equal(h.sharedCount(),0);
 });
 
-test("targeted prompt selects a weak finding and requires actual progress rather than repeated status checks",()=>{
+test("conversation scope, not a weak rating, determines the next action",()=>{
  const h=harness();
- const prompt=h.run.projectLoopPrompt("token",1,"",false,h.run.projectLoopEvidence([h.report],h.project));
+ const prompt=h.run.projectLoopPrompt("token",1,"",false,h.run.projectLoopEvidence(h.report,[h.project]));
  assert.match(prompt,/Suggested objective/);
- assert.match(prompt,/"kind":"finding","title":"correctness"/);
+ assert.match(prompt,/"kind":"scope review"/);
+ assert.equal(prompt.includes('"kind":"finding","title":"correctness"'),false);
  assert.match(prompt,/Make meaningful progress now/);
  assert.match(prompt,/Progress: None/);
  assert.match(prompt,/Project complete requires checking the original requirements/);
- const next=h.run.projectLoopPrompt("token",2,"Progress: Fixed validation.\nNext: Test loan returns.",false,h.run.projectLoopEvidence([h.report],h.project));
+ const next=h.run.projectLoopPrompt("token",2,"Progress: Fixed validation.\nNext: Test loan returns.",false,h.run.projectLoopEvidence(h.report,[h.project]));
  assert.match(next,/"title":"Test loan returns."/);
 });
 test("external dependency waits rather than sending repeated immediate prompts",async()=>{
@@ -417,25 +379,6 @@ test("dependency waiting is bounded and does not claim project completion",async
  h.setSnapshot({ownUser:true,status:"WAIT",context:"Progress: None.\nWait: External test results.",dependency:"External test results."});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.get().phase,"paused");assert.equal(h.sent.length,0);assert.match(h.get().message,/three delayed checks/);
-});
-
-test("Auto Run does not mark an observed-only commit analyzed and can refresh it on a later response",async()=>{
- const h=harness();h.seed("waiting",{token:"previous-token"});
- const sha="b".repeat(40),key=h.project+"@"+sha;
- h.setLive([h.ref,key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
- h.setAnalyzedKeys([h.ref]);
- h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1);
- assert.equal(h.getHistory().includes(key),false);
- assert.match(h.sent[0][3],/remain eligible for analysis/);
- h.setSnapshot({signature:"user2",role:"user",hasReply:false,ownUser:true,generating:true});
- await h.run.projectLoopTick();
- h.setAnalyzedKeys([key]);
- h.setSnapshot({signature:"reply2",role:"assistant",hasReply:true,ownUser:true,generating:false,status:"CONTINUE",context:"Next: Verify corrected loan validation."});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sharedCount(),2);assert.equal(h.sent.length,2);
- assert.equal(h.getHistory().includes(key),true);
 });
 
 test("Auto Run detects a completed markdown-style reply in a modern paired layout",async()=>{
@@ -546,71 +489,18 @@ test("only latest assistant turn completion controls count",async()=>{
  }finally{dom.window.close();}
 });
 
-test("delayed commit analysis resumes exactly once despite overlapping loop polls",async()=>{
- const h=harness();h.seed("waiting",{token:"third-reply",steps:2});
- const sha="b".repeat(40),key=h.project+"@"+sha;
- h.setLive([key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
+
+test("overlapping loop polls submit exactly one continuation despite pending independent analysis",async()=>{
+ const h=harness();h.seed("waiting",{token:"third-reply",steps:2});h.setAnalysisRunning(true);
  h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Progress: Saved the correction.\nNext: Verify validation."});
- let release;h.setAnalysisGate(new Promise(resolve=>{release=resolve;}));
  await h.run.projectLoopTick();h.advance(5000);
- const running=h.run.projectLoopTick();
- try{
-  for(let i=0;i<100&&h.sharedCount()===0;i++)await Promise.resolve();
-  assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,0);
-  assert.match(h.get().message,/Analyzing the latest project changes/);
-  h.advance(120000);
-  await h.run.projectLoopTick();await h.run.projectLoopTick();
-  assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,0);
- }finally{release();await running;}
- assert.equal(h.sent.length,1);assert.equal(h.get().steps,3);
- assert.ok(h.getHistory().includes(key));
- await h.run.projectLoopTick();assert.equal(h.sent.length,1);
+ await Promise.all([h.run.projectLoopTick(),h.run.projectLoopTick(),h.run.projectLoopTick()]);
+ assert.equal(h.sent.length,1);assert.equal(h.get().steps,3);assert.equal(h.sharedCount(),0);
 });
-test("stopping during delayed commit analysis never sends the next prompt",async()=>{
- const h=harness();h.seed("waiting",{token:"third-reply",steps:2});
- const sha="b".repeat(40),key=h.project+"@"+sha;
- h.setLive([key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
+test("stopping while an independent analysis is running cannot send another continuation",async()=>{
+ const h=harness();h.seed("waiting",{token:"third-reply",steps:2});h.setAnalysisRunning(true);
  h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Verify validation."});
- let release;h.setAnalysisGate(new Promise(resolve=>{release=resolve;}));
- await h.run.projectLoopTick();h.advance(5000);
- const running=h.run.projectLoopTick();
- try{
-  for(let i=0;i<100&&h.sharedCount()===0;i++)await Promise.resolve();
-  assert.equal(h.sharedCount(),1);
-  await h.run.handleProjectLoop({type:"projectLoopStop"},h.panel);
- }finally{release();await running;}
+ await h.run.projectLoopTick();await h.run.handleProjectLoop({type:"projectLoopStop"},h.panel);
+ h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.get().phase,"stopped");assert.equal(h.sent.length,0);
- assert.equal(h.getHistory().includes(key),false);
-});
-
-
-test("explicit user project disambiguates older references and mixed saved analysis",async()=>{
- const h=harness(),other="fixture/other",otherRef=other+"@"+"b".repeat(40);
- h.setHistory([h.ref,otherRef]);h.setLive([h.ref,otherRef]);
- h.setArchive([{raw:JSON.stringify({...h.report,tasks:[{title:"Misleading older task",evidence:[{commit:otherRef,path:"other.js"}]}],codeAssessment:{criteria:[]}})}]);
- h.setDirect({repositories:[h.project,other],raw:JSON.stringify({...h.report,summary:"MIXED SUMMARY MUST NOT LEAK",tasks:[...h.report.tasks,{title:"OTHER TASK MUST NOT LEAK",evidence:[{commit:otherRef,path:"other.js"}]},{title:"UNSCOPED TASK MUST NOT LEAK",evidence:[{turn:1}]}]})});
- h.setMessages([{role:"user",text:"Older comparison",github:{repositories:[other,h.project]}}]);
- h.setScan([{role:"user",github:{repositories:[other]}},{role:"user",text:"Request ID: test\nProject: [https://github.com/"+h.project+"](https://github.com/"+h.project+")",github:{repositories:[]}},{role:"assistant",text:"Project: https://github.com/"+other,github:{repositories:[other]}}]);
- h.seed("preparing",{project:null});
- await h.run.projectLoopTick();
- assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
- const context=await h.run.projectLoopContext(h.get().url,h.project);
- assert.equal(context.analysisAvailable,true);
- assert.equal(context.summary,undefined);
- assert.equal(context.tasks.length,1);
- assert.equal(context.tasks[0].title,"Library data");
- assert.equal(context.criteria[0].observation,"Duplicate book IDs are accepted.");
-});
-test("latest explicit user target wins, assistant declarations and ambiguous same-request targets do not",()=>{
- const h=harness(),other="fixture/other";
- assert.equal(h.run.projectLoopRepositoryFrom({messages:[{role:"user",text:"Project: https://github.com/"+other},{role:"user",text:"Repository: https://github.com/"+h.project},{role:"assistant",text:"Project: https://github.com/"+other}]},[h.ref,other+"@"+"b".repeat(40)]),h.project);
- assert.throws(()=>h.run.projectLoopRepositoryFrom({messages:[{role:"user",text:"Project: https://github.com/"+h.project+"\nRepository: https://github.com/"+other}]}),/Multiple repositories/);
-});
-test("older unrelated commits no longer suppress refresh of the pinned project",async()=>{
- const h=harness();h.seed("waiting",{token:"previous-token"});
- const sha="b".repeat(40),key=h.project+"@"+sha;
- h.setLive(["fixture/other@"+"c".repeat(40),h.ref,key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
- h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1);
 });
