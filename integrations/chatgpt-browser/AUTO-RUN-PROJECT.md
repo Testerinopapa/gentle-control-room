@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** Pi-inspired compact project checkpoint implemented; automated and live verification pending  
+**Status:** Pi-inspired checkpoint automated checks passed; live checkpoint production remains unverified  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -72,11 +72,11 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
 | AR-08 | Remove copied context from prompt | Delivered live; successive continuation pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
-| AR-09 | Reuse Pi's structured context checkpoint | Implemented; verification pending | Existing history analysis produces a bounded local checkpoint covering goals, constraints, progress and next steps; no new analysis job or continuation gate. |
+| AR-09 | Reuse Pi's structured context checkpoint | Automated checks passed; live verification pending | Existing history analysis produces a bounded local checkpoint covering goals, constraints, progress and next steps; no new analysis job or continuation gate. |
 
 ### Next action
 
-Verify AR-09 automated checks, then confirm the existing Codex pipeline produces a checkpoint after a qualifying history analysis and the next Auto Run prompt includes it. Keep the execution engine unchanged.
+Confirm the updated native host is installed and a qualifying Codex history analysis finishes. Inspect the next Auto Run message for a Historical project checkpoint covering the original goal and unfinished work. The minimal fallback prompt has reached ChatGPT; it does not demonstrate checkpoint generation or consumption. Keep the execution engine unchanged.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -144,7 +144,7 @@ The native Codex report prompt now requests eight compact fields alongside the e
 
 Auto Run uses only the available historical checkpoint, marked untrusted and subordinate to current user instructions. It does not use raw copied replies, task reports, ratings or saved request excerpts. Missing/invalid checkpoint and old native hosts fall back to the existing minimal prompt; the submission, acknowledgement, wait/stop and reporting scheduler remain unchanged. The existing source-backed Codex eligibility and permissions still apply, so a checkpoint is not guaranteed on the first turn or before a qualifying analysis completes. This is asynchronous compaction through cached chronological batch synthesis, not Pi's exact token-window/session implementation.
 
-**Deployment:** Pull, reinstall the native host with `install-host.ps1` because its Codex prompt changed, reload the extension and restart Edge as appropriate. Automated checks and live checkpoint production remain pending.
+**Deployment:** Pull, reinstall the native host with `install-host.ps1` because its Codex prompt changed, reload the extension and restart Edge as appropriate. [Latest automated checks passed](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49070025190) for [4387acf](https://github.com/Testerinopapa/gentle-control-room/commit/4387acf65aef270c351513f61c3852ef87d245fd), following the failed initial implementation run. A minimal fallback continuation reached the live conversation without a checkpoint. Native host installation, checkpoint production/consumption and report publication on the owner's machine cannot be verified remotely; a qualifying completed local analysis and subsequent prompt are required.
 
 ## Change log
 
