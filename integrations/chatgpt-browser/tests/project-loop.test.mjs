@@ -576,3 +576,36 @@ test("simple Auto Run never acknowledges a stale identical proceed message or an
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,0);
 });
+
+test("simple Auto Run accepts a stable explicit final status when response buttons are absent",async()=>{
+ const h=harness();h.seed("ready",{mode:"simple"});
+ h.setSnapshot({latestUserText:"Set up the next implementation.",userBoundary:"u0",latestAssistantBoundary:"a0",replyText:"The next improvement is to simplify the extension.\nNext: Remove the legacy continuation path.",replyComplete:false,finalStatusReady:true});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);
+ assert.match(h.get().message,/Final status detected/);
+ h.advance(10000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.equal(h.sent[0][3],"proceed");
+});
+test("simple Auto Run never sends on quiet commentary and stops with a useful explanation",async()=>{
+ const h=harness();h.seed("ready",{mode:"simple"});
+ h.setSnapshot({replyComplete:false,finalStatusReady:false,replyText:"I'll inspect the repository.",userBoundary:"u0",latestAssistantBoundary:"a0"});
+ await h.run.projectLoopTick();assert.match(h.get().message,/completion controls or explicit final status not detected/);
+ h.advance(60000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);assert.equal(h.get().phase,"paused");
+ assert.match(h.get().message,/Could not confirm that the latest reply is finished/);
+});
+test("explicit final status is detected in the latest reply with an idle composer but not during generation",async()=>{
+ const url="https://chatgpt.com/c/project";
+ const dom=new JSDOM('<main data-thread-find-target="conversation"><article data-turn="user">Prepare the next step</article><article data-turn="assistant"><div data-message-author-role="assistant">Next: Remove the legacy continuation path.</div></article></main><form><textarea id="prompt-textarea"></textarea></form>',{url,runScripts:"outside-only"});
+ try{
+  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};
+  w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  let snap=await page(url,"observe",null,"","");
+  assert.equal(snap.replyComplete,false);assert.equal(snap.finalStatusReady,true);
+  w.document.querySelector("form").insertAdjacentHTML("beforeend",'<button data-testid="stop-button">Stop</button>');
+  snap=await page(url,"observe",null,"","");assert.equal(snap.finalStatusReady,false);
+  w.document.querySelector('[data-testid="stop-button"]').remove();
+  w.document.querySelector('[data-message-author-role="assistant"]').textContent="I'll inspect the repository.";
+  snap=await page(url,"observe",null,"","");assert.equal(snap.finalStatusReady,false);
+  w.document.querySelector('article[data-turn="assistant"]').insertAdjacentHTML("beforeend",'<button aria-label="Copy response">Copy</button>');
+  snap=await page(url,"observe",null,"","");assert.equal(snap.replyComplete,true);
+ }finally{dom.window.close();}
+});
