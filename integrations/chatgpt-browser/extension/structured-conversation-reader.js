@@ -99,7 +99,7 @@
   sax.MAX_BUFFER_LENGTH=MAX_RESPONSE_BYTES;
   const parser=sax.parser(),stack=[];
   let root=null,finished=false,bytes=0,nodes=0,retained=0,visibleChars=0;
-  const messageFields=new Set(["id","author","recipient","channel","content","metadata","status","end_turn"]);
+  const messageFields=new Set(["id","author","recipient","channel","content","metadata"]);
   const allowed=(parent,key,kind)=>{
    if(!parent)return kind==="object"?"root":null;
    if(!parent.mode)return null;
@@ -108,7 +108,7 @@
     case "messages":return kind==="object"?"message":null;
     case "mapping":return kind==="object"&&typeof key==="string"&&key.length<=300?"node":null;
     case "node":return key==="message"&&kind==="object"?"message":key==="parent"&&kind==="value"?"scalar":null;
-    case "message":return !messageFields.has(key)?null:key==="author"&&kind==="object"?"author":key==="content"&&kind==="object"?"content":key==="metadata"&&kind==="object"?"meta":kind==="value"&&["id","recipient","channel","status","end_turn"].includes(key)?"scalar":null;
+    case "message":return !messageFields.has(key)?null:key==="author"&&kind==="object"?"author":key==="content"&&kind==="object"?"content":key==="metadata"&&kind==="object"?"meta":kind==="value"&&["id","recipient","channel"].includes(key)?"scalar":null;
     case "author":return key==="role"&&kind==="value"?"scalar":null;
     case "content":return key==="content_type"&&kind==="value"?"scalar":key==="parts"&&kind==="array"?"parts":null;
     case "parts":return kind==="value"?"scalar":null;
@@ -146,7 +146,7 @@
       visibleChars+=row.text.length;
       if(visibleChars>MAX_RETAINED_CHARS)throw Error("conversation-too-large");
      }
-     if(parent?.mode==="messages"||parent?.mode==="node")value={id:typeof value.id==="string"?value.id:null,row,finished:value.status==="finished_successfully"&&value.end_turn===true};
+     if(parent?.mode==="messages"||parent?.mode==="node")value={id:typeof value.id==="string"?value.id:null,row};
     }
     attach(parent,frame.slot,value);
    }
@@ -203,10 +203,10 @@
   return root;
  }
 
- async function read(expectedUrl,fullHistory=false,latestOnly=false){
+ async function read(expectedUrl,fullHistory=false){
   const expected=identity(expectedUrl),same=()=>{const current=identity(location.href);return expected&&current&&current.origin===expected.origin&&current.path===expected.path;};
   if(!same())return {ok:false,reason:"unsupported-conversation"};
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),latestOnly?10000:90000);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
   let auth=null;
   async function json(path,authenticated=true,allow404=false){
    if(!same())throw Error("conversation-changed");
@@ -216,7 +216,7 @@
    if(allow404&&response.status===404)return null;
    if(!response.ok)throw Error("http-"+response.status);
    let parsed;
-   if(authenticated)parsed=await projectedPage(response,fullHistory||latestOnly);
+   if(authenticated)parsed=await projectedPage(response,fullHistory);
    else{
     const body=await response.text();
     if(body.length>MAX_SESSION_CHARS)throw Error("session-response-too-large");
@@ -230,7 +230,7 @@
    auth=typeof session?.accessToken==="string"?session.accessToken:null;
    if(!auth)return {ok:false,reason:"not-signed-in"};
    const base="/backend-api/conversations/"+expected.id+"?num_turns=";
-   let sizeIndex=latestOnly?PAGE_SIZES.indexOf(5):0,sizeReductions=0;
+   let sizeIndex=0,sizeReductions=0;
    // Tool-heavy chats can contain megabytes of non-visible payload data.
    // Retry the same cursor with fewer turns, never skip an oversized page.
    // The reduced page size is retained for the remainder of this retrieval.
@@ -252,19 +252,6 @@
    }
    const validate=p=>{if(!p||typeof p!=="object"||(p.conversation_id&&String(p.conversation_id).toLowerCase()!==expected.id))throw Error("wrong-conversation");};
    validate(page);
-   if(latestOnly){
-    // One bounded newest page only. Do not scan older history to infer that
-    // a reply finished; require the current last message's explicit state.
-    let raw;
-    if(page.mapping&&typeof page.mapping==="object")raw=branch(page);
-    else if(Array.isArray(page.messages)&&page.page_info?.has_next_page!==true&&typeof page.page_info?.has_previous_page==="boolean")raw=page.messages;
-    else return {ok:false,reason:"latest-page-unavailable"};
-    const last=raw.at(-1),visible=raw.map(m=>m.row).filter(Boolean);
-    const user=visible.filter(m=>m.role==="user").at(-1),assistant=visible.at(-1);
-    if(!last?.finished||last.row?.role!=="assistant"||!user||assistant!==last.row||user.omitted||assistant.omitted||user.text.length>4000||assistant.text.length>24000)return {ok:false,reason:"latest-reply-not-finished"};
-    if(!same())return {ok:false,reason:"conversation-changed"};
-    return {ok:true,user:{key:user.key,text:user.text},assistant:{key:assistant.key,text:assistant.text}};
-   }
    let pages=1,shape="mapping",rows=[];
    if(page.mapping&&typeof page.mapping==="object"){
     rows=branch(page).map(message=>message.row).filter(Boolean);
@@ -312,5 +299,5 @@
    return {ok:false,reason:/^(?:http-\d{3}|wrong-conversation|conversation-changed|incomplete-pagination|pagination-no-progress|invalid-tree|incomplete-tree|unsupported-response|missing-message-id|missing-newer-page|no-visible-turns|no-bounded-replies|response-too-large|response-too-large-at-minimum-page-size|legacy-response-too-large|read-timeout|conversation-too-large|stream-parser-unavailable|invalid-json|response-too-deep|visible-message-too-large|unexpected-metadata-size|session-response-too-large)$/.test(reason)?reason:"structured-read-unavailable"};
   }finally{auth=null;clearTimeout(timer);}
  }
- globalThis.GcrStructuredConversationReader=Object.freeze({read:expected=>read(expected),readHistory:expected=>read(expected,true),readLatest:expected=>read(expected,false,true)});
+ globalThis.GcrStructuredConversationReader=Object.freeze({read:expected=>read(expected),readHistory:expected=>read(expected,true)});
 })();

@@ -5,7 +5,7 @@ import vm from "node:vm";
 import {JSDOM} from "jsdom";
 const source=readFileSync(new URL("../extension/project-loop.js",import.meta.url),"utf8");
 function harness(){
- let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,replyComplete:true,composerReady:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
+ let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,replyComplete:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
  let serial=0;
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
@@ -29,7 +29,7 @@ function harness(){
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
  vm.runInContext(source,ctx);
- const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopEvidence,projectLoopPrepare,projectLoopContext,projectLoopDecision})",ctx);
+ const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopEvidence,projectLoopPrepare,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
  return {sent,run,panel,project,report,ref,local,setTabUrl:url=>{tabUrl=url;},failLocal:()=>{localFailure=true;},setArchive:next=>{archive=next;},setHistory:keys=>{historyKeys=keys;},setLive:keys=>{liveKeys=keys;},setMessages:rows=>{liveMessages=rows;},setScan:rows=>{scanMessages=rows;},historyCalls,failScan:()=>{scanFailed=true;},setDirect:value=>{direct=value;},setAnalyzed:value=>{analyzedReport=value;},setAnalyzedKeys:keys=>{analyzedKeys=keys;},setAnalysisGate:gate=>{analysisGate=gate;},setAnalysisRunning:value=>{ctx.analysisRunning=value;},getHistory:()=>historyKeys.slice(),setSendResult:value=>{sendResult=value;},sharedCount:()=>sharedAnalyses,analysisCount:()=>analyses,advance:ms=>{time+=ms;},setSnapshot:patch=>{snapshot={...snapshot,...patch};},get:()=>state,
   set:s=>{state=s;},seed:(phase="ready",patch={})=>{state={id:"session",tabId:7,url:"https://chatgpt.com/c/project",phase,project,steps:0,token:null,stable:null,progressAt:time,...patch};}};
@@ -277,16 +277,18 @@ test("preparing with a leftover draft pauses immediately rather than hanging at 
  const h=harness();h.seed("preparing",{project:null});h.setSnapshot({draft:true});
  await h.run.projectLoopTick();assert.equal(h.get().phase,"paused");assert.match(h.get().message,/Clear the composer once/);assert.equal(h.sent.length,0);assert.equal(h.analysisCount(),0);
 });
-test("a new simple run does not replay an old generated draft",async()=>{
+test("a known no-click draft is retried on explicit restart, never inserted twice",async()=>{
  const h=harness();h.seed();h.setSendResult({error:"Composer Send button not enabled.",notClicked:true});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.get().phase,"paused");
+ assert.equal(h.get().phase,"paused");assert.equal(h.get().retryableDraft,true);
+ const original=h.sent[0][3],token=h.get().token;
  h.setSnapshot({draft:true});h.setSendResult({clicked:true});
  const r=await h.run.handleProjectLoop({type:"projectLoopStart",tabId:7},h.panel);assert.equal(r.ok,true);
+ // The Start handler schedules a tick asynchronously; drain it before observing.
  for(let i=0;i<30;i++)await Promise.resolve();
  await h.run.projectLoopTick();for(let i=0;i<30;i++)await Promise.resolve();
- assert.equal(h.sent.length,1);assert.equal(h.get().phase,"paused");
- assert.match(h.get().message,/Human needed before continuing/);
+ assert.equal(h.sent.length,2);assert.equal(h.sent[1][1],"sendExisting");assert.equal(h.sent[1][3],original);assert.equal(h.get().token,token);
+ assert.equal(h.get().retryableDraft,false);
 });
 test("ambiguous click outcome cannot authorize a draft retry",async()=>{
  const h=harness();h.seed();h.setSendResult({error:"Unknown submission result"});
@@ -536,99 +538,4 @@ test("unavailable persistent storage does not interrupt continuation",async()=>{
  h.setSnapshot({userEvidence:[{text:"Build the project."}]});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,1);assert.doesNotMatch(h.sent[0][3],/Saved user-request excerpts/);
-});
-
-test("simple Auto Run sends only proceed after a concrete recommendation and stops at human input",async()=>{
- const h=harness();
- h.seed("ready",{mode:"simple"});
- h.setSnapshot({latestUserText:"Build the project.",userBoundary:"u0",latestAssistantBoundary:"a0",replyText:"Next: Implement the validation."});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.equal(h.sent[0][3],"proceed");assert.equal(h.get().phase,"submitting");
- await h.run.projectLoopTick();assert.equal(h.get().phase,"submitting");
- h.setSnapshot({signature:"u1",role:"user",hasReply:false,generating:true,latestUserText:"proceed",userBoundary:"u1",priorAssistantBoundary:"a0",userMessageId:"00000000-0000-0000-0000-000000000111"});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"waiting");
- h.setSnapshot({signature:"a1",role:"assistant",hasReply:true,generating:false,replyComplete:true,latestAssistantBoundary:"a1",replyText:"Next: Run the automated tests."});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,2);assert.equal(h.sent[1][3],"proceed");
- h.setSnapshot({signature:"u2",role:"user",hasReply:false,generating:true,latestUserText:"proceed",userBoundary:"u2",priorAssistantBoundary:"a1"});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"waiting");
- h.setSnapshot({signature:"a2",role:"assistant",hasReply:true,generating:false,replyComplete:true,latestAssistantBoundary:"a2",replyText:"Please upload the configuration file before we continue."});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.get().phase,"paused");assert.match(h.get().message,/Human needed before continuing/);assert.equal(h.sent.length,2);
- assert.equal(h.analysisCount(),0);assert.equal(h.sharedCount(),0);assert.equal(h.local.size,0);
-});
-test("simple decisions stop on approval, ambiguity, waiting, completion and explicit restrictions",()=>{
- const decide=harness().run.projectLoopDecision;
- for(const replyText of ["Next: Implement the adapter.","We need to fix the failing tests.","I recommend adding a regression test.","Say proceed to continue."])assert.equal(decide({replyText}),"proceed",replyText);
- for(const replyText of ["Next: Obtain user approval.","If you approve, I can deploy. Say proceed.","Please confirm the account.","Wait: Build results.","Human testing needed.","No code changed.","Which option should we use?","I would stop developing the adapter."])assert.equal(decide({replyText}),"human",replyText);
- assert.equal(decide({replyText:"Project complete."}),"done");
- assert.equal(decide({replyText:"Next: Modify the code.",latestUserText:"Do not edit."}),"human");
-});
-test("implementation of human intervention and stop controls does not require human input",()=>{
- const decide=harness().run.projectLoopDecision;
- for(const replyText of [
-  "Next: Remove the obsolete Auto Run continuation system, keeping only the simplified proceed workflow and human-intervention detection.",
-  "Next: Fix the decision filter to distinguish implementation tasks from actual stopping conditions.",
-  "Next: Implement permission checks and stop buttons.",
-  "Next: Fix the pause and wait logic."
- ])assert.equal(decide({replyText}),"proceed",replyText);
- for(const replyText of [
-  "Next: Obtain user approval.",
-  "Next: Ask the user to choose the account.",
-  "Next: Wait for the build.",
-  "Next: Human testing is required.",
-  "Please upload the configuration file before we continue."
- ])assert.equal(decide({replyText}),"human",replyText);
-});
-test("simple Auto Run never acknowledges a stale identical proceed message or an incomplete reply",async()=>{
- const h=harness();h.seed("submitting",{mode:"simple",sentAt:1000,beforeUserBoundary:"u0",beforeAssistantBoundary:"a0"});
- h.setSnapshot({latestUserText:"proceed",userBoundary:"u0",priorAssistantBoundary:"a0"});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"submitting");
- h.setSnapshot({userBoundary:"u1",priorAssistantBoundary:"wrong"});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"submitting");
- h.setSnapshot({priorAssistantBoundary:"a0"});
- await h.run.projectLoopTick();assert.equal(h.get().phase,"waiting");
- h.setSnapshot({signature:"new",replyComplete:false,replyText:"Next: Run tests.",latestAssistantBoundary:"a1"});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,0);
-});
-
-test("simple Auto Run accepts a stable explicit final status when response buttons are absent",async()=>{
- const h=harness();h.seed("ready",{mode:"simple"});
- h.setSnapshot({latestUserText:"Set up the next implementation.",userBoundary:"u0",latestAssistantBoundary:"a0",replyText:"The next improvement is to simplify the extension.\nNext: Remove the legacy continuation path.",replyComplete:false,finalStatusReady:true});
- await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);
- assert.match(h.get().message,/Reading latest reply/);
- h.advance(10000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.equal(h.sent[0][3],"proceed");
-});
-test("simple Auto Run does not treat a work announcement as a next action",async()=>{
- const h=harness();h.seed("ready",{mode:"simple"});
- h.setSnapshot({replyComplete:false,finalStatusReady:false,replyText:"I'll inspect the repository.",userBoundary:"u0",latestAssistantBoundary:"a0"});
- await h.run.projectLoopTick();assert.match(h.get().message,/Reading latest reply/);
- h.advance(15000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);assert.equal(h.get().phase,"paused");
- assert.match(h.get().message,/has not proposed a clear next action/);
-});
-test("explicit final status is detected in the latest reply with an idle composer but not during generation",async()=>{
- const url="https://chatgpt.com/c/project";
- const dom=new JSDOM('<main data-thread-find-target="conversation"><article data-turn="user">Prepare the next step</article><article data-turn="assistant"><div data-message-author-role="assistant">Next: Remove the legacy continuation path.</div></article></main><form><textarea id="prompt-textarea"></textarea></form>',{url,runScripts:"outside-only"});
- try{
-  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};
-  w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
-  let snap=await page(url,"observe",null,"","");
-  assert.equal(snap.replyComplete,false);assert.equal(snap.finalStatusReady,true);
-  w.document.querySelector("form").insertAdjacentHTML("beforeend",'<button data-testid="stop-button">Stop</button>');
-  snap=await page(url,"observe",null,"","");assert.equal(snap.finalStatusReady,false);
-  w.document.querySelector('[data-testid="stop-button"]').remove();
-  w.document.querySelector('[data-message-author-role="assistant"]').textContent="I'll inspect the repository.";
-  snap=await page(url,"observe",null,"","");assert.equal(snap.finalStatusReady,false);
-  w.document.querySelector('article[data-turn="assistant"]').insertAdjacentHTML("beforeend",'<button aria-label="Copy response">Copy</button>');
-  snap=await page(url,"observe",null,"","");assert.equal(snap.replyComplete,true);
- }finally{dom.window.close();}
-});
-
-test("simple Auto Run proceeds with an idle composer and ordinary recommendation without completion markers",async()=>{
- const h=harness();h.seed("ready",{mode:"simple"});
- h.setSnapshot({latestUserText:"Build the project.",userBoundary:"u0",latestAssistantBoundary:"a0",replyText:"We should implement validation next.",replyComplete:false,finalStatusReady:false,composerReady:true});
- await h.run.projectLoopTick();h.advance(15000);await h.run.projectLoopTick();
- assert.equal(h.sent.length,1);assert.equal(h.sent[0][3],"proceed");
 });
