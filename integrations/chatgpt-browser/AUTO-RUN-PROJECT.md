@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** AR-04 compact prompt implemented; live verification pending  
+**Status:** AR-04 compact prompt delivered in live ChatGPT; full loop validation pending  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -67,14 +67,14 @@ Baseline verification, documentation, and lifecycle tracing are completed. The r
 | AR-01 | Restore last functioning baseline | Done | Git tree matches the selected commit; restored continuation request reaches ChatGPT. |
 | AR-02 | Record baseline and lessons | Done | This tracker exists in the repository. |
 | AR-03 | Trace original prompt and submission lifecycle | Done | Identify every dependency on the request ID, response status, prior reply, and analysis data. No behavior change. |
-| AR-04 | Shorten generated message with the existing engine | Implemented; verification pending | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
+| AR-04 | Shorten generated message with the existing engine | Delivered live; full verification pending | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
 | AR-05 | Evaluate literal `proceed` compatibility | Planned | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
 
 ### Next action
 
-Review automated validation of AR-04 and verify that the compact message is actually delivered by the existing engine. Do not change the reader, sender, scheduler, or acknowledgement logic. Keep the restored baseline until the compact prompt is verified.
+Confirm automated validation of AR-04 and observe the existing engine's next continuation or terminal stop; compact message delivery has already been observed. Do not change the reader, sender, scheduler, or acknowledgement logic. Keep the restored baseline until the compact prompt is verified.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -115,7 +115,7 @@ Literal `proceed` is not a drop-in replacement: it would remove the shared ident
 
 Only three prose lines in `projectLoopPrompt()` were shortened: the continuation instructions, concrete-work rules, and reply-format instructions. For the same inputs, the normal generated message is 1247 characters shorter (excluding source-syntax differences, which are unchanged). The clarification message is also shorter. Request identity, all five final statuses, the clarification discriminator, context blocks, prior objective, wait/repeat handling, and verified commit-link convention are preserved. Existing regression assertions were retained unchanged. No version bump, reader, sender, receipt, reporting, or native-host change.
 
-**Verification:** Checked the source diff and preserved prompt-contract assertions; CI and live behavior are not yet verified. Optional evidence may still make an individual prompt long. Literal `proceed` is not implemented by this change.
+**Verification:** Checked the source diff and preserved prompt-contract assertions. The compact prompt was received in the live ChatGPT conversation after the change, including its request ID, context blocks and final-status instructions. This confirms delivery, not yet receipt recognition, multi-step continuation, terminal stopping or reporting. [Automated validation](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49068653597) was completed (success) at the time of this update. Optional evidence may still make an individual prompt long. Literal `proceed` is not implemented by this change.
 
 ## Change log
 
@@ -129,7 +129,7 @@ Only three prose lines in `projectLoopPrompt()` were shortened: the continuation
 
 | 2026-12-13 | AR-03 | Traced the restored submission, response-status and independent reporting contracts. Identified the narrow prompt-only change for AR-04. |
 
-| 2026-12-13 | AR-04 | Shortened prompt prose only; original continuation engine retained. Validation pending. |
+| 2026-12-13 | [bfe6247](https://github.com/Testerinopapa/gentle-control-room/commit/bfe62471ac34290570387f76d799ea47a5f7a45a) | Shortened prompt prose only; original continuation engine retained. Compact prompt delivered in live ChatGPT; remaining validation pending. |
 
 ## Update this tracker after each meaningful change
 
