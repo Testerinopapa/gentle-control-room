@@ -125,16 +125,17 @@ function projectLoopDecision(snap){
  const text=String(snap.replyText||snap.context||"").trim();
  const last=(text.split(/\r?\n/).filter(l=>l.trim()).at(-1)||"").replace(/[*_]/g,"").trim();
  if(/^(?:Project complete\.?|All (?:requested )?(?:work|tasks) (?:is|are) complete\.?)$/i.test(last))return "done";
- if(!text||snap.replyTruncated||snap.approval||snap.interrupted||
+ if(!text||snap.replyTruncated||snap.userTextTruncated||snap.approval||snap.interrupted||
     /^(?:[-*]\s*)?(?:Human (?:testing|input|approval|intervention) needed|Human needed before continuing|Blocked|Wait:)/im.test(text.replace(/[*_]/g,""))||
     /\b(?:do not|don't|must not)\s+(?:edit|change|proceed|continue|modify|deploy|commit|push)\b/i.test(String(snap.latestUserText||""))||
     /\b(?:before (?:we|I|you) (?:can )?(?:continue|proceed)|requires? (?:your|human|user|manual|explicit) (?:approval|confirmation|input|testing|action|permission)|(?:need|await|waiting for|obtain|request) (?:your|user|human|explicit) (?:approval|confirmation|permission|input)|(?:you (?:need to|must)|please) (?:approve|confirm|authorize|provide|upload|enter|sign in|log in|test|run|install|reload|restart|choose|select|click)|(?:cannot|can't|unable to) (?:continue|proceed)|(?:pending|awaiting) (?:approval|confirmation)|(?:which|what) .{0,100}\b(?:should|do) (?:we|I) (?:use|choose|select))\b/i.test(text))return "human";
  // A concrete next action or explicit invitation to continue is enough;
  // generic status reports and unresolved questions are not.
+ if(/\b(?:if you approve|if you authorize|your approval|your permission|approval is (?:required|needed)|confirm (?:that )?you (?:approve|authorize)|select (?:one|an option)|choose (?:one|an option)|which option)\b/i.test(text))return "human";
  if(/\b(?:say|type|reply(?: with)?)\s+["“']?proceed\b/i.test(text))return "proceed";
  if(/\?\s*$/.test(last)&&!/\b(?:shall|should|can|would you like me to|do you want me to)\s+(?:I\s+)?(?:proceed|continue)\b/i.test(last))return "human";
- const next=projectLoopAction(text)||(/^(?:[-*]\s*)?(?:next(?: step)?|(?:the )?next (?:step|action) (?:is|would be)|we (?:need|have) to|we should|I(?:'ll| will| would))\s*:?\s*(.+)$/im.exec(text.replace(/[*_]/g,""))?.[1]||"");
- if(next&&/\b(?:approve|authorize|permission|human|manual (?:test|input|action)|ask (?:the )?user|wait|obtain approval)\b/i.test(next))return "human";
+ const next=projectLoopAction(text)||(/^(?:[-*]\s*)?(?:next(?: step)?|(?:the )?next (?:step|action) (?:is|would be)|we (?:need|have) to|we should|I recommend|I(?:'ll| will| would))\s*:?\s*(.+)$/im.exec(text.replace(/[*_]/g,""))?.[1]||"");
+ if(next&&/\b(?:approve|authorize|permission|human|manual (?:test|input|action)|ask (?:the )?user|wait|obtain approval|stop|pause|no (?:further|additional) (?:work|action))\b/i.test(next))return "human";
  if(next||/\b(?:shall I|should I|can I|would you like me to|do you want me to)\s+(?:proceed|continue)\b/i.test(last))return "proceed";
  return "human";
 }
@@ -198,7 +199,8 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const assistantBoundary=turn=>turn?messageId(turn)||fingerprint(bodyText(turn.el,"assistant")):null;
   const priorAssistantBoundary=assistantBoundary(previousAssistant);
   const userMessageId=messageId(user);
-  const userBoundary=user?userMessageId||(priorAssistantBoundary?priorAssistantBoundary+"|"+fingerprint(userText):null):null;
+  const turnKey=user?.el?.getAttribute?.("data-content-search-unit-key")||user?.el?.getAttribute?.("data-chatgpt-search-unit-key")||user?.el?.getAttribute?.("data-turn-key");
+  const userBoundary=user?userMessageId||(turnKey?"turn:"+turnKey:priorAssistantBoundary?priorAssistantBoundary+"|"+fingerprint(userText):null):null;
   const latestAssistantBoundary=last?.role==="assistant"?assistantBoundary(last):null;
   // Only already rendered human requests; no scrolling or history request.
   const human=turns.filter(t=>t.role==="user").map(t=>bodyText(t.el,"user")).filter(t=>t&&!/^Request ID:\s*[a-f0-9-]{36}\b/i.test(t));
@@ -230,7 +232,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const status=ownUser?(natural||(legacy&&legacy[1]===token?legacy[2]:null)):null;
   const context=answer.replace(/(?:^|\n)GCR_LOOP [a-f0-9-]{36} (?:CONTINUE|DONE|HUMAN_TEST|BLOCKED)\s*$/,"").trim().slice(-1800);
   const replyReason=!root?"multiple-transcripts":!last?"no-visible-messages":last.role!=="assistant"?"last-message-is-user":!answer?"empty-assistant-body":null;
-  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,latestUserText:userText.slice(0,4000),replyText:answer.slice(0,24000),replyTruncated:answer.length>24000,userBoundary,userMessageId,priorAssistantBoundary,latestAssistantBoundary,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
+  return {signature:fingerprint(userText)+"|"+fingerprint(answer),role:last?.role||null,hasReply:Boolean(answer),replyComplete,replyReason,userPresent:Boolean(userText),userEvidence,ownUser,status,context,latestUserText:userText.slice(0,4000),userTextTruncated:userText.length>4000,replyText:answer.slice(0,24000),replyTruncated:answer.length>24000,userBoundary,userMessageId,priorAssistantBoundary,latestAssistantBoundary,nextAction:ownUser?next?.[1]||null:null,dependency:ownUser?wait?.[1]||null:null,generating,approval,interrupted:Boolean(interrupted),draft,editors};
  }
  const state=snapshot();
  const publicState=({editors,...rest})=>rest;
@@ -300,7 +302,7 @@ async function projectLoopSubmit(s,token,prompt,signature,existing=false){
  if(latest?.id!==s.id||latest.phase!=="submitting"||latest.token!==token)return;
  const sent=await projectLoopObserve(latest,existing?"sendExisting":"send",token,prompt,signature);
  if(!sent.clicked){
-  await projectLoopPatch(s.id,{phase:"paused",retryableDraft:sent.notClicked===true,message:String(sent.error||"Unconfirmed submission. Check the conversation.").slice(0,300)});
+  await projectLoopPatch(s.id,{phase:"paused",retryableDraft:sent.notClicked===true,message:(s.mode==="simple"?"Human needed before continuing. ":"")+String(sent.error||"Unconfirmed submission. Check the conversation.").slice(0,300)});
   return;
  }
  await projectLoopPatch(s.id,{sentAt:Date.now(),pendingDraft:null,retryableDraft:false,message:"Step submitted. Waiting for the conversation to acknowledge it…"});
@@ -358,7 +360,7 @@ async function projectLoopTick(){
   const snap=await projectLoopObserve(s);
   if(snap.error)throw Error(snap.error);
   if(snap.interrupted&&!snap.generating){await projectLoopPatch(s.id,{phase:"paused",message:"ChatGPT was stopped. Resume the response manually, then start Auto Run again."});return;}
-  if(snap.approval){await projectLoopPatch(s.id,{phase:"paused",message:"Human approval is required. Check the conversation."});return;}
+  if(snap.approval){await projectLoopPatch(s.id,{phase:"paused",message:s.mode==="simple"?"Human needed before continuing. Approval is required.":"Human approval is required. Check the conversation."});return;}
   if(Date.now()-s.progressAt>PROJECT_LOOP_TIMEOUT)throw Error("No completed step within 30 minutes. Check the conversation before restarting.");
   if(s.mode==="simple")return await projectLoopSimpleTick(s,snap);
   if(s.phase==="preparing"){
@@ -458,7 +460,7 @@ async function projectLoopTick(){
   const intent=await projectLoopPatch(s.id,{phase:"submitting",project:null,token,pendingDraft:{token,prompt,signature:snap.signature},retryableDraft:false,sentAt:Date.now(),stable:null,progressAt:Date.now(),steps:s.steps+(s.phase==="waiting"&&!recovery?1:0),recovering:recovery,missingSince:null,repeatedAction:repeat,dependencyWait:null,waitCount,message:recovery?"Clarifying the next step…":"Submitting the next project step…"});
   if(intent?.id!==s.id||intent.phase!=="submitting"||intent.token!==token)return;
   await projectLoopSubmit(intent,token,prompt,snap.signature);
- }catch(e){if(s)await projectLoopPatch(s.id,{phase:"paused",message:String(e?.message||"Auto Run paused.").slice(0,300)});}
+ }catch(e){if(s)await projectLoopPatch(s.id,{phase:"paused",message:(s.mode==="simple"?"Human needed before continuing. ":"")+String(e?.message||"Auto Run paused.").slice(0,300)});}
  finally{projectLoopBusy=false;}
 }
 async function handleProjectLoop(message,sender){
@@ -482,8 +484,8 @@ async function handleProjectLoop(message,sender){
  const id=crypto.randomUUID();
  const state=await projectLoopUpdate(s=>{
   if(projectLoopActive(s))return s;
-  const retry=false; // A new simple run never replays an old generated draft.
-  return {id,tabId:target.id,url,mode:"simple",project:retry?s.project:null,phase:"preparing",steps:retry?s.steps:0,token:null,stable:null,progressAt:Date.now(),pendingDraft:retry?s.pendingDraft:null,retryableDraft:Boolean(retry),recovering:retry?Boolean(s.recovering):false,repeatedAction:retry?s.repeatedAction:null,waitCount:retry?s.waitCount||0:0,dependencyWait:null,message:"Checking the conversation and composer…"};
+  // Never replay an old generated draft on a new start.
+  return {id,tabId:target.id,url,mode:"simple",project:null,phase:"preparing",steps:0,token:null,stable:null,progressAt:Date.now(),pendingDraft:null,retryableDraft:false,message:"Checking the conversation and composer…"};
  });
  if(state.id!==id)return {ok:false,error:"Auto Run is already active."};
  await chrome.alarms.create(PROJECT_LOOP_ALARM,{delayInMinutes:0.5,periodInMinutes:0.5});
