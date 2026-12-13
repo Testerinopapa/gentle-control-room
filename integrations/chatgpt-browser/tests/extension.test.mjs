@@ -2027,7 +2027,7 @@ test("side panel exposes Analyze and Auto Run in ChatGPT, with dashboard-only co
  assert.equal(doc.querySelectorAll("input:not([hidden] *),select:not([hidden] *),a:not([hidden] *)").length,0);
  assert.equal(doc.getElementById("fix-diagnostics").hidden,true);
  assert.equal(doc.getElementById("project-loop-button").textContent,"Start Auto Run");
- assert.match(doc.body.textContent,/Automatic analysis on/);
+ assert.match(doc.body.textContent,/Automatic analysis off/);
  vm.runInNewContext(panelSource,{document:doc,setInterval(){},clearInterval(){},chrome:{runtime:{sendMessage:async()=>({ok:true,allowed:true,enabled:true,running:false,status:"Waiting for coding activity."})},tabs:{query:async()=>[{id:9,url:"https://chatgpt.com/c/test"}],onActivated:{addListener(){}},onUpdated:{addListener(){}}}}});
  await tick();assert.equal(doc.getElementById("prepare-codex").disabled,false);
  assert.equal(doc.getElementById("codex-status").textContent,"Waiting for coding activity.");

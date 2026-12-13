@@ -50,7 +50,7 @@ async function ensureAutoTab(tab){
       const next={...current,seen,attempts:sameBatch?Math.max(current.attempts,stored.attempts||0):current.attempts,retryAt:sameBatch?Math.max(current.retryAt,stored.retryAt||0):current.retryAt};
       await autoPut(tab.id,next);return next;
     }
-    const next={token:crypto.randomUUID(),url,historyId,seen:stored?.seen||[],batch:stored?.batch||null,attempts:stored?.attempts||0,retryAt:stored?.retryAt||0,candidate:null,since:0,status:"Automatic analysis on · waiting for coding activity."};
+    const next={token:crypto.randomUUID(),url,historyId,seen:stored?.seen||[],batch:stored?.batch||null,attempts:stored?.attempts||0,retryAt:stored?.retryAt||0,candidate:null,since:0,status:"Automatic analysis off · manual analysis available."};
     await autoPut(tab.id,next);
     return next;
   });
@@ -468,8 +468,7 @@ async function handleAutoAnalysisMessage(message){
   const tab=await chrome.tabs.get(tabId);
   const allowed=eligible(tab.url),url=autoChatUrl(tab.url);
   if(message.type==="getAutoAnalyze"){
-    const state=await autoGet(tabId);
-    return {ok:true,allowed,enabled:Boolean(url),running:Boolean(analysisRunning),status:analysisRunning?.tabId===tabId&&analysisRunning.status?analysisRunning.status:state?.url===url?state.status:url?"Automatic analysis on · waiting for coding activity.":"Open a ChatGPT conversation."};
+    return {ok:true,allowed,enabled:false,running:Boolean(analysisRunning),status:analysisRunning?.tabId===tabId&&analysisRunning.status?analysisRunning.status:url?"Automatic analysis off · manual analysis available.":"Open a ChatGPT conversation."};
   }
   if(!allowed||message.url!==tab.url)throw Error("Selected conversation changed.");
   const state=await ensureAutoTab(tab);
@@ -540,15 +539,14 @@ async function pollAutoAnalysis(){
     }
   }finally{autoPolling=false;}
 }
-// The enabled extension is the control. Recreate the alarm after browser
-// restart, without requiring the sidebar to be opened.
-async function ensureAutoAlarm(){
-  if(!await chrome.alarms.get(AUTO_ALARM))await chrome.alarms.create(AUTO_ALARM,{delayInMinutes:1,periodInMinutes:1});
+// Owner disabled automatic Codex analysis to conserve usage. Remove the
+// sole scheduler for conversation and repository reviews, including stale
+// alarms from earlier installations. Keep manual analysis and its cache,
+// stored reports, correction-watch data and the separate Auto Run alarm.
+async function clearAutomaticAnalysisAlarm(){
+  if(chrome.alarms?.clear)await chrome.alarms.clear(AUTO_ALARM);
 }
-if(chrome.alarms?.onAlarm){
-  chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name===AUTO_ALARM)void pollAutoAnalysis().catch(()=>{}).then(()=>typeof pollRepositoryReview==="function"?pollRepositoryReview():undefined).catch(()=>{});});
-  chrome.runtime.onInstalled?.addListener(()=>void ensureAutoAlarm().catch(()=>{}));
-  chrome.runtime.onStartup?.addListener(()=>void ensureAutoAlarm().catch(()=>{}));
-  void ensureAutoAlarm().catch(()=>{});
-}
+chrome.runtime.onInstalled?.addListener(()=>void clearAutomaticAnalysisAlarm().catch(()=>{}));
+chrome.runtime.onStartup?.addListener(()=>void clearAutomaticAnalysisAlarm().catch(()=>{}));
+void clearAutomaticAnalysisAlarm().catch(()=>{});
 

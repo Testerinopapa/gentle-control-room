@@ -234,6 +234,10 @@ After a manual interruption, distinct request `497a8713-daa0-47cf-93a3-9ca338b61
 
 The remaining live observations cannot be made from the GitHub connection. The next reply will use Human testing needed rather than generate more artificial progress. Owner should confirm the extension pauses without submitting another message and check whether the independent coding report has refreshed. If it has not and Codex access is restored, run Analyze coding activity once and provide the resulting status. No reinstall or new runtime change is justified by the current evidence.
 
+## AR-12 — Automatic Codex analysis disabled
+
+Owner requested disabling automatic analysis to conserve Codex usage. Removed the shared alarm dispatch that previously ran automatic full-history conversation analysis and independent repository/correction-watch reviews. Clear only that alarm on worker load, installation and startup. Retain dormant polling algorithms and their tests, manual Analyze, saved reports/sync, existing remediation and audit options, Auto Run and Beads; no native host change. The UI now reports automatic analysis off and manual availability. Added regression for stale alarm removal, no dispatch, unrelated alarm preservation and manual availability. Automated checks and local reload verification pending. This supersedes earlier plans to verify automatic independent reporting; manual reporting still needs verification when Codex access is available.
+
 ## Change log
 
 | Date | Evidence | Outcome |

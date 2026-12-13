@@ -4,6 +4,10 @@
 **Reviewed source:** [2223edfcf6825657e93dc654101c476a0c80bd9b](https://github.com/Testerinopapa/gentle-control-room/commit/2223edfcf6825657e93dc654101c476a0c80bd9b)  
 **Scope:** Gentle Control Room / ChatGPT browser extension, its native host, and reporting/remediation/audit call paths. This is a source audit, not a measurement of account token usage. No runtime changes are included.
 
+## Current policy change — automatic analysis OFF
+
+Owner instruction (December 13, 2026): stop automatic Codex analysis because of excessive usage. The shared automatic conversation/repository review alarm is removed and cleared on extension load, installation and startup. Manual Analyze, explicitly requested remediation/audit commentary, existing report sync, Auto Run and Beads remain available. The inventory below describes the previously enabled scheduler and retained review algorithms, not current automatic activity. No scheduled review should launch after reloading the updated extension. Existing CLI processes may already have consumed usage; actual Windows runtime and usage savings are not verified.
+
 ## 1. Executive summary
 
 The largest structural multiplier is automatic cumulative conversation analysis: each eligible refresh can review the entire conversation in batches and then call Codex again to consolidate the batch outputs. A second, independent repository review can analyze some of the same commits. Neither feature is replaced by Beads. Beads now supplies persistent Auto Run memory without requiring a separate Codex call, but the older Pi-inspired checkpoint remains in the reporting prompts.

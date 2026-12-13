@@ -21,7 +21,7 @@ function setup(){
  vm.runInContext("probeAutoTab=async()=>probe();runBackgroundAnalysis=async(...args)=>perform(args[7]);",ctx);
  return {poll:vm.runInContext("pollAutoAnalysis",ctx),disable:vm.runInContext("disableAutoAnalysis",ctx),values,local,runs:()=>runs,advance:ms=>now+=ms,ready:v=>ready=v,fail:v=>fail=v,navigate:v=>currentUrl=v,commit:v=>commit=v,partial:v=>partial=v,loop:v=>loop=v,history:v=>history=v,captures,reads:()=>reads};
 }
-test("runs by default, waits for stable reply, deduplicates across session reset and detects new commits",async()=>{
+test("retained polling logic waits for stable reply, deduplicates across session reset and detects new commits",async()=>{
  const h=setup();
  await h.poll();h.advance(59000);await h.poll();assert.equal(h.runs(),0);
  h.advance(1000);await h.poll();assert.equal(h.runs(),1);
@@ -334,4 +334,24 @@ test("session cache retains validated work across conversations without sharing 
  assert.ok(new TextEncoder().encode(JSON.stringify(data)).length<=1500000);
  assert.equal((await cache("chat-a",allow)).get("large-a"),null);
  assert.equal((await cache("chat-b",allow)).get("large-b").summary.length,800000);
+});
+
+test("automatic Codex scheduling stays off on load, installation and startup while unrelated alarms are preserved",async()=>{
+ const alarms=new Set(["gcr-auto-analyze-v1","gcrProjectLoopV1"]),listeners=[],startup=[],installed=[],cleared=[];
+ let creates=0,calls=0;
+ const ctx=vm.createContext({URL,chrome:{runtime:{onStartup:{addListener:f=>startup.push(f)},onInstalled:{addListener:f=>installed.push(f)}},alarms:{clear:async name=>{cleared.push(name);return alarms.delete(name);},create:async()=>{creates++;},onAlarm:{addListener:f=>listeners.push(f)}},tabs:{get:async()=>({url:"https://chatgpt.com/c/approved"})}},eligible:()=>true, pollRepositoryReview:async()=>{calls++;}});
+ vm.runInContext(source,ctx);
+ vm.runInContext("pollAutoAnalysis=async()=>{throw Error('Unexpected scheduled analysis');};",ctx);
+ await Promise.resolve();
+ assert.equal(alarms.has("gcr-auto-analyze-v1"),false);
+ for(const hook of [...startup,...installed]){
+  alarms.add("gcr-auto-analyze-v1");hook();await Promise.resolve();
+  assert.equal(alarms.has("gcr-auto-analyze-v1"),false);
+ }
+ for(const listener of listeners)listener({name:"gcr-auto-analyze-v1"});
+ assert.equal(listeners.length,0);assert.equal(creates,0);assert.equal(calls,0);
+ assert.ok(alarms.has("gcrProjectLoopV1"));
+ assert.ok(cleared.every(name=>name==="gcr-auto-analyze-v1"));
+ const result=await vm.runInContext('handleAutoAnalysisMessage({type:"getAutoAnalyze",tabId:1})',ctx);
+ assert.equal(result.enabled,false);assert.equal(result.allowed,true);assert.match(result.status,/Automatic analysis off/);
 });
