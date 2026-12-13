@@ -302,3 +302,36 @@ test("an interrupted split batch resumes only missing exact submissions",async()
  await h.run(undefined,undefined,checkpoint);
  assert.equal(h.requests.length,count);
 });
+
+test("session cache retains validated work across conversations without sharing results or increasing its byte budget",async()=>{
+ const storageKey="gcrHistoryCheckpointV1",legacy={version:1,summary:"Legacy",limitations:[],findings:[],actions:[]};
+ let data={key:"chat-a",entries:[{id:"same-input",value:legacy}]};
+ const ctx=vm.createContext({TextEncoder,chrome:{storage:{session:{
+   get:async()=>({[storageKey]:JSON.parse(JSON.stringify(data))}),
+   set:async value=>{data=JSON.parse(JSON.stringify(value[storageKey]));}
+ }}}});
+ vm.runInContext(source,ctx);
+ vm.runInContext("autoAnalysisKey=async url=>url;",ctx);
+ const cache=vm.runInContext("historyCheckpoint",ctx);
+ const allow=async()=>{};
+ const a=await cache("chat-a",allow);
+ assert.equal(a.get("same-input").summary,"Legacy");
+ const b=await cache("chat-b",allow);
+ assert.equal(b.get("same-input"),null);
+ await b.put("same-input",{...legacy,summary:"Second conversation"});
+ assert.equal((await cache("chat-a",allow)).get("same-input").summary,"Legacy");
+ assert.equal((await cache("chat-b",allow)).get("same-input").summary,"Second conversation");
+ const again=await cache("chat-a",allow);
+ await again.put("same-input",{...legacy,summary:"Updated first conversation"});
+ assert.equal((await cache("chat-b",allow)).get("same-input").summary,"Second conversation");
+ assert.equal((await cache("chat-a",allow)).get("same-input").summary,"Updated first conversation");
+ const denied=await cache("chat-a",async()=>{throw Error("Consent revoked");});
+ await assert.rejects(denied.put("denied",legacy),/Consent revoked/);
+ assert.equal((await cache("chat-a",allow)).get("denied"),null);
+ const large="x".repeat(800000);
+ await (await cache("chat-a",allow)).put("large-a",{...legacy,summary:large});
+ await (await cache("chat-b",allow)).put("large-b",{...legacy,summary:large});
+ assert.ok(new TextEncoder().encode(JSON.stringify(data)).length<=1500000);
+ assert.equal((await cache("chat-a",allow)).get("large-a"),null);
+ assert.equal((await cache("chat-b",allow)).get("large-b").summary.length,800000);
+});

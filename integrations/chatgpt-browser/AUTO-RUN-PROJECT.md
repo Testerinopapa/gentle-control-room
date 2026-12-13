@@ -76,11 +76,11 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 
 | AR-BUG-01 | Locate and resolve missing project checkpoint | Open — latest run rate-limited | Trace the live checkpoint from analysis eligibility through generation, validation, persistence, retrieval and submission; identify the first failing stage with evidence before fixing it. |
 
-| AR-10 | Reduce redundant Codex analysis | In progress — exact split-submission reuse | Avoid repeat model calls for identical validated evidence without weakening report coverage or independent repository review. |
+| AR-10 | Reduce redundant Codex analysis | In progress — split reuse passed CI; cross-chat cache verification pending | Avoid repeat model calls for identical validated evidence without weakening report coverage or independent repository review. |
 
 ### Next action
 
-AR-10: verify the split-submission cache regression and retain existing full-history and repository review contracts. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
+AR-10: verify the bounded cross-conversation session cache regression and retain existing full-history and repository review contracts. AR-BUG-01: allow Codex access to recover before retrying the interrupted history analysis once. Reuse existing session batch checkpoints when available. No additional installation is justified by the latest usage/rate-limit message; AR-10 separately addresses source-confirmed repeated work on retry. Check the eventual completed report and subsequent normal continuation for a valid project checkpoint.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -200,7 +200,9 @@ Owner requested eliminating redundant analysis without breaking functionality. E
 
 **Boundary:** Repository review includes repository-only evidence and targeted reassessment of prior concerns; it is not necessarily interchangeable with conversation analysis. Do not skip that review merely because a commit SHA appears in a conversation report. No evidence establishes how many duplicate calls the owner actually incurred. This change addresses a source-confirmed retry inefficiency, not the Codex allowance itself or all redundant model work.
 
-**Verification:** Added a focused regression simulating an interrupted split batch, then checking that only previously uncompleted exact submissions are sent and the complete report retains coverage. CI and live usage savings pending.
+**Verification:** Added a focused regression simulating an interrupted split batch, then checking that only previously uncompleted exact submissions are sent and the complete report retains coverage. [CI run 49079590882](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49079590882) passed for [16d5abf](https://github.com/Testerinopapa/gentle-control-room/commit/16d5abf0dc82292150a0a30c4334eb4bd75bd904). Live usage savings remain unmeasured.
+
+**Second source-confirmed duplication boundary:** The session cache previously stored a single conversation key. Switching to another conversation and saving a batch replaced all cached work for the previous conversation, even within the same browser session. Retain entries from multiple exact conversation keys within the same 1.5 MB global session budget, migrate legacy entries, and evict oldest entries as before. Identical digests in distinct conversations cannot reuse each other's outputs. No new durable storage, no raw inputs or additional model calls, and no scheduler change. Added regression for legacy migration, conversation isolation, retention, consent and the unchanged global size limit. CI pending for this change. AR-BUG-01 remains open; these improvements reduce repeated work but do not restore Codex quota or establish live checkpoint publication.
 
 ## Change log
 

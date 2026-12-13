@@ -127,7 +127,12 @@ async function historyCheckpoint(url,requireConsent){
   if(!key||!storage?.get||!storage?.set)return null;
   let data;
   try{data=(await storage.get(HISTORY_CHECKPOINT))[HISTORY_CHECKPOINT];}catch{return null;}
-  const entries=data?.key===key&&Array.isArray(data.entries)?data.entries:[];
+  // Migrate the old single-conversation session cache without discarding it.
+  // The same global byte budget applies across all conversation keys.
+  const entries=Array.isArray(data?.entries)
+    ? data.entries.filter(e=>e&&typeof e.id==="string"&&e.value&&typeof (data.key||e.key)==="string")
+      .map(e=>({key:data.key||e.key,id:e.id,value:e.value}))
+    : [];
   const clean=report=>({
     version:report.version,summary:report.summary,limitations:report.limitations,
     ...(report.projectCheckpoint?{projectCheckpoint:report.projectCheckpoint}:{}),
@@ -140,17 +145,17 @@ async function historyCheckpoint(url,requireConsent){
   });
   return {
     digest:async(kind,value)=>autoDigest(JSON.stringify(["history-review-v2",kind,value])),
-    get:id=>entries.find(e=>e.id===id)?.value||null,
+    get:id=>entries.find(e=>e.key===key&&e.id===id)?.value||null,
     async put(id,value){
       await requireConsent();
       const safe=value.reports?{...value,reports:value.reports.map(r=>({...r,report:clean(r.report)}))}:clean(value);
-      const next={id,value:safe};
+      const next={key,id,value:safe};
       if(new TextEncoder().encode(JSON.stringify(next)).length>HISTORY_CHECKPOINT_BYTES)return;
-      const previous=entries.findIndex(e=>e.id===id);
+      const previous=entries.findIndex(e=>e.key===key&&e.id===id);
       if(previous>=0)entries.splice(previous,1);
       entries.push(next);
-      while(entries.length&&new TextEncoder().encode(JSON.stringify({key,entries})).length>HISTORY_CHECKPOINT_BYTES)entries.shift();
-      try{await storage.set({[HISTORY_CHECKPOINT]:{key,entries}});}catch{/* Optional cache; quota cannot prevent analysis. */}
+      while(entries.length&&new TextEncoder().encode(JSON.stringify({entries})).length>HISTORY_CHECKPOINT_BYTES)entries.shift();
+      try{await storage.set({[HISTORY_CHECKPOINT]:{entries}});}catch{/* Optional cache; quota cannot prevent analysis. */}
     }
   };
 }
