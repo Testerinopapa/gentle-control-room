@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** Restored baseline; original message lifecycle traced; prompt changes not started  
+**Status:** AR-04 compact prompt implemented; live verification pending  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -67,14 +67,14 @@ Baseline verification, documentation, and lifecycle tracing are completed. The r
 | AR-01 | Restore last functioning baseline | Done | Git tree matches the selected commit; restored continuation request reaches ChatGPT. |
 | AR-02 | Record baseline and lessons | Done | This tracker exists in the repository. |
 | AR-03 | Trace original prompt and submission lifecycle | Done | Identify every dependency on the request ID, response status, prior reply, and analysis data. No behavior change. |
-| AR-04 | Shorten generated message with the existing engine | Next | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
+| AR-04 | Shorten generated message with the existing engine | Implemented; verification pending | Remove only unnecessary text; retain all fields needed by current submission and acknowledgement logic. |
 | AR-05 | Evaluate literal `proceed` compatibility | Planned | Determine whether existing receipt tracking can support it with a small change. If not, retain the compact compatible message and document the tradeoff. |
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
 
 ### Next action
 
-Make a narrow edit to the prose assembled by `projectLoopPrompt()` only. Keep the request ID, exact response-status contract, clarification discriminator, structured evidence blocks, and current execution engine intact. Measure the reduction in prompt length, retain existing functional assertions, and update only assertions tied to intentionally changed wording. Do not change the reader, sender, scheduler, or acknowledgement logic for AR-04.
+Review automated validation of AR-04 and verify that the compact message is actually delivered by the existing engine. Do not change the reader, sender, scheduler, or acknowledgement logic. Keep the restored baseline until the compact prompt is verified.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -111,6 +111,12 @@ Literal `proceed` is not a drop-in replacement: it would remove the shared ident
 
 **Verification:** Source inspection completed; the runtime baseline remains unchanged. No new automated execution or live browser test was needed for this documentation-only step. Prior baseline validation remains the recorded evidence.
 
+## AR-04 — Compact prompt (implemented)
+
+Only three prose lines in `projectLoopPrompt()` were shortened: the continuation instructions, concrete-work rules, and reply-format instructions. For the same inputs, the normal generated message is 1247 characters shorter (excluding source-syntax differences, which are unchanged). The clarification message is also shorter. Request identity, all five final statuses, the clarification discriminator, context blocks, prior objective, wait/repeat handling, and verified commit-link convention are preserved. Existing regression assertions were retained unchanged. No version bump, reader, sender, receipt, reporting, or native-host change.
+
+**Verification:** Checked the source diff and preserved prompt-contract assertions; CI and live behavior are not yet verified. Optional evidence may still make an individual prompt long. Literal `proceed` is not implemented by this change.
+
 ## Change log
 
 | Date | Evidence | Outcome |
@@ -122,6 +128,8 @@ Literal `proceed` is not a drop-in replacement: it would remove the shared ident
 | 2026-12-13 | [c532836](https://github.com/Testerinopapa/gentle-control-room/commit/c532836f79dce183d938d1f75e80b7c3b695d321) | Restored the exact pre-simplification source; automated checks passed and a live continuation was received. |
 
 | 2026-12-13 | AR-03 | Traced the restored submission, response-status and independent reporting contracts. Identified the narrow prompt-only change for AR-04. |
+
+| 2026-12-13 | AR-04 | Shortened prompt prose only; original continuation engine retained. Validation pending. |
 
 ## Update this tracker after each meaningful change
 
