@@ -135,7 +135,10 @@ function projectLoopDecision(snap){
  if(/\b(?:say|type|reply(?: with)?)\s+["“']?proceed\b/i.test(text))return "proceed";
  if(/\?\s*$/.test(last)&&!/\b(?:shall|should|can|would you like me to|do you want me to)\s+(?:I\s+)?(?:proceed|continue)\b/i.test(last))return "human";
  const next=projectLoopAction(text)||(/^(?:[-*]\s*)?(?:next(?: step)?|(?:the )?next (?:step|action|implementation|improvement) (?:is|would be)|we (?:need|have) to|we should|I recommend|I would)\s*:?\s*(.+)$/im.exec(text.replace(/[*_]/g,""))?.[1]||"");
- if(next&&/\b(?:approve|authorize|permission|human|manual (?:test|input|action)|ask (?:the )?user|wait|obtain approval|stop|pause|no (?:further|additional) (?:work|action))\b/i.test(next))return "human";
+ // A task may implement permission checks, human-intervention detection,
+ // stop buttons, or wait behavior. These nouns are not requests for input.
+ // Stop on actions that actually delegate a decision or task to the user.
+ if(next&&/^(?:please\s+)?(?:approve\b|authorize\b|wait\b|stop\b|pause\b|obtain\s+(?:(?:user|human|your|explicit)\s+)?(?:approval|permission|confirmation)\b|(?:ask|have|request)\s+(?:the\s+)?user\b|(?:human|manual)\s+(?:testing|input|action|approval)\b|no\s+(?:further|additional)\s+(?:work|action)\b)/i.test(next.trim()))return "human";
  if(next||/\b(?:shall I|should I|can I|would you like me to|do you want me to)\s+(?:proceed|continue)\b/i.test(last))return "proceed";
  return "human";
 }
