@@ -20,7 +20,7 @@ function setup(pages){
  context.self=context;
  vm.runInContext(vendor,context);
  vm.runInContext(source,context);
- return {read:expected=>context.GcrStructuredConversationReader.read(expected||url),readHistory:expected=>context.GcrStructuredConversationReader.readHistory(expected||url),calls,location};
+ return {read:expected=>context.GcrStructuredConversationReader.read(expected||url),readHistory:expected=>context.GcrStructuredConversationReader.readHistory(expected||url),readLatest:expected=>context.GcrStructuredConversationReader.readLatest(expected||url),calls,location};
 }
 test("retrieves all pages without scrolling and filters hidden messages",async()=>{
  const h=setup([flat([msg("u2","user","Proceed"),msg("a2","assistant","Done")],true),
@@ -145,4 +145,15 @@ test("full history preserves long visible text and all explicit references, not 
 test("full history never returns sampled results on incomplete pagination",async()=>{
  const h=setup([flat([msg("u","user","Fix"),msg("a","assistant",link)],true),{status:429}]);
  const r=await h.readHistory();assert.equal(r.ok,false);assert.equal(r.reason,"http-429");assert.equal(r.messages,undefined);
+});
+
+test("latest completion probe reads only one newest page and requires a finished final assistant turn",async()=>{
+ const u=msg("u","user","Proceed"),a=msg("a","assistant","The validation is fixed.",{channel:"final",status:"finished_successfully",end_turn:true});
+ const h=setup([flat([u,a],true)]);
+ const r=await h.readLatest();
+ assert.equal(r.ok,true);assert.equal(r.user.key,"user:u");assert.equal(r.assistant.key,"assistant:a");
+ assert.equal(h.calls.length,2);assert.match(h.calls[1].path,/num_turns=1$/);
+ for(const rows of [[u,{...a,status:"in_progress"}],[u,{...a,end_turn:false}],[u,{...a,channel:"commentary"}],[u,a,msg("new","user","Different request")],[u,a,msg("tool","tool","Hidden")]]){
+  assert.equal((await setup([flat(rows)]).readLatest()).ok,false);
+ }
 });
