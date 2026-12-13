@@ -256,3 +256,20 @@ test("completed batches survive a later bridge failure and resume without repeat
  assert.equal(result.coverage.completedBatches,result.coverage.batches);
  assert.equal(h.requests.filter(p=>p.historyBatch.index===1).length,1);
 });
+
+test("Pi-style checkpoints survive history synthesis but stay out of exported reports",()=>{
+ const ctx=vm.createContext({TextEncoder});
+ vm.runInContext(readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8"),ctx);
+ const {validate,build,exportReport}=vm.runInContext("({validate:formatActionableReport,build:historySynthesisPayload,exportReport:buildCodeAnalyzerReport})",ctx);
+ const state={version:1,goal:"Build a library app",constraints:"Local only",done:"Search",inProgress:"Loans",blocked:"",decisions:"Reuse storage",nextSteps:"Verify loans",criticalContext:"No live verification"};
+ const input={version:1,summary:"Report",limitations:[],findings:[],actions:[],tasks:[],projectCheckpoint:state};
+ const batch={historyBatch:{index:1},commits:{},conversationCorrelation:{requests:[]}};
+ const first=validate(JSON.stringify(input),batch).report;
+ assert.equal(first.projectCheckpoint.goal,state.goal);
+ const synthesis=build({firstBatch:1,lastBatch:1,report:first},{firstBatch:2,lastBatch:2,report:first});
+ assert.equal(synthesis.payload.historySynthesis.children[0].report.projectCheckpoint.constraints,"Local only");
+ assert.equal(validate(JSON.stringify(input),synthesis.payload).report.projectCheckpoint.nextSteps,"Verify loans");
+ assert.equal(JSON.parse(exportReport(first)).projectCheckpoint,undefined);
+ assert.equal(validate(JSON.stringify({...input,projectCheckpoint:{...state,goal:"x".repeat(161)}}),batch).report.projectCheckpoint,undefined);
+ assert.equal(validate(JSON.stringify(input),{commits:{}}).report.projectCheckpoint,undefined);
+});

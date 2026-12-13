@@ -1,7 +1,7 @@
 # Auto Run — Project Tracker
 
 **Updated:** 2026-12-13  
-**Status:** Minimal prompt delivered live and automated checks passed; successive continuation and stopping remain to verify  
+**Status:** Pi-inspired compact project checkpoint implemented; automated and live verification pending  
 **Owner goal:** Continue an existing ChatGPT coding project automatically when independent work remains, and stop when the project is complete or genuinely needs a person.
 
 ## Current baseline
@@ -72,10 +72,11 @@ Baseline verification, documentation, lifecycle tracing, and compact-prompt deli
 | AR-06 | Verify independent continuation and stopping | Planned | Multiple distinct live continuation turns, one submission per eligible reply, no send during generation, no false human stops, and no send after a real stop. |
 | AR-07 | Confirm reporting remains independent | Planned | Existing CodeAnalyzer capture and reporting remain functional without delaying continuation. |
 | AR-08 | Remove copied context from prompt | Delivered live; successive continuation pending | Normal prompt under 1,000 characters regardless of saved evidence size; existing execution engine retained. |
+| AR-09 | Reuse Pi's structured context checkpoint | Implemented; verification pending | Existing history analysis produces a bounded local checkpoint covering goals, constraints, progress and next steps; no new analysis job or continuation gate. |
 
 ### Next action
 
-The minimal prompt passed automated checks and reached ChatGPT. Verify the next successive continuation, then stop when no independent work remains. Keep the execution engine unchanged.
+Verify AR-09 automated checks, then confirm the existing Codex pipeline produces a checkpoint after a qualifying history analysis and the next Auto Run prompt includes it. Keep the execution engine unchanged.
 
 ## AR-03 — Original message lifecycle (verified from source)
 
@@ -134,6 +135,16 @@ Reviewed the actual compact-prompt source at [bfe6247](https://github.com/Tester
 Replaced only `projectLoopPrompt()` output with a 893-character normal message (36-character UUID, first continuation step). The prompt no longer serializes prior replies, user excerpts, saved analysis, or suggested-objective JSON. Retains UUID, scope, action/verification instructions, progress and commit evidence, exact terminal status lines and the literal clarification discriminator. Dependency waits and repeated-action redirection still carry their short targeted instruction. Local evidence collection, optional report retrieval and independent reporting are unchanged. Existing report and persistence tests now verify those capabilities independently of outgoing prompt contents; tests for the execution engine are retained. Added a regression for bounded normal prompt size and absence of copied context. Older AR-04 evidence applies to the prior prompt, not this revision. The tradeoff is that automatic messages now rely on the active conversation's context instead of re-injecting saved analysis/excerpts.
 
 **Verification:** Source diff restricted to the prompt function, associated tests and tracker. [Automated checks passed](https://github.com/Testerinopapa/gentle-control-room/actions/runs/49069172913). The first minimal continuation request reached the live ChatGPT conversation with its UUID and status contract intact and no copied evidence. Successive continuation, terminal stop and independent report publication are not yet verified for this revision.
+
+## AR-09 — Pi-inspired structured project checkpoint
+
+Upstream reference: [Pi compaction implementation](https://github.com/earendil-works/pi/blob/fa1dfe54714cb1f59a5d53d2fc84cbf3d9735e00/packages/coding-agent/src/core/compaction/compaction.ts), [MIT license](https://github.com/earendil-works/pi/blob/fa1dfe54714cb1f59a5d53d2fc84cbf3d9735e00/LICENSE). Verified the pinned upstream source and license. Reused its structured checkpoint and update semantics in the existing Codex history batch/reduction pipeline; no Pi runtime dependency or separate model call. The JSON adaptation is original, not a port of Pi's entire session engine. Upstream live compaction was not executed here.
+
+The native Codex report prompt now requests eight compact fields alongside the existing report. Chronological consolidation retains earlier relevant requirements and updates progress from later evidence. Each field is bounded (160 characters; total content <=850), optional and validated. Only checkpoint output covering all completed history batches is saved locally with the exact conversation report and capture time. It is not included in dashboard report exports. Existing history caches are versioned to avoid silently using pre-checkpoint batch results.
+
+Auto Run uses only the available historical checkpoint, marked untrusted and subordinate to current user instructions. It does not use raw copied replies, task reports, ratings or saved request excerpts. Missing/invalid checkpoint and old native hosts fall back to the existing minimal prompt; the submission, acknowledgement, wait/stop and reporting scheduler remain unchanged. The existing source-backed Codex eligibility and permissions still apply, so a checkpoint is not guaranteed on the first turn or before a qualifying analysis completes. This is asynchronous compaction through cached chronological batch synthesis, not Pi's exact token-window/session implementation.
+
+**Deployment:** Pull, reinstall the native host with `install-host.ps1` because its Codex prompt changed, reload the extension and restart Edge as appropriate. Automated checks and live checkpoint production remain pending.
 
 ## Change log
 

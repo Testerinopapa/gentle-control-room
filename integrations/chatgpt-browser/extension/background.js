@@ -1353,7 +1353,9 @@ function boundedConversationReports(entries){
  const out=[],seen=new Set();
  for(const e of entries){
   if(!validCodeAnalyzerEntry(e)||!/^[a-f0-9]{64}$/.test(e.key||"")||!Array.isArray(e.repositories)||!e.repositories.length||!e.repositories.every(repo=>REPOSITORY.test(repo)&&!repo.split("/").some(p=>p==="."||p===".."))||seen.has(e.key))continue;
-  const next=[...out,{key:e.key,id:e.id,raw:e.raw,repositories:[...new Set(e.repositories.map(r=>r.toLowerCase()))]}];
+  const checkpoint=e.projectCheckpoint?normalizeProjectCheckpoint(e.projectCheckpoint):null;
+  const next=[...out,{key:e.key,id:e.id,raw:e.raw,repositories:[...new Set(e.repositories.map(r=>r.toLowerCase()))],
+    ...(checkpoint?.goal&&typeof e.capturedAt==="string"&&Number.isFinite(Date.parse(e.capturedAt))?{projectCheckpoint:checkpoint,capturedAt:e.capturedAt}:{})}];
   if(next.length>12||codeAnalyzerBytes(JSON.stringify(next))>1500000)break;
   out.push(next.at(-1));seen.add(e.key);
  }
@@ -1380,7 +1382,7 @@ async function storeAnalyzedReport(raw,silent=false,permitted=async()=>true,cont
     const updates={[CODEANALYZER_LATEST]:entry,[CODEANALYZER_ARCHIVE]:archive};
     if(context?.key&&context.repositories?.length){
       const prior=(await chrome.storage.local.get(CONVERSATION_REPORTS))[CONVERSATION_REPORTS];
-      const index=boundedConversationReports([{...entry,key:context.key,repositories:context.repositories},...(Array.isArray(prior)?prior:[])]);
+      const index=boundedConversationReports([{...entry,key:context.key,repositories:context.repositories,projectCheckpoint:context.projectCheckpoint,capturedAt:context.capturedAt},...(Array.isArray(prior)?prior:[])]);
       if(!index.some(e=>e.id===id&&e.key===context.key))throw Error("Could not retain the conversation analysis.");
       updates[CONVERSATION_REPORTS]=index;
     }

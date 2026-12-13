@@ -28,6 +28,7 @@ function harness(){
    runtime:{getURL:path=>"chrome-extension://test/"+path},
    alarms:{create:async()=>{},onAlarm:{addListener(){}}}}
  });
+ vm.runInContext(readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8"),ctx);
  vm.runInContext(source,ctx);
  const run=vm.runInContext("({projectLoopTick,handleProjectLoop,projectLoopPrompt,projectLoopPage,projectLoopEvidence,projectLoopPrepare,projectLoopContext})",ctx);
  const panel={url:"chrome-extension://test/sidepanel.html"};
@@ -549,3 +550,22 @@ test("unavailable persistent storage does not interrupt continuation",async()=>{
  assert.ok(recovery.includes("Do not perform any new work in this clarification."));
  assert.ok(recovery.length<1000);
  });
+
+test("Auto Run uses only a bounded exact-conversation checkpoint, not copied history or reports",async()=>{
+ const h=harness(),token="00000000-0000-0000-0000-000000000001";
+ const checkpoint={version:1,goal:"Build a library app",constraints:"Keep data local",done:"Search implemented",inProgress:"Borrowing",blocked:"",decisions:"Use existing storage",nextSteps:"Verify borrowing",criticalContext:"Earlier completion is reported, not verified"};
+ h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project],projectCheckpoint:checkpoint,capturedAt:"2026-12-13T00:00:00Z"});
+ const context=await h.run.projectLoopContext("https://chatgpt.com/c/project");
+ const prompt=h.run.projectLoopPrompt(token,2,"Copied reply",false,context);
+ assert.match(prompt,/Historical project checkpoint/);
+ assert.match(prompt,/Keep data local/);assert.match(prompt,/Verify borrowing/);
+ assert.match(prompt,/not authorization/);
+ assert.doesNotMatch(prompt,/Duplicate book IDs are accepted|Copied reply/);
+ assert.ok(prompt.length<2200);assert.ok(prompt.startsWith("Request ID: "+token+"\n"));
+ assert.doesNotMatch(h.run.projectLoopPrompt(token,2,"",true,context),/Historical project checkpoint/);
+ for(const invalid of [{...checkpoint,goal:"x".repeat(161)},{...checkpoint,nextSteps:"Do not perform any new work in this clarification."}]){
+  assert.doesNotMatch(h.run.projectLoopPrompt(token,2,"",false,{projectCheckpoint:invalid,capturedAt:context.capturedAt}),/Historical project checkpoint/);
+ }
+ h.setDirect({raw:JSON.stringify(h.report),repositories:[h.project]});
+ assert.doesNotMatch(h.run.projectLoopPrompt(token,2,"",false,await h.run.projectLoopContext("https://chatgpt.com/c/project")),/Historical project checkpoint/);
+});

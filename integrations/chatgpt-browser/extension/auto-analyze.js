@@ -130,6 +130,7 @@ async function historyCheckpoint(url,requireConsent){
   const entries=data?.key===key&&Array.isArray(data.entries)?data.entries:[];
   const clean=report=>({
     version:report.version,summary:report.summary,limitations:report.limitations,
+    ...(report.projectCheckpoint?{projectCheckpoint:report.projectCheckpoint}:{}),
     ...(report.tasks?{tasks:report.tasks.map(({id,title,objective,implementation,status,verification,practices,blocker,evidence})=>({id,title,objective,implementation,status,verification,practices,blocker,evidence}))}:{}),
     findings:report.findings.map(({id,kind,title,observation,hypothesis,impact,evidence})=>({id,kind,title,observation,hypothesis,impact,evidence})),
     actions:(report.actions||[]).map(({findingId,kind,priority,title,destination,validation})=>({findingId,kind,priority,title,destination,validation})),
@@ -138,7 +139,7 @@ async function historyCheckpoint(url,requireConsent){
     ...(report.clientCopy?{clientCopy:report.clientCopy}:{})
   });
   return {
-    digest:async(kind,value)=>autoDigest(JSON.stringify(["history-review-v1",kind,value])),
+    digest:async(kind,value)=>autoDigest(JSON.stringify(["history-review-v2",kind,value])),
     get:id=>entries.find(e=>e.id===id)?.value||null,
     async put(id,value){
       await requireConsent();
@@ -386,7 +387,13 @@ async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snaps
     // Auto Run may continue after capture. Preserve the completed snapshot
     // while keeping exact-conversation consent and serialized publication.
     await requireConsent();
-    const saved=await storeAnalyzedReport(raw,silent,allowed,key&&repositories.length?{key,repositories}:null);
+    // Only a checkpoint derived from every completed batch is eligible. Older
+    // native hosts and incomplete checkpoint coverage fall back to short prompts.
+    const checkpointState=review.reports.every(r=>r.report.projectCheckpoint)
+      ?normalizeProjectCheckpoint(report.projectCheckpoint):null;
+    const saved=await storeAnalyzedReport(raw,silent,allowed,key&&repositories.length?{
+      key,repositories,...(checkpointState?.goal?{projectCheckpoint:checkpointState,capturedAt}:{} )
+    }:null);
     if(!saved.ok)throw Error(saved.error||"Could not save full-history report.");
     return {...saved,raw,analyzed:review.analyzed,observed:[...new Set(plan.batches.flatMap(b=>b.commitKeys))],
       counts:review.coverage.messages+" messages · "+review.coverage.completedBatches+" history batches",

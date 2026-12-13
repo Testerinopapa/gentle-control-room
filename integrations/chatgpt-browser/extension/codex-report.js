@@ -123,6 +123,11 @@ function formatActionableReport(raw, payload, validatedPatchRefs = null) {
        (c.rating!=="unassessed"&&!c.evidence.length)||!c.evidence.every(validPatch)))delete report.codeAssessment;
     else report.codeAssessment={version:1,criteria:a.criteria.map(c=>({dimension:c.dimension,rating:c.rating,reason:c.reason,evidence:c.evidence.map(e=>({commit:e.commit,path:e.path}))}))};
   }
+  // Optional continuation metadata is not part of the public report schema.
+  if(report.projectCheckpoint!==undefined){
+    const checkpoint=(payload.historyBatch||payload.historySynthesis)?normalizeProjectCheckpoint(report.projectCheckpoint):null;
+    if(checkpoint)report.projectCheckpoint=checkpoint;else delete report.projectCheckpoint;
+  }
   const blocks = ["DEVELOPMENT IMPROVEMENTS", report.summary, "FINDINGS"];
   if (!report.findings.length) blocks.push("Not enough evidence for a reliable finding.");
   for (const f of report.findings) {
@@ -192,9 +197,21 @@ function attachGitHubVerification(report, records) {
 // Reduce validated reports, never raw conversation or reconstructed patches.
 // Report-local IDs are scoped by child; source turn/commit/file IDs remain
 // original. The reducer receives every child summary, finding and task.
+// Pi-inspired compact checkpoint; keep local-only and reject malformed output.
+function normalizeProjectCheckpoint(value){
+  const fields=["goal","constraints","done","inProgress","blocked","decisions","nextSteps","criticalContext"];
+  if(!value||value.version!==1||fields.some(k=>typeof value[k]!=="string"||value[k].length>160))return null;
+  const clean=Object.fromEntries(fields.map(k=>[k,value[k].trim()]));
+  if(Object.values(clean).reduce((n,s)=>n+s.length,0)>850)return null;
+  // Never allow a data field to activate the sender's literal recovery marker.
+  if(Object.values(clean).some(s=>s.includes("Do not perform any new work in this clarification.")))return null;
+  return {version:1,...clean};
+}
+
 function historySynthesisPayload(left,right){
   const compact=r=>({
     summary:r.summary,limitations:r.limitations,
+    ...(r.projectCheckpoint?{projectCheckpoint:r.projectCheckpoint}:{}),
     tasks:(r.tasks||[]).map(({id,title,objective,implementation,status,verification,practices,blocker,evidence})=>({id,title,objective,implementation,status,verification,practices,blocker,evidence})),
     findings:r.findings.map(({id,kind,title,observation,hypothesis,impact,evidence})=>({id,kind,title,observation,hypothesis,impact,evidence})),
     actions:r.actions.map(({findingId,kind,priority,title,destination,validation})=>({findingId,kind,priority,title,destination,validation})),
