@@ -564,6 +564,22 @@ test("simple decisions stop on approval, ambiguity, waiting, completion and expl
  assert.equal(decide({replyText:"Project complete."}),"done");
  assert.equal(decide({replyText:"Next: Modify the code.",latestUserText:"Do not edit."}),"human");
 });
+test("implementation of human intervention and stop controls does not require human input",()=>{
+ const decide=harness().run.projectLoopDecision;
+ for(const replyText of [
+  "Next: Remove the obsolete Auto Run continuation system, keeping only the simplified proceed workflow and human-intervention detection.",
+  "Next: Fix the decision filter to distinguish implementation tasks from actual stopping conditions.",
+  "Next: Implement permission checks and stop buttons.",
+  "Next: Fix the pause and wait logic."
+ ])assert.equal(decide({replyText}),"proceed",replyText);
+ for(const replyText of [
+  "Next: Obtain user approval.",
+  "Next: Ask the user to choose the account.",
+  "Next: Wait for the build.",
+  "Next: Human testing is required.",
+  "Please upload the configuration file before we continue."
+ ])assert.equal(decide({replyText}),"human",replyText);
+});
 test("simple Auto Run never acknowledges a stale identical proceed message or an incomplete reply",async()=>{
  const h=harness();h.seed("submitting",{mode:"simple",sentAt:1000,beforeUserBoundary:"u0",beforeAssistantBoundary:"a0"});
  h.setSnapshot({latestUserText:"proceed",userBoundary:"u0",priorAssistantBoundary:"a0"});
