@@ -310,12 +310,13 @@ async function consolidateHistoryReports(review,job,requireConsent,checkpoint=nu
 // A submitted Auto Run request proves its preceding reply was accepted as
 // complete by the continuation loop. Use the exact user request marker to
 // exclude the current in-flight turn, without scrolling or waiting for it.
-function completedLoopHistory(history,token){
+function completedLoopHistory(history,token,messageId=null){
   if(!/^[a-f0-9-]{36}$/i.test(token||"")||history?.ok!==true||history.truncated!==false||
     history.coverage?.verifiedComplete!==true||history.coverage?.retrievedComplete!==true||
     history.coverage?.historyMode!=="all-visible-text"||!Array.isArray(history.messages)||
     history.coverage.visibleMessages!==history.messages.length)return null;
-  const matches=history.messages.flatMap((m,i)=>m.role==="user"&&String(m.text).split(/\r?\n/,1)[0]==="Request ID: "+token?[i]:[]);
+  if(messageId!==null&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(messageId))return null;
+  const matches=history.messages.flatMap((m,i)=>m.role==="user"&&(messageId!==null?m.key==="user:"+messageId&&String(m.text).trim()==="proceed":String(m.text).split(/\r?\n/,1)[0]==="Request ID: "+token)?[i]:[]);
   if(matches.length!==1||matches[0]<2||history.messages[matches[0]-1]?.role!=="assistant")return null;
   const messages=history.messages.slice(0,matches[0]);
   return {...history,messages,coverage:{...history.coverage,visibleMessages:messages.length,selectedMessages:messages.length},loopBoundary:token};
@@ -328,7 +329,7 @@ async function captureLoopHistory(tabId,state,loop){
   if(!await approvedTab(tabId,state.url,state.token))return null;
   const current=await projectLoopRead();
   if(current?.id!==loop.id||!["waiting","submitting","ready"].includes(current.phase))return null;
-  return completedLoopHistory(result?.[0]?.result,loop.token);
+  return completedLoopHistory(result?.[0]?.result,loop.token,loop.mode==="simple"?loop.receiptMessageId:null);
 }
 
 async function runFullHistoryAnalysis(tabId,url,automatic=false,token=null,snapshot=null,silent=automatic,extraPermission=async()=>true,captured=null){
@@ -474,7 +475,7 @@ async function pollAutoAnalysis(){
       if(!Number.isInteger(tabId)||!await approvedTab(tabId,state.url,token)){await disableAutoAnalysis(tabId);continue;}
       try{
         const loop=typeof projectLoopRead==="function"?await projectLoopRead().catch(()=>null):null;
-        const looping=loop?.tabId===tabId&&loop.url===state.url&&loop.phase==="waiting"&&loop.seenUser&&loop.token;
+        const looping=loop?.tabId===tabId&&loop.url===state.url&&loop.phase==="waiting"&&loop.seenUser&&loop.token&&(loop.mode!=="simple"||loop.receiptMessageId);
         let captured=null;
         if(looping){
           if(state.loopBoundary===loop.token||Date.now()<state.retryAt)continue;
