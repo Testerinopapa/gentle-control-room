@@ -5,7 +5,7 @@ import vm from "node:vm";
 import {JSDOM} from "jsdom";
 const source=readFileSync(new URL("../extension/project-loop.js",import.meta.url),"utf8");
 function harness(){
- let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,replyComplete:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
+ let time=1000,state=null,snapshot={signature:"initial",role:"assistant",hasReply:true,replyComplete:true,composerReady:true,generating:false,approval:false,draft:false,ownUser:false,status:null};
  let serial=0;
  const project="fixture/library",ref=project+"@"+"a".repeat(40);
  const report={schema:"codeanalyzer.work-report.v1",tasks:[{title:"Library data",objective:"Keep loan records valid",status:"partial",verification:"Needs tests",evidence:[{commit:ref,path:"src/storage.ts"}]}],codeAssessment:{criteria:[{dimension:"correctness",rating:"weak",reason:"Duplicate book IDs are accepted.",evidence:[{commit:ref,path:"src/storage.ts"}]}]},findings:[],recommendations:[]};
@@ -581,16 +581,16 @@ test("simple Auto Run accepts a stable explicit final status when response butto
  const h=harness();h.seed("ready",{mode:"simple"});
  h.setSnapshot({latestUserText:"Set up the next implementation.",userBoundary:"u0",latestAssistantBoundary:"a0",replyText:"The next improvement is to simplify the extension.\nNext: Remove the legacy continuation path.",replyComplete:false,finalStatusReady:true});
  await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);
- assert.match(h.get().message,/Final status detected/);
+ assert.match(h.get().message,/Reading latest reply/);
  h.advance(10000);await h.run.projectLoopTick();
  assert.equal(h.sent.length,1);assert.equal(h.sent[0][3],"proceed");
 });
-test("simple Auto Run never sends on quiet commentary and stops with a useful explanation",async()=>{
+test("simple Auto Run does not treat a work announcement as a next action",async()=>{
  const h=harness();h.seed("ready",{mode:"simple"});
  h.setSnapshot({replyComplete:false,finalStatusReady:false,replyText:"I'll inspect the repository.",userBoundary:"u0",latestAssistantBoundary:"a0"});
- await h.run.projectLoopTick();assert.match(h.get().message,/completion controls or explicit final status not detected/);
- h.advance(60000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);assert.equal(h.get().phase,"paused");
- assert.match(h.get().message,/Could not confirm that the latest reply is finished/);
+ await h.run.projectLoopTick();assert.match(h.get().message,/Reading latest reply/);
+ h.advance(15000);await h.run.projectLoopTick();assert.equal(h.sent.length,0);assert.equal(h.get().phase,"paused");
+ assert.match(h.get().message,/has not proposed a clear next action/);
 });
 test("explicit final status is detected in the latest reply with an idle composer but not during generation",async()=>{
  const url="https://chatgpt.com/c/project";
@@ -608,4 +608,11 @@ test("explicit final status is detected in the latest reply with an idle compose
   w.document.querySelector('article[data-turn="assistant"]').insertAdjacentHTML("beforeend",'<button aria-label="Copy response">Copy</button>');
   snap=await page(url,"observe",null,"","");assert.equal(snap.replyComplete,true);
  }finally{dom.window.close();}
+});
+
+test("simple Auto Run proceeds with an idle composer and ordinary recommendation without completion markers",async()=>{
+ const h=harness();h.seed("ready",{mode:"simple"});
+ h.setSnapshot({latestUserText:"Build the project.",userBoundary:"u0",latestAssistantBoundary:"a0",replyText:"We should implement validation next.",replyComplete:false,finalStatusReady:false,composerReady:true});
+ await h.run.projectLoopTick();h.advance(15000);await h.run.projectLoopTick();
+ assert.equal(h.sent.length,1);assert.equal(h.sent[0][3],"proceed");
 });
