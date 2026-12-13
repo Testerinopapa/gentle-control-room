@@ -582,3 +582,35 @@ test("stopping during delayed commit analysis never sends the next prompt",async
  assert.equal(h.get().phase,"stopped");assert.equal(h.sent.length,0);
  assert.equal(h.getHistory().includes(key),false);
 });
+
+
+test("explicit user project disambiguates older references and mixed saved analysis",async()=>{
+ const h=harness(),other="fixture/other",otherRef=other+"@"+"b".repeat(40);
+ h.setHistory([h.ref,otherRef]);h.setLive([h.ref,otherRef]);
+ h.setArchive([{raw:JSON.stringify({...h.report,tasks:[{title:"Misleading older task",evidence:[{commit:otherRef,path:"other.js"}]}],codeAssessment:{criteria:[]}})}]);
+ h.setDirect({repositories:[h.project,other],raw:JSON.stringify({...h.report,summary:"MIXED SUMMARY MUST NOT LEAK",tasks:[...h.report.tasks,{title:"OTHER TASK MUST NOT LEAK",evidence:[{commit:otherRef,path:"other.js"}]},{title:"UNSCOPED TASK MUST NOT LEAK",evidence:[{turn:1}]}]})});
+ h.setMessages([{role:"user",text:"Older comparison",github:{repositories:[other,h.project]}}]);
+ h.setScan([{role:"user",github:{repositories:[other]}},{role:"user",text:"Request ID: test\nProject: [https://github.com/"+h.project+"](https://github.com/"+h.project+")",github:{repositories:[]}},{role:"assistant",text:"Project: https://github.com/"+other,github:{repositories:[other]}}]);
+ h.seed("preparing",{project:null});
+ await h.run.projectLoopTick();
+ assert.equal(h.get().phase,"ready");assert.equal(h.get().project,h.project);
+ const context=await h.run.projectLoopContext(h.get().url,h.project);
+ assert.equal(context.analysisAvailable,true);
+ assert.equal(context.summary,undefined);
+ assert.equal(context.tasks.length,1);
+ assert.equal(context.tasks[0].title,"Library data");
+ assert.equal(context.criteria[0].observation,"Duplicate book IDs are accepted.");
+});
+test("latest explicit user target wins, assistant declarations and ambiguous same-request targets do not",()=>{
+ const h=harness(),other="fixture/other";
+ assert.equal(h.run.projectLoopRepositoryFrom({messages:[{role:"user",text:"Project: https://github.com/"+other},{role:"user",text:"Repository: https://github.com/"+h.project},{role:"assistant",text:"Project: https://github.com/"+other}]},[h.ref,other+"@"+"b".repeat(40)]),h.project);
+ assert.throws(()=>h.run.projectLoopRepositoryFrom({messages:[{role:"user",text:"Project: https://github.com/"+h.project+"\nRepository: https://github.com/"+other}]}),/Multiple repositories/);
+});
+test("older unrelated commits no longer suppress refresh of the pinned project",async()=>{
+ const h=harness();h.seed("waiting",{token:"previous-token"});
+ const sha="b".repeat(40),key=h.project+"@"+sha;
+ h.setLive(["fixture/other@"+"c".repeat(40),h.ref,key]);h.setMessages([{role:"assistant",github:{commits:[{repository:h.project,sha}]}}]);
+ h.setSnapshot({ownUser:true,status:"CONTINUE",context:"Next: Check loan validation."});
+ await h.run.projectLoopTick();h.advance(5000);await h.run.projectLoopTick();
+ assert.equal(h.sharedCount(),1);assert.equal(h.sent.length,1);
+});

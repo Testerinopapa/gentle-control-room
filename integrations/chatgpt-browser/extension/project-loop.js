@@ -70,21 +70,24 @@ async function projectLoopArchive(){
  const latest=(await chrome.storage.local.get(CODEANALYZER_LATEST))[CODEANALYZER_LATEST];
  return projectLoopReports(await readCodeAnalyzerArchive(latest));
 }
-async function projectLoopDirect(url){
+async function projectLoopDirect(url,project=null){
  const entry=await readConversationAnalysis(url);
  if(!entry)return null;
- if(entry.repositories.length!==1)throw Error("This analysis contains multiple repositories. Open a conversation for one project.");
+ const scoped=entry.repositories.length===1;
+ if(!scoped&&!project)return null;
+ if(project&&!entry.repositories.includes(project))throw Error("The analyzed project changed. Start Auto Run again.");
  const report=projectLoopReports([entry])[0];
  if(!report)throw Error("The saved conversation report is invalid.");
- return {project:entry.repositories[0],report};
+ return {project:project||entry.repositories[0],report,scoped};
 }
 async function projectLoopContext(url,project){
- const saved=await projectLoopDirect(url);
- if(saved&&project&&saved.project!==project)throw Error("The analyzed project changed. Start Auto Run again.");
+ const saved=await projectLoopDirect(url,project);
  project=project||saved?.project||null;
  if(!project)return {repository:null,analysisAvailable:false};
- const reports=await projectLoopArchive(),direct=saved?.report||null;
- const merged=direct?[direct,...reports.filter(r=>JSON.stringify(r)!==JSON.stringify(direct))].sort((a,b)=>(Date.parse(b.createdAt)||0)-(Date.parse(a.createdAt)||0)):reports;
+ const reports=await projectLoopArchive(),candidate=saved?.report||null,direct=saved?.scoped?candidate:null;
+ // Mixed-repository reports may supply exact project-backed observations,
+ // but never their unscoped summary, approach or conversation-only tasks.
+ const merged=candidate?[candidate,...reports.filter(r=>JSON.stringify(r)!==JSON.stringify(candidate))]:reports;
  try{return {...projectLoopEvidence(merged,project,direct),analysisAvailable:true};}catch(e){if(direct)throw e;return {repository:project,analysisAvailable:false};}
 }
 async function projectLoopProject(target){
@@ -92,24 +95,51 @@ async function projectLoopProject(target){
  if(!url)throw Error("Open the analyzed project conversation.");
  const direct=await projectLoopDirect(url);
  if(direct)return direct.project;
+ const stored=await readConversationAnalysis(url);
+ if(stored?.repositories?.length>1)return null;
  const historyId=await autoDigest(url);
  const records=await autoHistory();
  const keys=records.find(e=>e.id===historyId)?.seen||[];
  const reports=await projectLoopArchive();
  // First use the durable conversation history. Older or imported reports
  // may not have this association; use exact live commit references next.
- const saved=projectLoopBind(reports,keys,true);
- if(saved)return saved;
- const snapshot=await probeAutoTab(target.id).catch(()=>null);
- const live=snapshot?.ok?passiveCommitKeys(snapshot):[];
- const project=projectLoopBind(reports,[...keys,...live],true);
- if(project)return project;
- return null;
+ try{
+  const saved=projectLoopBind(reports,keys,true);
+  if(saved)return saved;
+  const snapshot=await probeAutoTab(target.id).catch(()=>null);
+  const live=snapshot?.ok?passiveCommitKeys(snapshot):[];
+  return projectLoopBind(reports,[...keys,...live],true);
+ }catch(e){
+  if(!String(e?.message||"").includes("multiple analyzed projects"))throw e;
+  return null; // Resolve explicit user target from the complete history instead.
+ }
 }
 // A repository URL supplied by the user is enough to identify a project.
 // Commit references discovered in a chat may identify it too; do not invent
 // conversation attribution from subsequent repository history.
+
+// Only an explicit user project/repository declaration can disambiguate
+// mixed history. A mention in assistant prose or an incidental link cannot.
+function projectLoopExplicitTarget(snapshot){
+ for(const message of (snapshot?.messages||[]).slice().reverse()){
+  if(message.role!=="user")continue;
+  const targets=new Set();
+  for(const line of String(message.text||"").split(/\r?\n/)){
+   const match=/^\s*(?:Project|Repository)(?:\s+URL)?\s*:\s*(.+?)\s*$/i.exec(line);
+   if(!match)continue;
+   const value=match[1],markdown=/^\[[^\]\r\n]{1,300}\]\((https:\/\/github\.com\/[^)\s]+)\)$/.exec(value);
+   const link=markdown?markdown[1]:value;
+   const repo=/^https:\/\/github\.com\/([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100})\/?$/i.exec(link)?.[1]?.toLowerCase();
+   if(repo&&!repo.split("/").some(x=>x==="."||x==="..")&&!["orgs","users","topics","features","settings","marketplace","search","sponsors"].includes(repo.split("/")[0]))targets.add(repo);
+  }
+  if(targets.size>1)throw Error("Multiple repositories are explicitly selected in the same user request.");
+  if(targets.size===1)return [...targets][0];
+ }
+ return null;
+}
 function projectLoopRepositoryFrom(snapshot,keys=[]){
+ const explicit=projectLoopExplicitTarget(snapshot);
+ if(explicit)return explicit;
  const projects=new Set();
  const add=value=>{
   if(typeof value!=="string")return;
@@ -133,8 +163,16 @@ async function projectLoopRepository(target){
  const id=await autoDigest(autoChatUrl(target.url));
  const history=(await autoHistory()).find(e=>e.id===id)?.seen||[];
  const live=await probeAutoTab(target.id).catch(()=>null);
- const project=projectLoopRepositoryFrom(live?.ok?live:null,history);
- if(project)return project;
+ const stored=await readConversationAnalysis(target.url);
+ const mixed=stored?.repositories?.length>1;
+ let ambiguity=null;
+ try{
+  const explicit=projectLoopExplicitTarget(live?.ok?live:null);
+  if(explicit)return explicit;
+  if(mixed)throw Error("This analysis contains multiple repositories. Specify the target with Project: https://github.com/owner/repository.");
+  const project=projectLoopRepositoryFrom(live?.ok?live:null,history);
+  if(project)return project;
+ }catch(e){ambiguity=e;}
  // Retrieve older project references without moving the viewport or
  // relying on mounted message windows. Never fall back to a scrolling scan.
  let scan;
@@ -145,7 +183,15 @@ async function projectLoopRepository(target){
  }catch{}
  const current=await chrome.tabs.get(target.id).catch(()=>null);
  if(current?.url!==target.url)throw Error("The project conversation changed during history retrieval.");
- if(!scan?.ok||scan.truncated!==false||scan.coverage?.verifiedComplete!==true||scan.coverage?.historyMode!=="all-visible-text")return null;
+ if(!scan?.ok||scan.truncated!==false||scan.coverage?.verifiedComplete!==true||scan.coverage?.historyMode!=="all-visible-text"){
+  if(ambiguity)throw ambiguity;
+  return null;
+ }
+ if(mixed){
+  const explicit=projectLoopExplicitTarget(scan);
+  if(!explicit)throw ambiguity;
+  return explicit;
+ }
  return projectLoopRepositoryFrom(scan,history);
 }
 async function projectLoopPrepare(s){
@@ -160,6 +206,8 @@ async function projectLoopPrepare(s){
  if(!project){
   project=await projectLoopRepository(target);
   if(!project){
+   const stored=await readConversationAnalysis(s.url);
+   if(stored?.repositories?.length>1)throw Error("This analysis contains multiple repositories. Specify the target with Project: https://github.com/owner/repository.");
    if(!await permitted())return;
    await projectLoopPatch(s.id,{project:null,phase:"ready",stable:null,progressAt:Date.now(),message:"Continuing this conversation · no matching analysis yet"});
    return;
@@ -392,10 +440,12 @@ async function projectLoopRefresh(s){
  if(!live?.ok)return {ready:true};
  const last=live.messages?.at(-1);
  if(last?.role!=="assistant")return {ready:true};
- const latestKeys=passiveCommitKeys({messages:[last]});
+ const observedLatest=passiveCommitKeys({messages:[last]});
+ const repos=[...new Set(observedLatest.map(k=>k.split("@")[0]))];
+ const project=s.project||(repos.length===1?repos[0]:null);
+ if(!project)return {ready:true};
+ const latestKeys=observedLatest.filter(k=>k.startsWith(project+"@"));
  if(!latestKeys.length)return {ready:true};
- const repos=[...new Set(passiveCommitKeys(live).map(k=>k.split("@")[0]))];
- if(repos.length!==1||(s.project&&s.project!==repos[0]))return {ready:true};
  const tab=await chrome.tabs.get(s.tabId);
  if(chatFixUrl(tab.url)!==s.url)throw Error("The project conversation changed.");
  const auto=await ensureAutoTab(tab);
@@ -420,7 +470,7 @@ async function projectLoopRefresh(s){
   if(!await permitted())return {ready:false};
   const analyzed=new Set(result.analyzed);
   const incomplete=latestKeys.some(k=>!seen.has(k)&&!analyzed.has(k));
-  const remaining=passiveCommitKeys(live).some(k=>!seen.has(k)&&!analyzed.has(k));
+  const remaining=passiveCommitKeys(live).some(k=>k.startsWith(project+"@")&&!seen.has(k)&&!analyzed.has(k));
   // Preserve any existing retry budget if the report is partial. A new
   // response may still supply the missing source evidence.
   const reset=remaining?{}:{batch:null,attempts:0,retryAt:0};
