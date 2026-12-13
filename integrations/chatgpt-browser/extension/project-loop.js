@@ -175,6 +175,23 @@ async function projectLoopPage(url,mode,token,prompt,expected){
  // the container itself has no rectangle even when its body is rendered.
  const rendered=el=>visible(el)||(!hidden(el)&&getComputedStyle(el).display==="contents"&&[...el.querySelectorAll("*")].some(visible));
  const read=el=>String(el?.value??el?.innerText??el?.textContent??"").trim();
+ // Reuse the block-aware text extraction approach from live-archiver-reader.js
+ // (adapted from Live Archiver; see third_party/LiveArchiver-LICENSE).
+ // Keep this helper inside the injected function; no history scan or fetch.
+ const answerText=el=>{
+  if(!el?.childNodes)return read(el);
+  const excluded='[data-conversation-role],button,[role="toolbar"],[role="status"],[data-markdown-copy="exclude"],[data-thread-find-skip],[data-block-actions],script,style,svg,canvas,form,textarea';
+  const readable=node=>{
+   if(node.nodeType===3)return node.nodeValue||"";
+   if(node.nodeType!==1)return "";
+   if(hidden(node)||(node!==el&&node.matches(excluded)))return "";
+   const tag=String(node.localName||"").toLowerCase();
+   if(tag==="br")return "\n";
+   const text=[...node.childNodes].map(readable).join("");
+   return /^(?:p|div|section|article|header|footer|blockquote|pre|h[1-6]|li|ul|ol|table|tr)$/.test(tag)?"\n"+text+"\n":text;
+  };
+  return readable(el).replace(/[ \t]+\n/g,"\n").replace(/\n[ \t]+/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
+ };
  // The message body is distinct from the outer turn, which may contain UI
  // controls, feedback, or a "You stopped / Resume" footer.
  const bodyText=(turn,role)=>{
@@ -183,7 +200,7 @@ async function projectLoopPage(url,mode,token,prompt,expected){
   const bodies=turn.matches(selector)?[turn]:[...turn.querySelectorAll(selector)].filter(rendered);
   const body=bodies.at(-1)||turn;
   const markdown=[...body.querySelectorAll('.markdown,[data-markdown-text-tone="'+role+'-message"],[data-markdown-text-style="'+role+'-message"]')].filter(rendered);
-  const text=role==="user"?read(body):markdown.length?markdown.filter(el=>!markdown.some(parent=>parent!==el&&parent.contains(el))).map(read).filter(Boolean).join("\n"):read(body);
+  const text=role==="user"?read(body):markdown.length?markdown.filter(el=>!markdown.some(parent=>parent!==el&&parent.contains(el))).map(answerText).filter(Boolean).join("\n"):answerText(body);
   return text.replace(/^(?:(?:ChatGPT|You) said:\s*)+/i,"").replace(/(?:\s*You stopped\s*Resume\s*)$/i,"").trim();
  };
  const fingerprint=s=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return s.length+":"+(h>>>0);};

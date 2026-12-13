@@ -598,3 +598,32 @@ test("terminal Beads state is retained without another continuation; invalid mem
  await bad.run.projectLoopTick();bad.advance(5000);await bad.run.projectLoopTick();
  assert.equal(bad.get().phase,"done");assert.equal(bad.memoryCalls.filter(m=>m.type==="project_memory_write").length,0);
 });
+
+test("rendered Beads reply preserves paragraph boundaries and ignores trailing UI without requiring completion controls",async()=>{
+ const token="00000000-0000-0000-0000-000000000001",url="https://chatgpt.com/c/project";
+ const memory={version:1,goal:"Reliable continuation",constraints:"Keep existing engine",done:"CI passed",inProgress:"Live memory",blocked:"",decisions:"Reuse Beads",nextSteps:"Verify readback",criticalContext:"No extra Codex calls"};
+ const memoryLine="Memory: "+JSON.stringify(memory),next="Next: Verify Beads memory readback in the next continuation.";
+ const dom=new JSDOM('<main data-thread-find-target="conversation"><article data-turn="user">Request ID: '+token+'</article><article data-turn="assistant"><div class="markdown"><p>Progress: Automated checks passed.</p><p><a href="https://github.com/owner/repo/commit/'+"a".repeat(40)+'">Changes saved</a></p><p id="memory"></p><p id="next"></p><div data-markdown-copy="exclude">Copy response</div><span hidden>Hidden UI</span></div></article></main>',{url,runScripts:"outside-only"});
+ try{
+  const w=dom.window;w.HTMLElement.prototype.getBoundingClientRect=function(){return {width:10,height:10};};
+  w.document.getElementById("memory").textContent=memoryLine;
+  w.document.getElementById("next").textContent=next;
+  w.chrome={};const page=w.eval(source+"\nprojectLoopPage");
+  const r=await page(url,"observe",token,"","");
+  assert.equal(r.ownUser,true);assert.equal(r.replyComplete,false);assert.equal(r.status,"CONTINUE");
+  assert.equal(r.nextAction,"Verify Beads memory readback in the next continuation.");assert.equal(r.memoryLine,memoryLine);
+  assert.doesNotMatch(r.context,/Copy response|Hidden UI/);
+  // A real paragraph after the status is not toolbar text and invalidates it.
+  const markdown=w.document.querySelector(".markdown");
+  markdown.insertAdjacentHTML("beforeend","<p>Still investigating.</p>");
+  const incomplete=await page(url,"observe",token,"","");
+  assert.equal(incomplete.status,null);assert.equal(incomplete.memoryLine,"");
+  markdown.lastElementChild.remove();
+  assert.equal((await page(url,"observe","different-token","","")).status,null);
+  // Generation protection is still independent of status recognition.
+  w.document.body.insertAdjacentHTML("beforeend",'<button data-testid="stop-button">Stop</button>');
+  const running=await page(url,"observe",token,"","");
+  assert.equal(running.generating,true);
+  assert.equal((await page(url,"send",token,"Never send while generating",running.signature)).notClicked,true);
+ }finally{dom.window.close();}
+});
