@@ -450,6 +450,20 @@ document.getElementById("audit-download")?.addEventListener("click",event=>{
   const a=document.createElement("a");a.href=url;a.download="website-audit-"+report.id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 
+document.getElementById("audit-printable-download")?.addEventListener("click",async event=>{
+  if(!event.isTrusted)return;
+  const report=savedReports.find(r=>r.id===selectedReportId),view=document.getElementById("audit-report"),status=document.getElementById("audit-export-status");
+  if(!report||!view)return;
+  const button=document.getElementById("audit-printable-download");button.disabled=true;
+  try{
+    const html=await buildPrintableAuditHtml(report,view);
+    const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download="website-audit-"+report.id+".html";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    if(status)status.textContent="Open the downloaded HTML in your browser and choose Print / Save as PDF.";
+  }catch{if(status)status.textContent="Printable export failed. Download JSON remains available.";}
+  finally{button.disabled=false;}
+});
+
 const loopButton=document.getElementById("project-loop-button"),loopStatus=document.getElementById("project-loop-status");
 let loopState=null,loopRequest=false,loopReadBusy=false;
 function renderProjectLoop(state){

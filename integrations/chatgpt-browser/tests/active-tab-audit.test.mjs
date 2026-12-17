@@ -561,3 +561,26 @@ test("local-only approved capture saves without invoking the native bridge",asyn
  assert.equal(a.reports[0].observations.length,2);
  assert.equal((await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:true},s.side)).ok,false);
 });
+
+test("printable audit export preserves passive scope, exact JSON integrity and escapes saved report text",async()=>{
+ const {createHash,webcrypto}=await import("node:crypto");
+ const context=vm.createContext({TextEncoder,crypto:webcrypto});
+ vm.runInContext(readFileSync(new URL("../extension/audit-report-export.js",import.meta.url),"utf8"),context);
+ const node=(tag,...children)=>({nodeType:1,tagName:tag,childNodes:children.map(x=>typeof x==="string"?{nodeType:3,textContent:x}:x)});
+ const report={id:"test-id",url:"https://example.test/",createdAt:"2026-12-17T00:00:00Z",scope:"security",summary:"<script>unsafe()</script>",observations:[{category:"Security",kind:"review",severity:"low"},{category:"Security",kind:"review",severity:"high"},{category:"Security",kind:"detected",severity:"critical"},{category:"SEO",kind:"detected",severity:"medium"}]};
+ const view=node("article",node("details",node("summary","Evidence"),node("p","<img src=x onerror=bad()>")),node("script","bad()"));
+ const html=await context.buildPrintableAuditHtml(report,view);
+ assert.match(html,/<details open>/);
+ assert.match(html,/&lt;img src=x onerror=bad\(\)&gt;/);
+ assert.doesNotMatch(html,/<script>|<img\b/);
+ assert.match(html,/&lt;script&gt;unsafe\(\)&lt;\/script&gt;/);
+ assert.match(html,/2 current-page security review signal/);
+ assert.match(html,/<strong>0<\/strong><span>critical/);
+ assert.match(html,/<strong>1<\/strong><span>high/);
+ assert.match(html,/No overall exposure grade is assigned/);
+ assert.match(html,/not assessed/);
+ assert.ok(html.includes(createHash("sha256").update(JSON.stringify(report,null,2),"utf8").digest("hex")));
+ const legacy=await context.buildPrintableAuditHtml({...report,scope:"legacy"},view);
+ assert.match(legacy,/4 current-page automated observation/);
+ assert.match(legacy,/Legacy structural audit/);
+});
