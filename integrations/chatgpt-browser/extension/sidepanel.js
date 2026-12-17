@@ -318,7 +318,7 @@ function showAuditReports(reports,latest=false){
 }
 function renderAuditReport(){
   const target=document.getElementById("audit-report");if(!target)return;target.replaceChildren();
-  const report=savedReports.find(r=>r.id===selectedReportId);if(!report)return;
+  const report=savedReports.find(r=>r.id===selectedReportId);const mailImport=document.getElementById("audit-mail-import");if(mailImport)mailImport.hidden=!(report?.scope==="security"&&report.source==="local-automated-checks");if(!report)return;
   addAuditText(target,"h3",report.scope==="security"?"Security audit · current page":report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
   const coverage=report.siteCoverage;
@@ -339,6 +339,24 @@ function renderAuditReport(){
     addAuditText(target,"h3","Audit coverage");
     addAuditText(target,"p","Completion describes the selected checks, not proof of security.");
     for(const engine of report.engineCoverage)addAuditText(target,"p",engine.name+": "+engine.status.replaceAll("-"," ")+" — "+engine.detail);
+  }
+  if(report.scope==="security"){
+    addAuditText(target,"h3","DNS and email security · imported configuration results");
+    const mail=report.domainMailEvidence;
+    if(!mail)addAuditText(target,"p","Not assessed by the browser audit. No external results attached.");
+    else {
+      addAuditText(target,"p","User-supplied checkdmarc summary for "+mail.domain+" · imported "+mail.importedAt+". Producer version, capture time and validity of the source are not independently verified. The browser did not run these checks.");
+      addAuditText(target,"p","DNSSEC: "+mail.dnssec.replaceAll("-"," ")+". A not-validated result may also reflect unsigned DNS or a validation failure.");
+      const labels={spf:"SPF",dmarc:"DMARC",mtaSts:"MTA-STS",smtpTlsReporting:"SMTP TLS reporting"};
+      for(const [id,label] of Object.entries(labels)){
+        const c=mail.checks[id];
+        addAuditText(target,"p",label+": "+c.status.replaceAll("-"," ")+(c.warningCount===null?" · warning count not reported":" · "+c.warningCount+" reported warning(s)"));
+      }
+      addAuditText(target,"p","DMARC policy tag: "+(mail.reportedDmarcPolicy||"not reported")+". This is the imported policy value, not proof of actual delivery enforcement.");
+      const mx=mail.mx;
+      addAuditText(target,"p","MX: "+mx.status.replaceAll("-"," ")+(mx.recordCount===null?"":" · "+mx.recordCount+" returned entries")+(mx.warningCount===null?"":" · "+mx.warningCount+" reported warning(s)")+". No mail-server connectivity or TLS conclusions.");
+      addAuditText(target,"p","Review non-valid, error, not-validated or warning results with the domain administrator and original report. CAA, DKIM and transport verification remain unassessed. No vulnerability severity has been assigned.");
+    }
   }
   if(report.headers){
     addAuditText(target,"h3","Security · HTTP response headers");
@@ -462,6 +480,23 @@ document.getElementById("audit-printable-download")?.addEventListener("click",as
     if(status)status.textContent="Open the downloaded HTML in your browser and choose Print / Save as PDF.";
   }catch{if(status)status.textContent="Printable export failed. Download JSON remains available.";}
   finally{button.disabled=false;}
+});
+
+document.getElementById("audit-mail-file")?.addEventListener("change",async event=>{
+  if(!event.isTrusted)return;
+  const input=event.target,file=input.files?.[0],status=document.getElementById("audit-mail-status"),reportId=selectedReportId;
+  if(!file||!reportId)return;
+  input.disabled=true;
+  try{
+    if(file.size>512000)throw Error("Choose a JSON file no larger than 512 KB.");
+    const json=await file.text();
+    if(selectedReportId!==reportId)throw Error("Selected audit changed; choose the file again.");
+    const response=await chrome.runtime.sendMessage({type:"activeAuditImportMailEvidence",authorized:true,reportId,json});
+    if(!response?.ok)throw Error(response?.error||"Import failed.");
+    showAuditReports(response.reports);
+    if(status)status.textContent="Imported configuration summary saved locally; original browser observations unchanged.";
+  }catch(e){if(status)status.textContent=String(e?.message||"Import failed.").slice(0,240);}
+  finally{input.value="";input.disabled=false;}
 });
 
 const loopButton=document.getElementById("project-loop-button"),loopStatus=document.getElementById("project-loop-status");

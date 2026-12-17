@@ -1419,7 +1419,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if(["projectLoopStart","projectLoopStop","projectLoopRead"].includes(message?.type)){
     handleProjectLoop(message,sender).then(respond).catch(e=>respond({ok:false,error:String(e?.message||"Auto Run failed.").slice(0,300)}));return true;
   }
-  if(["activeAuditPreview","activeAuditAnalyze","activeAuditCancel","activeAuditReadHistory"].includes(message?.type)){
+  if(["activeAuditPreview","activeAuditAnalyze","activeAuditCancel","activeAuditReadHistory","activeAuditImportMailEvidence"].includes(message?.type)){
     handleActiveTabAudit(message,sender).then(respond).catch(()=>respond({ok:false,error:"Active tab audit failed."}));return true;
   }
   if(message?.type==="codeAnalyzerWebsiteAudit"){

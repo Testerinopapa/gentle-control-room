@@ -35,6 +35,39 @@ function buildSiteAuditCoverage(current,history){
   }
   return {origin,mode:"manually-audited-pages",pageCount:pages.length,uniqueReviewRules:rules.size,pages,reviewRules:[...rules.values()],limitations:"Latest saved security audit per exact URL on this origin, up to 20 reports. Includes only successfully audited pages, not unvisited pages or a site-wide security conclusion. Review signals are not verified vulnerabilities."};
 }
+// Import-only adapter for the documented checkdmarc 6.0.4 JSON result shape.
+// No DNS requests, new findings, raw records, mail addresses or host inventories.
+function normalizeCheckdmarcEvidence(raw,pageUrl){
+  if(typeof raw!=="string"||raw.length>512000)return null;
+  let host,parsed;
+  try{
+    const page=new URL(pageUrl);
+    if(page.protocol!=="https:"||page.username||page.password)return null;
+    host=page.hostname.toLowerCase();
+    parsed=JSON.parse(raw);
+  }catch{return null;}
+  const records=Array.isArray(parsed)?parsed:[parsed];
+  if(!records.length||records.length>20)return null;
+  const matching=records.filter(r=>r&&typeof r==="object"&&!Array.isArray(r)&&typeof r.domain==="string"&&r.domain.toLowerCase().replace(/\.$/,"")===host);
+  if(matching.length!==1)return null;
+  const record=matching[0];
+  const isObject=r=>r&&typeof r==="object"&&!Array.isArray(r);
+  const listCount=arr=>Array.isArray(arr)&&arr.length<=10000?arr.length:null;
+  const hasError=r=>typeof r?.error==="string"&&r.error.trim().length>0;
+  const check=r=>{
+    const status=!isObject(r)?"not-reported":hasError(r)?"reported-error":r.valid===true?"reported-valid":r.valid===false?"reported-invalid":"not-reported";
+    return {status,warningCount:status==="not-reported"?null:listCount(r.warnings)};
+  };
+  const checks={spf:check(record.spf),dmarc:check(record.dmarc),mtaSts:check(record.mta_sts),smtpTlsReporting:check(record.smtp_tls_reporting)};
+  const dnssec=record.dnssec===true?"reported-validated":record.dnssec===false?"reported-not-validated":"not-reported";
+  const mx=record.mx;
+  const mxStatus=!isObject(mx)?"not-reported":hasError(mx)?"reported-error":Array.isArray(mx.hosts)?"reported-result":"not-reported";
+  const mxSummary={status:mxStatus,recordCount:mxStatus==="reported-result"?listCount(mx.hosts):null,warningCount:mxStatus==="not-reported"?null:listCount(mx.warnings)};
+  const policy=record.dmarc?.tags?.p?.value;
+  const reportedDmarcPolicy=checks.dmarc.status==="reported-valid"&&["none","quarantine","reject"].includes(policy)?policy:null;
+  if(dnssec==="not-reported"&&mxStatus==="not-reported"&&Object.values(checks).every(c=>c.status==="not-reported"))return null;
+  return {source:"checkdmarc-import",domain:host,schemaReference:"checkdmarc 6.0.4 documentation",producerVersion:"unverified",dnssec,mx:mxSummary,checks,reportedDmarcPolicy};
+}
 let activeAuditPreview=null,activeAuditSaving=false;
 function activeAuditUrl(raw){
   try{
@@ -284,6 +317,21 @@ function buildAuditEngineCoverage(evidence,codexStatus){
 async function handleActiveTabAudit(message,sender){
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
   if(message.type==="activeAuditReadHistory")return {ok:true,reports:auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]))};
+  if(message.type==="activeAuditImportMailEvidence"){
+    if(message.authorized!==true||typeof message.reportId!=="string")return {ok:false,error:"Select an authorized local DNS/email report."};
+    if(activeAuditSaving)return {ok:false,error:"Another audit is saving. Try again when it finishes."};
+    activeAuditSaving=true;
+    try{
+      const reports=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
+      const index=reports.findIndex(r=>r.id===message.reportId&&r.scope==="security"&&r.source==="local-automated-checks");
+      if(index<0)return {ok:false,error:"Choose a saved security audit first."};
+      const summary=normalizeCheckdmarcEvidence(message.json,reports[index].url);
+      if(!summary)return {ok:false,error:"Cannot import. Use one matching hostname in a checkdmarc JSON export (max 512 KB) containing supported results."};
+      reports[index]={...reports[index],domainMailEvidence:{...summary,importedAt:new Date().toISOString()}};
+      await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:reports[0],[ACTIVE_AUDIT_HISTORY]:reports});
+      return {ok:true,reports};
+    }finally{activeAuditSaving=false;}
+  }
   if(message.type==="activeAuditPreview"){
     activeAuditPreview=null;
     const url=activeAuditUrl(message.url);

@@ -54,6 +54,7 @@ jobs:
           node --check integrations/chatgpt-browser/extension/live-archiver-reader.js
           node --check integrations/chatgpt-browser/extension/structured-conversation-reader.js
           node --check integrations/chatgpt-browser/extension/active-tab-audit.js
+          node --check integrations/chatgpt-browser/extension/audit-report-export.js
           node --check integrations/chatgpt-browser/extension/active-audit-sync.js
       - name: Validate Windows native-host installer syntax
         shell: pwsh
@@ -77,10 +78,10 @@ jobs:
         run: node --test integrations/chatgpt-browser/tests/project-loop.test.mjs
       - name: Codex evidence review tests
         run: node --test integrations/chatgpt-browser/tests/codex-evidence.test.mjs
-      - name: Code edit review evidence tests
-        run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs integrations/chatgpt-browser/tests/auto-analyze.test.mjs integrations/chatgpt-browser/tests/repository-review.test.mjs integrations/chatgpt-browser/tests/remediation.test.mjs
       - name: Active tab audit consent tests
         run: node --test integrations/chatgpt-browser/tests/active-tab-audit.test.mjs
+      - name: Code edit review evidence tests
+        run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs integrations/chatgpt-browser/tests/auto-analyze.test.mjs integrations/chatgpt-browser/tests/repository-review.test.mjs integrations/chatgpt-browser/tests/remediation.test.mjs
       - name: OWASP vulnerability benchmark inventory checks
         run: node --test integrations/chatgpt-browser/tests/benchmark-baseline.test.mjs
       - name: Native messaging host self-test

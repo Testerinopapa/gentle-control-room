@@ -584,3 +584,57 @@ test("printable audit export preserves passive scope, exact JSON integrity and e
  assert.match(legacy,/4 current-page automated observation/);
  assert.match(legacy,/Legacy structural audit/);
 });
+
+test("checkdmarc import maps documented categorical results without retaining original records",()=>{
+ const context=vm.createContext({URL});vm.runInContext(source,context);
+ const fixture={domain:"EXAMPLE.TEST.",base_domain:"example.test",dnssec:false,
+  spf:{record:"PRIVATE SPF VALUE",valid:true,warnings:["PRIVATE WARNING"]},
+  dmarc:{valid:true,record:"PRIVATE DMARC RECORD",tags:{p:{value:"quarantine"},rua:{value:["mailto:private@example.test"]}},warnings:[]},
+  mx:{hosts:[{hostname:"PRIVATE MX IDENTIFIER",addresses:["192.0.2.1"]}],warnings:[]},
+  mta_sts:{valid:false,error:"PRIVATE ERROR"},smtp_tls_reporting:{valid:true,warnings:[]},
+  ns:{hostnames:["PRIVATE NS"]},bimi:{valid:true}};
+ const evidence=context.normalizeCheckdmarcEvidence(JSON.stringify([fixture,{domain:"other.test",dnssec:true}]),"https://example.test/page");
+ assert.equal(evidence.domain,"example.test");
+ assert.equal(evidence.dnssec,"reported-not-validated");
+ assert.equal(evidence.checks.spf.status,"reported-valid");
+ assert.equal(evidence.checks.spf.warningCount,1);
+ assert.equal(evidence.reportedDmarcPolicy,"quarantine");
+ assert.equal(evidence.checks.mtaSts.status,"reported-error");
+ assert.equal(evidence.mx.recordCount,1);
+ assert.equal(evidence.checks.smtpTlsReporting.status,"reported-valid");
+ for(const secret of ["PRIVATE","private@example.test","192.0.2.1","other.test"])assert.ok(!JSON.stringify(evidence).includes(secret));
+ assert.equal(context.normalizeCheckdmarcEvidence(JSON.stringify(fixture),"https://sub.example.test/"),null);
+ assert.equal(context.normalizeCheckdmarcEvidence(JSON.stringify([fixture,fixture]),"https://example.test/"),null);
+ assert.equal(context.normalizeCheckdmarcEvidence("not json","https://example.test/"),null);
+ assert.equal(context.normalizeCheckdmarcEvidence(JSON.stringify({domain:"example.test",spf:{}}),"https://example.test/"),null);
+ assert.equal(context.normalizeCheckdmarcEvidence(" ".repeat(512001),"https://example.test/"),null);
+ const partial=context.normalizeCheckdmarcEvidence(JSON.stringify({domain:"example.test",dnssec:true}),"https://example.test/");
+ assert.equal(partial.checks.spf.status,"not-reported");assert.equal(partial.checks.spf.warningCount,null);
+ assert.equal(partial.mx.status,"not-reported");
+});
+test("authorized mail import attaches a redacted supplement only to the selected saved browser audit",async()=>{
+ const s=setup();
+ const r=await s.handle({type:"activeAuditPreview",tabId:7,url:s.tab.url,scope:"security"},s.side);
+ assert.equal(r.ok,true);
+ const a=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:true},s.side);
+ assert.equal(a.ok,true);
+ const original=JSON.parse(JSON.stringify(a.reports[0]));
+ const json=JSON.stringify({domain:"example.com",dnssec:true,spf:{valid:true,record:"PRIVATE RECORD",warnings:[]}});
+ const message={type:"activeAuditImportMailEvidence",reportId:original.id,authorized:true,json};
+ assert.equal((await s.handle(message,{tab:{id:1}})).ok,false);
+ assert.equal((await s.handle({...message,authorized:false},s.side)).ok,false);
+ assert.equal((await s.handle({...message,json:JSON.stringify({domain:"wrong.example",dnssec:true})},s.side)).ok,false);
+ const attached=await s.handle(message,s.side);
+ assert.equal(attached.ok,true);
+ assert.equal(attached.reports[0].domainMailEvidence.domain,"example.com");
+ assert.equal(attached.reports[0].domainMailEvidence.dnssec,"reported-validated");
+ const updated=JSON.parse(JSON.stringify(attached.reports[0]));delete updated.domainMailEvidence;
+ assert.deepEqual(updated,original);
+ assert.equal(s.calls.length,0);
+ assert.ok(!JSON.stringify(s.saved).includes("PRIVATE RECORD"));
+ const history=await s.handle({type:"activeAuditReadHistory"},s.side);
+ assert.equal(history.reports[0].domainMailEvidence.dnssec,"reported-validated");
+ const replacement=await s.handle({...message,json:JSON.stringify({domain:"example.com",dnssec:false})},s.side);
+ assert.equal(replacement.ok,true);assert.equal(replacement.reports[0].domainMailEvidence.dnssec,"reported-not-validated");
+ assert.equal(replacement.reports.length,1);
+});
