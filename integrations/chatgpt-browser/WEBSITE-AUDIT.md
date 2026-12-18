@@ -119,3 +119,16 @@ See [installation, inputs, inventory and test evidence](local-audit/README.md). 
 ### Recorded traffic, supplied policies and lab certificates
 
 Fresh audits also support a same-origin, sanitized HAR through ZAP in no-replay mode, one locally supplied script through Retire.js, offline SPF and DMARC parsing through checkdmarc and explicitly authorized loopback-only certificate validation through SSLyze. See [input limits and measured results](local-audit/README.md). None of these paths connects to a public target for active validation. Original adaptations, URL hints and imported summaries remain available and distinct.
+
+
+### Isolated OpenHack router pilot (local Windows only)
+
+The pilot uses the existing `CodexBridge.RunReadOnlyAsync`, signed-in Codex CLI and read-only invocation. It does not enable a new browser/native-message API, scan a website, change consent, or use another provider. The reviewed artifact is the synthetic `policy-fixture/gcr-pilot-01` router prompt (OpenHack upstream revision `e43e4cb2bf8d8810467b987f798304af23dbcdc1`). Its exact SHA-256 is pinned in the pilot so arbitrary prompts and targets cannot be submitted through this entry point. The initial recon had zero routing units; an empty backlog is not evidence of detection.
+
+On the signed-in Windows machine, from this repository, supply the privately delivered **unchanged** UTF-8 router prompt. Run:
+
+```powershell
+dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --openhack-pilot-router "C:\path\scenario-router-prompt.md"
+```
+
+Use the returned JSON in the original isolated OpenHack run with upstream `record-scenario-backlog`; the host does not mark scenarios or findings complete. The command is only a router pilot, not the expert/triage integration. Existing native-host checks exercise rejection of wrong-sized and modified inputs, without model calls. Live acceptance requires the signed-in Windows host.
