@@ -94,7 +94,8 @@ test("DOM links -> actual GitHub diffs -> linked Codex payload", { timeout: 4500
           // Independently compare the exact file hunk to the downloaded patch.
           assert.equal(typeof patch,"string","retrieved commit must have an actual response");
           assert.ok(patch.startsWith("From "+sha+" Mon Sep 17 00:00:00 2001"));
-          const section=patch.replace(/\r\n/g,"\n").split(/^diff --git /m).find(s=>s.startsWith("a/"+file.previousPath+" b/"+file.path+"\n"));
+          // Both pinned commits only modify files. The payload omits previousPath.
+          const section=patch.replace(/\r\n/g,"\n").split(/^diff --git /m).find(s=>s.startsWith("a/"+(file.previousPath??file.path)+" b/"+file.path+"\n"));
           assert.ok(section,"matching file section must exist");
           assert.ok(("\n"+section+"\n").includes("\n"+file.patch+"\n"),"exact hunk must exist in the downloaded patch");
         }

@@ -115,3 +115,7 @@ The normal Audit current page click now includes an enabled-by-default, disclose
 ### Optional offline review on fresh security audits
 
 See [installation, inputs, inventory and test evidence](local-audit/README.md). The existing button now asks the local native host for offline summaries separately from optional Codex commentary. Saved reports and manual imports retain their original behavior. The earlier statement that Spectral runs only outside the extension applies to the import path.
+
+### Recorded traffic, supplied policies and lab certificates
+
+Fresh audits also support a same-origin, sanitized HAR through ZAP in no-replay mode, one locally supplied script through Retire.js, offline SPF and DMARC parsing through checkdmarc and explicitly authorized loopback-only certificate validation through SSLyze. See [input limits and measured results](local-audit/README.md). None of these paths connects to a public target for active validation. Original adaptations, URL hints and imported summaries remain available and distinct.

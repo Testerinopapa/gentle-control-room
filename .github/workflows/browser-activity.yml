@@ -97,7 +97,15 @@ jobs:
           python -m venv .venv
           .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test --test-concurrency=1 review.test.cjs native.test.cjs
+          node --test --test-concurrency=1 review.test.cjs native.test.cjs offline.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -I tls_test.py
+      - name: ZAP passive import of synthetic HAR
+        working-directory: integrations/chatgpt-browser/local-audit
+        shell: pwsh
+        run: |
+          .\install-zap.ps1
+          node --test recorded.test.cjs
       - name: Isolated remediation Git branch smoke test
         run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test-remediation
       - name: Desktop reader and insight regression tests

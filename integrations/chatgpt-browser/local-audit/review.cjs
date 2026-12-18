@@ -40,24 +40,54 @@ function cvss(text){
   }
   return {version:version("@pandatix/js-cvss"),scores};
 }
-function presidio(text){
+async function retire(text){
+  await import("../extension/vendor/retire.js");
+  await import("../extension/vendor/retire-repository.js");
+  const {"retire-example":ignored,...catalog}=globalThis.GcrRetireRepository;
+  const results=globalThis.GcrRetire.scanFileContent(text,catalog,{
+    sha1:value=>require("node:crypto").createHash("sha1").update(value).digest("hex")
+  });
+  const components=new Map();
+  for(const hit of results){
+    if(!Object.hasOwn(catalog,hit.component))throw Error();
+    // Collapse repeated signatures without retaining text or arbitrary captured version strings.
+    const key=hit.component+"@"+hit.version;
+    components.set(key,{hash:hit.detection==="hash",review:Boolean(hit.vulnerabilities?.length)});
+  }
+  const matches=[...components.values()];
+  return {version:globalThis.GcrRetire.version,identified:matches.length,
+    hashes:matches.filter(m=>m.hash).length,flagged:matches.filter(m=>m.review).length};
+}
+function pythonReview(script,text,timeout){
   const python=path.join(__dirname,".venv","Scripts","python.exe");
-  const output=execFileSync(python,["-I","privacy.py"],{cwd:__dirname,input:text,encoding:"utf8",
-    timeout:90000,maxBuffer:32768,windowsHide:true,stdio:["pipe","pipe","pipe"]});
-  const {version,emails,cards}=JSON.parse(output);
+  const output=execFileSync(python,["-I",script],{cwd:__dirname,input:text,encoding:"utf8",
+    timeout,maxBuffer:32768,windowsHide:true,stdio:["pipe","pipe","pipe"]});
+  return JSON.parse(output);
+}
+function mail(text,directory){
+  const {origin,spf,dmarc}=JSON.parse(text);
+  const url=new URL(origin);
+  if(url.protocol!=="https:"||url.origin!==origin||
+     require("node:crypto").createHash("sha256").update(origin).digest("hex")!==path.basename(directory))throw Error();
+  return pythonReview("mail.py",JSON.stringify({domain:url.hostname,spf,dmarc}),30000);
+}
+function presidio(text){
+  const {version,emails,cards}=pythonReview("privacy.py",text,90000);
   return {version,emails,cards};
 }
 async function review(directory){
   const results={};
-  for(const [id,file,run] of [["spectral","openapi.json",spectral],["cvss","vectors.json",cvss],["presidio","evidence.txt",presidio]]){
+  for(const [id,file,run] of [["spectral","openapi.json",spectral],["cvss","vectors.json",cvss],["presidio","evidence.txt",presidio],
+      ["retireContent","script.js",retire],["checkdmarc","mail.json",mail],
+      ["sslyze","tls.json",text=>pythonReview("tls.py",text,45000)],["zap","traffic.har",require("./recorded.cjs")]]){
     const input=path.join(directory,file);
     try{
       if(!fs.existsSync(input)){results[id]={status:"not-assessed"};continue;}
       const stat=fs.lstatSync(input);
       if(!stat.isFile()||stat.size===0||stat.size>(id==="presidio"?16384:512000))throw Error();
-      results[id]={status:"completed",...await run(fs.readFileSync(input,"utf8"))};
+      results[id]={status:"completed",...await run(fs.readFileSync(input,"utf8"),directory)};
     }catch(e){
-      results[id]={status:["MODULE_NOT_FOUND","ENOENT"].includes(e.code)?"unavailable":e.code==="ETIMEDOUT"?"timeout":"failed"};
+      results[id]={status:(["MODULE_NOT_FOUND","ERR_MODULE_NOT_FOUND","ENOENT"].includes(e.code)||e.stderr?.toString().includes("ModuleNotFoundError:"))?"unavailable":e.code==="ETIMEDOUT"?"timeout":"failed"};
     }
   }
   return results;

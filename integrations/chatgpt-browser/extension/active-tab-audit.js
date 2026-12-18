@@ -426,14 +426,16 @@ async function appendLocalReview(report,job){
   try{
     const bytes=new TextEncoder().encode(new URL(report.url).origin);
     const originKey=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
-    response=await requestNativeCodex({type:"local_security_review",version:1,approved:true,originKey},job,120000);
+    response=await requestNativeCodex({type:"local_security_review",version:1,approved:true,originKey},job,700000);
   }catch(e){
     const timeout=e?.code==="bridge-timeout"||e?.message==="Codex bridge timed out.";
     const failed=["host-exited","host-communication","bridge-disconnected"].includes(e?.code);
     response={status:timeout?"timeout":failed?"failed":"unavailable"};
   }
   const add=(id,name,status,detail)=>report.engineCoverage.push({id,name,status,detail});
-  for(const [id,name] of [["spectral","Spectral · OWASP 2023"],["presidio","Microsoft Presidio"],["cvss","CVSS · js-cvss"]]){
+  for(const [id,name] of [["spectral","Spectral · OWASP 2023"],["presidio","Microsoft Presidio"],["cvss","CVSS · js-cvss"],
+    ["retireContent","Retire.js · supplied script"],["checkdmarc","checkdmarc · supplied policies"],
+    ["sslyze","SSLyze · authorized loopback lab"],["zap","OWASP ZAP · recorded responses"]]){
     const result=response?.[id];
     const status=result?.status??response?.status;
     if(status==="unavailable"||response?.errorCode==="unsupported-host"){
@@ -463,6 +465,22 @@ async function appendLocalReview(report,job){
       if(!scores.length){add(id,label,"not-assessed","No supplied scores matched observed advisory IDs.");continue;}
       report.localCvss={version:result.version,baseScores:Object.fromEntries(scores)};
       add(id,label,"completed","CVSS 3.1 base scores from supplied vectors · "+scores.map(([key,value])=>key+" "+value.toFixed(1)).join(", ")+". Verify the component version and advisory applicability.");
+    }else if(id==="retireContent"&&[result.identified,result.flagged,result.hashes].every(count)&&
+      result.flagged<=result.identified&&result.hashes<=result.identified){
+      add(id,label,result.identified?"completed":"insufficient-evidence",result.identified+" distinct component/version match(es), "+result.hashes+
+        " by upstream hash and "+(result.identified-result.hashes)+" by content pattern. "+result.flagged+" matched advisories. Verify the deployed file and upgrade affected versions.");
+    }else if(id==="checkdmarc"&&[result.spf,result.dmarc].every(v=>["valid","invalid","warnings","requires-dns"].includes(v))){
+      add(id,label,[result.spf,result.dmarc].includes("requires-dns")?"partial":"completed",
+        "SPF · "+result.spf+" / DMARC · "+result.dmarc+". Review syntax and warnings against the authoritative records. No DNS or delivery validation.");
+    }else if(id==="sslyze"&&["TLS_1_0","TLS_1_1","TLS_1_2","TLS_1_3","SSL_3_0"].includes(result.protocol)&&
+      typeof result.labCA==="boolean"&&count(result.deployments)&&result.deployments>0&&count(result.trusted)&&result.trusted<=result.deployments){
+      add(id,label,"completed","Loopback fixture only · "+result.protocol+" · "+result.trusted+" of "+result.deployments+
+        " certificate deployments validated with "+(result.labCA?"built-in stores plus supplied lab CA":"built-in stores")+
+        ". Review untrusted chains. No public-site TLS conclusion.");
+    }else if(id==="zap"&&Array.isArray(result.rules)&&result.rules.length<=200&&
+      result.rules.every(rule=>Number.isSafeInteger(rule.id)&&rule.id>0&&[0,1,2,3].includes(rule.risk)&&count(rule.instances))){
+      const summary=result.rules.map(r=>"ZAP "+r.id+" ("+["informational","low","medium","high"][r.risk]+", "+r.instances+" instances)");
+      add(id,label,"completed",(summary.join(", ")||"No alerts reported.")+" Recorded responses only. Review each rule in the ZAP alert catalogue. No requests replayed.");
     }else add(id,name,"failed","Malformed local result discarded.");
   }
 }
@@ -697,9 +715,6 @@ async function handleActiveTabAudit(message,sender){
     if(report.scope==="security"){
       await appendLocalReview(report,job);
       report.engineCoverage.push(
-        {id:"zap",name:"OWASP ZAP engine",status:"not-assessed",detail:"Only adapted checks ran where evidence was available. Raw HTTP messages are not retained."},
-        {id:"sslyze",name:"SSLyze",status:"not-assessed",detail:"No separate TLS connections authorized."},
-        {id:"checkdmarc",name:"checkdmarc",status:"not-assessed",detail:"External imports only. Optional DNS presence is separate."},
         {id:"defectdojo",name:"DefectDojo",status:"not-assessed",detail:"No external tracking or deduplication. Reports stay local."},
         {id:"crapi",name:"OWASP crAPI",status:"not-assessed",detail:"No authorization or business-logic tests on public pages."}
       );

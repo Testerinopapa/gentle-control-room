@@ -23,6 +23,10 @@ async function run(reply){
 }
 test("only counts and relevant advisory scores reach the report",async()=>{
   const report=await run({
+    retireContent:{status:"completed",version:"6.1.2",identified:1,flagged:1,hashes:0,raw:"PRIVATE"},
+    checkdmarc:{status:"completed",version:"6.0.4",spf:"invalid",dmarc:"warnings",domain:"PRIVATE"},
+    sslyze:{status:"completed",version:"7.0.1",protocol:"TLS_1_3",deployments:1,trusted:0,labCA:false,certificate:"PRIVATE"},
+    zap:{status:"completed",version:"2.17.1",rules:[{id:10010,risk:1,instances:2,raw:"PRIVATE"}]},
     spectral:{status:"completed",version:"1.24.1",ruleset:"2.0.1",categories:[0,1,0,0,0,0,0,1,0,0],path:"PRIVATE"},
     presidio:{status:"completed",version:"2.2.1",cards:0,emails:2,text:"PRIVATE"},
     cvss:{status:"completed",version:"0.4.4",scores:{"CVE-2020-1234":9.8,"CVE-2021-0001":1}}
@@ -37,7 +41,7 @@ test("missing, invalid and timed out reviews never pass or echo errors",async()=
     [{status:"timeout"},"failed"],[{status:"failed",message:"PRIVATE"},"failed"],
     [{spectral:{status:"completed",version:"1.0.0",categories:["PRIVATE"]}},"failed"]]){
     const report=await run(reply);
-    assert.equal(report.engineCoverage.length,3);
+    assert.equal(report.engineCoverage.length,7);
     assert.ok(report.engineCoverage.every(r=>r.status===status));
   }
 });

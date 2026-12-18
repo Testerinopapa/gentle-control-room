@@ -36,7 +36,7 @@ internal static class LocalAuditBridge
             using var child = Process.Start(start)!;
             child.BeginErrorReadLine();
             var output = child.StandardOutput.ReadToEndAsync();
-            if (!child.WaitForExit(110000))
+            if (!child.WaitForExit(680000))
             {
                 child.Kill(true);
                 return new { status = "timeout" };

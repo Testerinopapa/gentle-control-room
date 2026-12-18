@@ -1,0 +1,23 @@
+env:
+  contexts:
+    - name: recorded
+      urls: [ORIGIN_JSON]
+  parameters:
+    failOnError: true
+    failOnWarning: true
+    progressToStdout: true
+jobs:
+  - type: import
+    parameters:
+      type: har
+      fileName: sample.har
+      sendRequests: false
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 1
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: .
+      reportFile: result.json
+      displayReport: false
