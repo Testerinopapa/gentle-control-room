@@ -1,0 +1,56 @@
+# Reuse GitHub's official CodeQL action for the repository owner's source only.
+name: Authorized source security review
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/authorized-source-security.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  extension-codeql:
+    if: github.repository == 'Testerinopapa/gentle-control-room' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout authorized repository revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Record review scope
+        shell: bash
+        run: |
+          {
+            echo '### Authorized source security review'
+            echo "Repository: $GITHUB_REPOSITORY"
+            echo "Source revision: $GITHUB_SHA"
+            echo 'Scope: first-party browser extension JavaScript only; bundled third-party vendor files excluded.'
+            echo 'Static analysis only. No external application traffic, account access, API probing, or production data collection.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Initialize pinned official CodeQL action
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          config: |
+            name: 'GCR authorized extension source baseline'
+            paths:
+              - integrations/chatgpt-browser/extension
+            paths-ignore:
+              - integrations/chatgpt-browser/extension/vendor
+      - name: Analyze and deliver alerts to repository security view
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          category: '/gcr-extension-source'
+          upload: always
+          upload-database: false
+      - name: Record limits of the completed analysis
+        run: |
+          echo 'CodeQL analysis and GitHub security-view delivery completed. Alerts require source-backed review and authorized reproduction where relevant; this is not a vulnerability confirmation, OWASP certification, or full application audit.' >> "$GITHUB_STEP_SUMMARY"
