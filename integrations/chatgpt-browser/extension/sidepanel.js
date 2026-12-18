@@ -374,7 +374,7 @@ function renderAuditReport(){
   if(report.scope==="security"){
     addAuditText(target,"h3","API security · imported documentation review");
     const api=report.apiDocumentationEvidence;
-    if(!api)addAuditText(target,"p","Not assessed by the browser. No Spectral OWASP results attached.");
+    if(!api)addAuditText(target,"p","No Spectral OWASP results attached by import. Local engine results appear under Audit coverage.");
     else{
       addAuditText(target,"p","User-selected Spectral OWASP API Security 2023 results · imported "+api.importedAt+". The document's relationship to this site, producer version, rules enabled and capture time are not independently verified.");
       addAuditText(target,"p",api.recognizedCount+" reported OWASP documentation diagnostic(s); "+api.otherCount+" other diagnostic(s) excluded.");

@@ -362,7 +362,7 @@ function buildAuditEngineCoverage(evidence,codexStatus){
   };
   const dependencyStatus=security.status==="partial"&&Number.isInteger(security.scannedScriptUrls)&&security.scannedScriptUrls>0&&security.failedScriptUrls>=security.scannedScriptUrls?"failed":security.status;
   const coverage=[
-    result("retire","Retire.js",dependencyStatus,{
+    result("retire",security.engineVersion==="6.1.2"?"Retire.js 6.1.2":"Retire.js",dependencyStatus,{
       completed:["completed","Observed script URL hints processed; installed versions remain unverified."],
       partial:["partial","Some script hints or results exceeded limits or could not be processed."],
       failed:["failed","Dependency inspection could not complete."],
@@ -384,22 +384,22 @@ function buildAuditEngineCoverage(evidence,codexStatus){
   if(headers.status!=="completed"&&coverage[2].status==="unavailable")coverage[2].status="insufficient-evidence";
   if(evidence.securityFocus){
     coverage.push(
-      result("zap-mixed-content","ZAP · mixed content",zap.mixedContent?.status,{
+      result("zap-mixed-content","Adapted ZAP rules · mixed content",zap.mixedContent?.status,{
         completed:["completed","Selected resource declarations inspected."],
         partial:["partial","Resource declaration limit reached."],
         failed:["failed","Resource inspection did not complete."]
       },"Resource inspection unavailable."),
-      result("zap-content-type","ZAP · response media type",zap.contentType?.status,{
+      result("zap-content-type","Adapted ZAP rules · response media type",zap.contentType?.status,{
         observed:["completed","Response media type check completed."],
         review:["completed","Response media type check completed with a review signal."]
       },"Requires usable response header evidence."),
-      result("zap-cookies","ZAP · cookie attributes",zap.cookies?.status||"not-assessed",{
+      result("zap-cookies","Adapted ZAP rules · cookie attributes",zap.cookies?.status||"not-assessed",{
         completed:["completed","Observed non-expired cookie declarations on the selected document and eligible same-origin responses reviewed."],
         partial:["partial","Some declarations were malformed or exceeded the inspection bounds."],
         "no-cookie-evidence":["insufficient-evidence","No assessable non-expired Set-Cookie declarations observed."],
         "not-assessed":["not-assessed","No cookie evidence in this report."]
       },"Set-Cookie visibility or matching response evidence unavailable."),
-      result("zap-disclosure","ZAP · information disclosure",zap.disclosure?.status,{
+      result("zap-disclosure","Adapted ZAP rules · information disclosure",zap.disclosure?.status,{
         completed:["completed","Selected technology-disclosure headers assessed on the main response."],
         partial:["partial","Some response header evidence exceeded inspection bounds or was malformed."]
       },"Matching response header evidence unavailable.")
@@ -419,6 +419,54 @@ function buildAuditEngineCoverage(evidence,codexStatus){
   },"Optional interpretation unavailable; local findings retained."));
   return coverage;
 }
+// Keep local diagnostics out of the optional Codex prompt. Only retain bounded
+// counts and scores for advisory IDs already present in this report.
+async function appendLocalReview(report,job){
+  let response;
+  try{
+    const bytes=new TextEncoder().encode(new URL(report.url).origin);
+    const originKey=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    response=await requestNativeCodex({type:"local_security_review",version:1,approved:true,originKey},job,120000);
+  }catch(e){
+    const timeout=e?.code==="bridge-timeout"||e?.message==="Codex bridge timed out.";
+    const failed=["host-exited","host-communication","bridge-disconnected"].includes(e?.code);
+    response={status:timeout?"timeout":failed?"failed":"unavailable"};
+  }
+  const add=(id,name,status,detail)=>report.engineCoverage.push({id,name,status,detail});
+  for(const [id,name] of [["spectral","Spectral · OWASP 2023"],["presidio","Microsoft Presidio"],["cvss","CVSS · js-cvss"]]){
+    const result=response?.[id];
+    const status=result?.status??response?.status;
+    if(status==="unavailable"||response?.errorCode==="unsupported-host"){
+      add(id,name,"unavailable","Local integration or dependency unavailable. No result.");
+      continue;
+    }
+    if(status==="not-assessed"){
+      add(id,name,status,"No local input supplied for this origin.");
+      continue;
+    }
+    if(status!=="completed"||!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(result?.version||"")){
+      add(id,name,"failed",status==="timeout"?"Local execution timed out.":"Local review did not return a valid result.");
+      continue;
+    }
+    const label=name+" "+result.version;
+    const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=10000;
+    if(id==="spectral"&&result.ruleset==="2.0.1"&&Array.isArray(result.categories)&&result.categories.length===10&&result.categories.every(count)){
+      const counts=result.categories.map((n,i)=>n?"API"+(i+1)+" ("+n+")":"").filter(Boolean);
+      report.localApiReview={version:result.version,ruleset:result.ruleset,categoryCounts:result.categories};
+      add(id,label,"completed",(counts.length?"Review documentation diagnostics by category · "+counts.join(", "):"No OWASP diagnostics returned.")+" Supplied OpenAPI JSON only. Verify the documented controls against the implementation.");
+    }else if(id==="presidio"&&count(result.emails)&&count(result.cards)){
+      report.localPrivacyReview={version:result.version,emails:result.emails,cards:result.cards};
+      add(id,label,"completed","Supplied text only · "+result.emails+" possible email and "+result.cards+" possible payment card matches. Review and remove unnecessary identifiers. Text discarded.");
+    }else if(id==="cvss"&&result.scores&&typeof result.scores==="object"&&!Array.isArray(result.scores)){
+      const ids=new Set((report.security?.matches||[]).flatMap(m=>m.advisoryIds||[]));
+      const scores=Object.entries(result.scores).filter(([key,value])=>ids.has(key)&&Number.isFinite(value)&&value>=0&&value<=10);
+      if(!scores.length){add(id,label,"not-assessed","No supplied scores matched observed advisory IDs.");continue;}
+      report.localCvss={version:result.version,baseScores:Object.fromEntries(scores)};
+      add(id,label,"completed","CVSS 3.1 base scores from supplied vectors · "+scores.map(([key,value])=>key+" "+value.toFixed(1)).join(", ")+". Verify the component version and advisory applicability.");
+    }else add(id,name,"failed","Malformed local result discarded.");
+  }
+}
+
 async function handleActiveTabAudit(message,sender){
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
   if(message.type==="activeAuditReadHistory")return {ok:true,reports:auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]))};
@@ -645,6 +693,16 @@ async function handleActiveTabAudit(message,sender){
       report.publicDnsEvidence=(!preview.refreshDns&&recentPublicDnsReview(history,preview.url))||await runPublicDnsReview(preview.url);
       if(!await approvedActiveAuditTab(preview.tabId,preview.url))return {ok:false,error:"The approved tab changed during DNS review. Audit stopped."};
       report.engineCoverage.push({id:"public-dns",name:"Google Public DNS · record presence",status:report.publicDnsEvidence?.status||"not-assessed",detail:"Fixed public record questions for this exact hostname. No policy retrieval, mail connectivity or record validity testing."});
+    }
+    if(report.scope==="security"){
+      await appendLocalReview(report,job);
+      report.engineCoverage.push(
+        {id:"zap",name:"OWASP ZAP engine",status:"not-assessed",detail:"Only adapted checks ran where evidence was available. Raw HTTP messages are not retained."},
+        {id:"sslyze",name:"SSLyze",status:"not-assessed",detail:"No separate TLS connections authorized."},
+        {id:"checkdmarc",name:"checkdmarc",status:"not-assessed",detail:"External imports only. Optional DNS presence is separate."},
+        {id:"defectdojo",name:"DefectDojo",status:"not-assessed",detail:"No external tracking or deduplication. Reports stay local."},
+        {id:"crapi",name:"OWASP crAPI",status:"not-assessed",detail:"No authorization or business-logic tests on public pages."}
+      );
     }
     if(report.scope==="security")report.siteCoverage=buildSiteAuditCoverage(report,history.slice(0,19));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);

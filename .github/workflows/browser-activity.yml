@@ -79,13 +79,25 @@ jobs:
       - name: Codex evidence review tests
         run: node --test integrations/chatgpt-browser/tests/codex-evidence.test.mjs
       - name: Active tab audit consent tests
-        run: node --test integrations/chatgpt-browser/tests/active-tab-audit.test.mjs integrations/chatgpt-browser/tests/api-documentation-import.test.mjs integrations/chatgpt-browser/tests/public-dns-review.test.mjs
+        run: node --test integrations/chatgpt-browser/tests/active-tab-audit.test.mjs integrations/chatgpt-browser/tests/api-documentation-import.test.mjs integrations/chatgpt-browser/tests/public-dns-review.test.mjs integrations/chatgpt-browser/tests/local-review.test.mjs
       - name: Code edit review evidence tests
         run: node --test integrations/chatgpt-browser/tests/code-quality.test.mjs integrations/chatgpt-browser/tests/auto-analyze.test.mjs integrations/chatgpt-browser/tests/repository-review.test.mjs integrations/chatgpt-browser/tests/remediation.test.mjs
       - name: OWASP vulnerability benchmark inventory checks
         run: node --test integrations/chatgpt-browser/tests/benchmark-baseline.test.mjs
       - name: Native messaging host self-test
         run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test
+      - name: Offline audit engine fixtures and native messaging
+        working-directory: integrations/chatgpt-browser/local-audit
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts --no-audit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node build.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test --test-concurrency=1 review.test.cjs native.test.cjs
       - name: Isolated remediation Git branch smoke test
         run: dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.ChatGPTHost.csproj -- --self-test-remediation
       - name: Desktop reader and insight regression tests

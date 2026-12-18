@@ -89,7 +89,7 @@ function historyReviewFixture(){
  const reportSource=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8");
  const key="owner/repo@"+sha,requests=[];
  let denied=false,failAt=0,patchSize=10,extraFiles=0,noPatch=false;
- const ctx=vm.createContext({chrome:{},TextEncoder,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,
+ const ctx=vm.createContext({chrome:{runtime:{}},TextEncoder,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,
  fetchExplicitCommit:async(repository,sha)=>noPatch?{status:"unavailable",files:[]} : ({status:"retrieved",repository,sha,files:Array.from({length:extraFiles+1},(_,i)=>({path:"src/file"+i+".js",patch:"@@ -0,0 +1 @@\n+"+"x".repeat(patchSize)}))}),
  send:async message=>{
    const p=JSON.parse(message.evidence);requests.push(p);
@@ -137,7 +137,7 @@ test("consolidation considers every chronological report through a balanced redu
  const reportSource=readFileSync(new URL("../extension/codex-report.js",import.meta.url),"utf8");
  const key="owner/repo@"+sha,requests=[];
  const leaf=(i)=>({version:1,summary:"History "+i,limitations:[],tasks:[],actions:[],findings:[{id:"F1",kind:"win",title:"Change "+i,observation:"Observed "+i,hypothesis:"Unknown",impact:"Improved workflow",evidence:[{turn:i},{commit:key,path:"src/file"+i+".js"}]}]});
- const ctx=vm.createContext({chrome:{},TextEncoder,send:async m=>{
+ const ctx=vm.createContext({chrome:{runtime:{}},TextEncoder,send:async m=>{
    const p=JSON.parse(m.evidence);requests.push(p);
    const children=p.historySynthesis.children;
    const findings=children.flatMap(c=>c.report.findings).map((f,i)=>({...f,id:"F"+(i+1)}));
@@ -186,7 +186,7 @@ test("manual Analyze routes complete history through all batches and publishes o
  let capable=true,changed=false,advanceOnAnalysis=false;
  const passive={ok:true,messages:[{role:"assistant",key:"a",text:"Saved "+sha,github:{commits:[{repository:"owner/repo",sha}]}}]};
  const ctx=vm.createContext({URL,TextEncoder,Date,REPOSITORY:/^[a-z0-9-]+\/[a-z0-9_.-]+$/i,COMMIT_SHA:/^[a-f0-9]{40}$/i,
- eligible:u=>u===url,chrome:{storage:{session:{get:async k=>({[k]:{token:"fixture-token"}})}},tabs:{get:async()=>({id:9,url})},scripting:{executeScript:async arg=>{calls.push(arg);return arg.files?[]:[{result:history}];}}},
+ eligible:u=>u===url,chrome:{runtime:{},storage:{session:{get:async k=>({[k]:{token:"fixture-token"}})}},tabs:{get:async()=>({id:9,url})},scripting:{executeScript:async arg=>{calls.push(arg);return arg.files?[]:[{result:history}];}}},
  fetchExplicitCommit:async(repository,sha)=>({status:"retrieved",repository,sha,files:[{path:"src/a.js",patch:"@@ -0,0 +1 @@\n+change"}]}),
  fetchCommitVerification:async()=>null,storeAnalyzedReport:async(raw,silent)=>{saved.push({...JSON.parse(raw),fixtureSilent:silent});return {ok:true,delivery:"accepted"};},
  passive:()=>changed?{...passive,messages:[{...passive.messages[0],text:"Changed reply"}]}:passive,
@@ -306,7 +306,7 @@ test("an interrupted split batch resumes only missing exact submissions",async()
 test("session cache retains validated work across conversations without sharing results or increasing its byte budget",async()=>{
  const storageKey="gcrHistoryCheckpointV1",legacy={version:1,summary:"Legacy",limitations:[],findings:[],actions:[]};
  let data={key:"chat-a",entries:[{id:"same-input",value:legacy}]};
- const ctx=vm.createContext({TextEncoder,chrome:{storage:{session:{
+ const ctx=vm.createContext({TextEncoder,chrome:{runtime:{},storage:{session:{
    get:async()=>({[storageKey]:JSON.parse(JSON.stringify(data))}),
    set:async value=>{data=JSON.parse(JSON.stringify(value[storageKey]));}
  }}}});

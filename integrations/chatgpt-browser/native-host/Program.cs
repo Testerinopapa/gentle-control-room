@@ -132,6 +132,12 @@ internal static class Program
         return 0;
       }
 
+      if (LocalAuditBridge.Handle(json) is { } localReview)
+      {
+        WriteJson(stdout, localReview);
+        return 0;
+      }
+
       if (ActiveTabAuditBridge.IsRequest(json))
       {
         WriteJson(stdout, ActiveTabAuditBridge.AnalyzeAsync(json).GetAwaiter().GetResult());
