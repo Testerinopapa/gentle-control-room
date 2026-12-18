@@ -318,7 +318,7 @@ function showAuditReports(reports,latest=false){
 }
 function renderAuditReport(){
   const target=document.getElementById("audit-report");if(!target)return;target.replaceChildren();
-  const report=savedReports.find(r=>r.id===selectedReportId);const mailImport=document.getElementById("audit-mail-import");if(mailImport)mailImport.hidden=!(report?.scope==="security"&&report.source==="local-automated-checks");if(!report)return;
+  const report=savedReports.find(r=>r.id===selectedReportId);for(const id of ["audit-mail-import","audit-api-import"]){const control=document.getElementById(id);if(control)control.hidden=!(report?.scope==="security"&&report.source==="local-automated-checks");}if(!report)return;
   addAuditText(target,"h3",report.scope==="security"?"Security audit · current page":report.source==="local-automated-checks"?"Website audit · current page":"Partial structural audit");addAuditText(target,"p",report.url);
   addAuditText(target,"p",report.summary);
   const coverage=report.siteCoverage;
@@ -356,6 +356,24 @@ function renderAuditReport(){
       const mx=mail.mx;
       addAuditText(target,"p","MX: "+mx.status.replaceAll("-"," ")+(mx.recordCount===null?"":" · "+mx.recordCount+" returned entries")+(mx.warningCount===null?"":" · "+mx.warningCount+" reported warning(s)")+". No mail-server connectivity or TLS conclusions.");
       addAuditText(target,"p","Review non-valid, error, not-validated or warning results with the domain administrator and original report. CAA, DKIM and transport verification remain unassessed. No vulnerability severity has been assigned.");
+    }
+  }
+  if(report.scope==="security"){
+    addAuditText(target,"h3","API security · imported documentation review");
+    const api=report.apiDocumentationEvidence;
+    if(!api)addAuditText(target,"p","Not assessed by the browser. No Spectral OWASP results attached.");
+    else{
+      addAuditText(target,"p","User-selected Spectral OWASP API Security 2023 results · imported "+api.importedAt+". The document's relationship to this site, producer version, rules enabled and capture time are not independently verified.");
+      addAuditText(target,"p",api.recognizedCount+" reported OWASP documentation diagnostic(s); "+api.otherCount+" other diagnostic(s) excluded.");
+      if(api.recognizedCount===0)addAuditText(target,"p","No OWASP diagnostics reported in the supplied file. Coverage remains unknown.");
+      const labels=["Object-level authorization","Authentication","Object-property authorization","Resource consumption","Function-level authorization","Sensitive business flows","Server-side request forgery","Security configuration","API inventory","Third-party API consumption"];
+      for(let index=0;index<labels.length;index++){
+        const count=api.categoryCounts[index];
+        if(count)addAuditText(target,"p","API"+(index+1)+" · "+labels[index]+": "+count+" documentation diagnostic(s)");
+      }
+      const levels=api.diagnosticLevels;
+      addAuditText(target,"p","Linter levels: "+levels.error+" error, "+levels.warning+" warning, "+levels.information+" information, "+levels.hint+" hint. These are documentation diagnostic levels, not security severity.");
+      addAuditText(target,"p","Unlisted categories are not assessed. No API requests, authentication or access-control tests were performed. No vulnerability or private-data exposure is established.");
     }
   }
   if(report.headers){
@@ -482,19 +500,19 @@ document.getElementById("audit-printable-download")?.addEventListener("click",as
   finally{button.disabled=false;}
 });
 
-document.getElementById("audit-mail-file")?.addEventListener("change",async event=>{
+for(const [fileId,statusId,messageType] of [["audit-mail-file","audit-mail-status","activeAuditImportMailEvidence"],["audit-api-file","audit-api-status","activeAuditImportApiEvidence"]]) document.getElementById(fileId)?.addEventListener("change",async event=>{
   if(!event.isTrusted)return;
-  const input=event.target,file=input.files?.[0],status=document.getElementById("audit-mail-status"),reportId=selectedReportId;
+  const input=event.target,file=input.files?.[0],status=document.getElementById(statusId),reportId=selectedReportId;
   if(!file||!reportId)return;
   input.disabled=true;
   try{
     if(file.size>512000)throw Error("Choose a JSON file no larger than 512 KB.");
     const json=await file.text();
     if(selectedReportId!==reportId)throw Error("Selected audit changed; choose the file again.");
-    const response=await chrome.runtime.sendMessage({type:"activeAuditImportMailEvidence",authorized:true,reportId,json});
+    const response=await chrome.runtime.sendMessage({type:messageType,authorized:true,reportId,json});
     if(!response?.ok)throw Error(response?.error||"Import failed.");
     showAuditReports(response.reports);
-    if(status)status.textContent="Imported configuration summary saved locally; original browser observations unchanged.";
+    if(status)status.textContent="Imported summary saved locally; original browser observations unchanged.";
   }catch(e){if(status)status.textContent=String(e?.message||"Import failed.").slice(0,240);}
   finally{input.value="";input.disabled=false;}
 });

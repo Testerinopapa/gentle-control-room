@@ -68,6 +68,32 @@ function normalizeCheckdmarcEvidence(raw,pageUrl){
   if(dnssec==="not-reported"&&mxStatus==="not-reported"&&Object.values(checks).every(c=>c.status==="not-reported"))return null;
   return {source:"checkdmarc-import",domain:host,schemaReference:"checkdmarc 6.0.4 documentation",producerVersion:"unverified",dnssec,mx:mxSummary,checks,reportedDmarcPolicy};
 }
+// Import-only adapter for Spectral JSON diagnostics from the OWASP API Security
+// ruleset (2023). No document parsing, reference resolution, or API requests.
+// A category count is not a vulnerability count or a completed category test.
+function normalizeSpectralEvidence(raw){
+  if(typeof raw!=="string"||raw.length>512000)return null;
+  let diagnostics;
+  try{diagnostics=JSON.parse(raw);}catch{return null;}
+  if(!Array.isArray(diagnostics)||diagnostics.length>10000)return null;
+  const categoryCounts=Array(10).fill(0);
+  const diagnosticLevels={error:0,warning:0,information:0,hint:0};
+  const levels=["error","warning","information","hint"];
+  let otherCount=0;
+  for(const d of diagnostics){
+    if(!d||typeof d!=="object"||Array.isArray(d)||(typeof d.code!=="string"&&!Number.isInteger(d.code))||
+      !Number.isInteger(d.severity)||d.severity<0||d.severity>3||!Array.isArray(d.path)||typeof d.message!=="string")return null;
+    const match=typeof d.code==="string"?/^owasp:api(10|[1-9]):2023-[a-zA-Z0-9-]+$/.exec(d.code):null;
+    if(!match){otherCount++;continue;}
+    categoryCounts[Number(match[1])-1]++;
+    diagnosticLevels[levels[d.severity]]++;
+  }
+  const recognizedCount=diagnostics.length-otherCount;
+  if(diagnostics.length>0&&recognizedCount===0)return null;
+  return {source:"spectral-json-import",rulesetReference:"Spectral OWASP API Security 2023",
+    association:"user-selected-report-unverified",producerVersion:"unverified",
+    diagnosticCount:diagnostics.length,recognizedCount,otherCount,categoryCounts,diagnosticLevels};
+}
 let activeAuditPreview=null,activeAuditSaving=false;
 function activeAuditUrl(raw){
   try{
@@ -317,17 +343,19 @@ function buildAuditEngineCoverage(evidence,codexStatus){
 async function handleActiveTabAudit(message,sender){
   if(sender.tab||sender.url!==chrome.runtime.getURL("sidepanel.html"))return {ok:false,error:"Use the extension sidebar."};
   if(message.type==="activeAuditReadHistory")return {ok:true,reports:auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]))};
-  if(message.type==="activeAuditImportMailEvidence"){
-    if(message.authorized!==true||typeof message.reportId!=="string")return {ok:false,error:"Select an authorized local DNS/email report."};
+  if(["activeAuditImportMailEvidence","activeAuditImportApiEvidence"].includes(message.type)){
+    const isApi=message.type==="activeAuditImportApiEvidence";
+    if(message.authorized!==true||typeof message.reportId!=="string")return {ok:false,error:"Select a saved audit and permitted local results."};
     if(activeAuditSaving)return {ok:false,error:"Another audit is saving. Try again when it finishes."};
     activeAuditSaving=true;
     try{
       const reports=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
       const index=reports.findIndex(r=>r.id===message.reportId&&r.scope==="security"&&r.source==="local-automated-checks");
       if(index<0)return {ok:false,error:"Choose a saved security audit first."};
-      const summary=normalizeCheckdmarcEvidence(message.json,reports[index].url);
-      if(!summary)return {ok:false,error:"Cannot import. Use one matching hostname in a checkdmarc JSON export (max 512 KB) containing supported results."};
-      reports[index]={...reports[index],domainMailEvidence:{...summary,importedAt:new Date().toISOString()}};
+      const summary=isApi?normalizeSpectralEvidence(message.json):normalizeCheckdmarcEvidence(message.json,reports[index].url);
+      if(!summary)return {ok:false,error:isApi?"Cannot import. Choose a Spectral JSON diagnostic array (max 512 KB) with OWASP 2023 rules or an empty result.":"Cannot import. Use one matching hostname in a checkdmarc JSON export (max 512 KB) containing supported results."};
+      const field=isApi?"apiDocumentationEvidence":"domainMailEvidence";
+      reports[index]={...reports[index],[field]:{...summary,importedAt:new Date().toISOString()}};
       await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:reports[0],[ACTIVE_AUDIT_HISTORY]:reports});
       return {ok:true,reports};
     }finally{activeAuditSaving=false;}
