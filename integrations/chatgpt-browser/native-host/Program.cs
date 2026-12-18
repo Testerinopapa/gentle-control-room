@@ -59,7 +59,7 @@ internal static class Program
             CodexBridge.IsCapabilitiesRequest("""{"version":2,"type":"codex_capabilities"}""") ||
             CodexBridge.IsCapabilitiesRequest("""{"version":1,"type":"codex_analyze"}"""))
           return 1;
-        if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest() || !ProjectMemoryBridge.SelfTest()) return 1;
+        if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest() || !ProjectMemoryBridge.SelfTest() || !OpenHackPilot.SelfTest()) return 1;
         if (CodexBridge.ClassifyCliFailure("private text: usage limit reached", 1) != "usage-or-rate-limit" ||
             CodexBridge.ClassifyCliFailure("401 Unauthorized", 1) != "authentication" ||
             CodexBridge.ClassifyCliFailure("", 9009) != "cli-not-found" ||
@@ -69,6 +69,10 @@ internal static class Program
 
       if (args.Length == 1 && args[0] == "--self-test-remediation")
         return RemediationBridge.SelfTestGitAsync().GetAwaiter().GetResult() ? 0 : 1;
+
+      // Explicit local pilot only; never dispatched through browser messaging.
+      if (args.Length == 2 && args[0] == "--openhack-pilot-router")
+        return OpenHackPilot.RunAsync(args[1]).GetAwaiter().GetResult();
 
       // Installer smoke check: confirm the published executable can read its own
       // manifest and that the registered extension origin is allowlisted.
