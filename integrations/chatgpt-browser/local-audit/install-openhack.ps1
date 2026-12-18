@@ -16,9 +16,48 @@ $head = & git -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $head -ne $revision) { throw "Unexpected OpenHack revision; not modifying existing checkout." }
 $changes = & git -C $root status --porcelain --untracked-files=no
 if ($LASTEXITCODE -ne 0 -or $changes) { throw "OpenHack tracked files changed; not proceeding." }
+# Resolve a real executable rather than relying on a possibly stale py launcher.
+function Test-BenchmarkPython([string]$candidate) {
+  if (!(Test-Path -LiteralPath $candidate -PathType Leaf) -or $candidate -match '\\WindowsApps\\') { return $false }
+  try {
+    & $candidate -c "import sys, venv, ensurepip; sys.exit(0 if sys.version_info >= (3, 9) else 1)" 2>$null
+    return ($LASTEXITCODE -eq 0)
+  } catch { return $false }
+}
+function Find-BenchmarkPython {
+  $candidates = @()
+  foreach ($name in @("python.exe","python3.exe")) {
+    $candidates += @(Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object Source)
+  }
+  foreach ($version in @("311","312","313","314","310","39")) {
+    $candidates += Join-Path $env:LOCALAPPDATA "Programs\Python\Python$version\python.exe"
+  }
+  # Consult launcher inventory without executing its stale default registration.
+  if (Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue) {
+    try {
+      $candidates += @(& py.exe -0p 2>$null | ForEach-Object {
+        if ($_ -match '([A-Za-z]:\\.*python\.exe)\s*$') { $Matches[1] }
+      })
+    } catch { }
+  }
+  foreach ($candidate in ($candidates | Select-Object -Unique)) {
+    if (Test-BenchmarkPython $candidate) { return $candidate }
+  }
+  throw "No working Python 3.9+ with venv and ensurepip found. Install or repair Python, then run this installer again."
+}
 $python = Join-Path $root ".venv\Scripts\python.exe"
-if (!(Test-Path $python)) {
-  Invoke-Checked py @("-3.11","-m","venv",(Join-Path $root ".venv"))
+if (!(Test-BenchmarkPython $python)) {
+  $basePython = Find-BenchmarkPython
+  Write-Host "Using Python: $basePython"
+  Invoke-Checked $basePython @("-m","venv",(Join-Path $root ".venv"))
+}
+# A previous pip failure may leave a virtual environment without OpenHack.
+$dependenciesReady = $false
+try {
+  & $python -c "import openhack, jsonschema, yaml" 2>$null
+  $dependenciesReady = $LASTEXITCODE -eq 0
+} catch { }
+if (!$dependenciesReady) {
   Invoke-Checked $python @("-m","pip","install","--editable",$root)
 }
 if (!(Test-Path $fixture)) {

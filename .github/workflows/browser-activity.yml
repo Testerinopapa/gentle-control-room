@@ -59,14 +59,16 @@ jobs:
       - name: Validate Windows native-host installer syntax
         shell: pwsh
         run: |
-          $tokens = $null
-          $parseErrors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path 'integrations/chatgpt-browser/install-host.ps1').Path,
-            [ref]$tokens, [ref]$parseErrors) | Out-Null
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | ForEach-Object { Write-Error $_ }
-            exit 1
+          foreach ($installer in @('integrations/chatgpt-browser/install-host.ps1','integrations/chatgpt-browser/local-audit/install-openhack.ps1')) {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $installer).Path,
+              [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | ForEach-Object { Write-Error $_ }
+              exit 1
+            }
           }
       - name: Stage 2 live GitHub regression
         run: node --test integrations/chatgpt-browser/tests/stage2-live-github.test.mjs
