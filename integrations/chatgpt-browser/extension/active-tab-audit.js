@@ -419,6 +419,36 @@ function buildAuditEngineCoverage(evidence,codexStatus){
   },"Optional interpretation unavailable; local findings retained."));
   return coverage;
 }
+
+async function appendOpenHackBenchmark(report,job,phase){
+  const add=(status,detail)=>report.engineCoverage.push({id:"openhack",name:"OpenHack · isolated source benchmark",status,detail});
+  if(!["router","experts","triage"].includes(phase)){
+    add("not-assessed","Not requested. OpenHack uses a separate authorized source fixture; the public page is not its target.");
+    return;
+  }
+  let response;
+  try{
+    const caps=await requestNativeCodex({version:1,type:"codex_capabilities"},job,10000);
+    if(caps?.openhackBenchmarkVersion!==1){add("unavailable","Update the native host with OpenHack benchmark support.");return;}
+    response=await requestNativeCodex({type:"openhack_benchmark",version:1,approved:true,phase},job,700000);
+  }catch{add("failed","The isolated benchmark did not complete. Page observations are unaffected.");return;}
+  if(response?.status==="unavailable"){add("unavailable","Install the isolated benchmark with the native-host installer.");return;}
+  const keys=["routingUnits","scenarios","reviewed","candidates","triaged","findings"];
+  if(!["partial","completed","failed"].includes(response?.status)||response.scope!=="isolated-source-benchmark"||
+    response.expert!=="broken-access-control"||response.phase!==phase||!["router","experts","triage","none"].includes(response.nextPhase)||
+    !keys.every(k=>Number.isSafeInteger(response[k])&&response[k]>=0&&response[k]<=100)||
+    response.reviewed>response.scenarios||response.triaged>response.candidates||response.findings>response.triaged||
+    typeof response.validated!=="boolean"||(response.status==="completed")!==response.validated||
+    (!response.validated&&response.findings!==0)){
+    add("failed","No validated benchmark summary returned. No public-site vulnerability inference.");return;
+  }
+  const summary={scope:response.scope,expert:response.expert,phase,nextPhase:response.nextPhase,status:response.status,validated:response.validated};
+  for(const k of keys)summary[k]=response[k];
+  report.openhackBenchmark=summary;
+  const next={router:"Route benchmark",experts:"Review recorded scenarios",triage:"Triage recorded candidates",none:"No further phase queued"}[summary.nextPhase];
+  add(summary.status,summary.routingUnits+" routing unit(s); "+summary.reviewed+" of "+summary.scenarios+" scenario(s) reviewed; "+summary.triaged+" of "+summary.candidates+" candidate(s) triaged; "+summary.findings+" final finding(s) in the isolated benchmark only. "+(summary.validated?"Upstream validation passed. ":"Not yet fully validated. ")+"Next: "+next+". Not findings about this website.");
+}
+
 // Keep local diagnostics out of the optional Codex prompt. Only retain bounded
 // counts and scores for advisory IDs already present in this report.
 async function appendLocalReview(report,job){
@@ -599,10 +629,12 @@ async function handleActiveTabAudit(message,sender){
   const preview=activeAuditPreview;activeAuditPreview=null;
   if(message.approved!==true||!preview||preview.id!==message.id||preview.until<Date.now())return {ok:false,error:"Review a fresh capture first."};
   const localOnly=message.localOnly===true;
+  const openhackPhase=preview.evidence.securityFocus&&["router","experts","triage"].includes(message.openhackPhase)?message.openhackPhase:null;
+  const usesCodex=!localOnly||Boolean(openhackPhase);
   if(activeAuditSaving)return {ok:false,error:"Another audit is saving. Capture again when it finishes."};
-  if(!localOnly&&(analysisRunning||fixBusy))return {ok:false,error:"Another Codex job is running. Capture again when it finishes."};
+  if(usesCodex&&(analysisRunning||fixBusy))return {ok:false,error:"Another Codex job is running. Capture again when it finishes."};
   const job={automatic:false,cancelled:false,cancel:null};activeAuditSaving=true;
-  if(!localOnly)analysisRunning=job;
+  if(usesCodex)analysisRunning=job;
   try{
     if(!await approvedActiveAuditTab(preview.tabId,preview.url))return {ok:false,error:"The approved tab changed. Capture again."};
     // Local rule findings are authoritative for this report. Keep the existing
@@ -714,6 +746,7 @@ async function handleActiveTabAudit(message,sender){
     }
     if(report.scope==="security"){
       await appendLocalReview(report,job);
+      await appendOpenHackBenchmark(report,job,openhackPhase);
       report.engineCoverage.push(
         {id:"defectdojo",name:"DefectDojo",status:"not-assessed",detail:"No external tracking or deduplication. Reports stay local."},
         {id:"crapi",name:"OWASP crAPI",status:"not-assessed",detail:"No authorization or business-logic tests on public pages."}

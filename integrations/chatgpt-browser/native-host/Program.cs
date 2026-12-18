@@ -59,7 +59,7 @@ internal static class Program
             CodexBridge.IsCapabilitiesRequest("""{"version":2,"type":"codex_capabilities"}""") ||
             CodexBridge.IsCapabilitiesRequest("""{"version":1,"type":"codex_analyze"}"""))
           return 1;
-        if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest() || !ProjectMemoryBridge.SelfTest() || !OpenHackPilot.SelfTest()) return 1;
+        if (!RemediationBridge.SelfTest() || !ActiveTabAuditBridge.SelfTest() || !ProjectMemoryBridge.SelfTest() || !OpenHackPilot.SelfTest() || !OpenHackBenchmark.SelfTest()) return 1;
         if (CodexBridge.ClassifyCliFailure("private text: usage limit reached", 1) != "usage-or-rate-limit" ||
             CodexBridge.ClassifyCliFailure("401 Unauthorized", 1) != "authentication" ||
             CodexBridge.ClassifyCliFailure("", 9009) != "cli-not-found" ||
@@ -120,7 +120,7 @@ internal static class Program
       if (CodexBridge.IsCapabilitiesRequest(json))
       {
         WriteJson(stdout, new { ok = true, codexAnalyze = true,
-          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, historyAnalysisVersion = 1, remediationVersion = 2, remediationProgressVersion = 1, remediationPatchVersion = 1, websiteAuditVersion = 1, activeTabAuditVersion = 1, activeTabAuditReportVersion = 1, activeTabSecurityVersion = 1, activeTabHeaderVersion = 1, activeTabPassiveVersion = 1, activeTabCookieVersion = 1, activeTabDisclosureVersion = 1 });
+          protocolVersion = CodexBridge.ProtocolVersion, actionableReportVersion = CodexBridge.ActionableReportVersion, historyAnalysisVersion = 1, remediationVersion = 2, remediationProgressVersion = 1, remediationPatchVersion = 1, websiteAuditVersion = 1, activeTabAuditVersion = 1, activeTabAuditReportVersion = 1, activeTabSecurityVersion = 1, activeTabHeaderVersion = 1, activeTabPassiveVersion = 1, activeTabCookieVersion = 1, activeTabDisclosureVersion = 1, openhackBenchmarkVersion = 1 });
         return 0;
       }
 
@@ -133,6 +133,12 @@ internal static class Program
       if (RemediationBridge.IsRequest(json))
       {
         WriteJson(stdout, RemediationBridge.HandleAsync(json, stage => WriteJson(stdout, new { type = "remediation_progress", stage })).GetAwaiter().GetResult());
+        return 0;
+      }
+
+      if (OpenHackBenchmark.IsRequest(json))
+      {
+        WriteJson(stdout, OpenHackBenchmark.RunAsync(json).GetAwaiter().GetResult());
         return 0;
       }
 

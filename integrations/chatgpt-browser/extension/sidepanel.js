@@ -217,6 +217,7 @@ async function auditCurrentPage(event){
   const rawQueue=queueInput?.value||"";
   const forceRefresh=document.getElementById("active-audit-force-refresh")?.checked===true;
   const includeCodex=document.getElementById("active-audit-include-codex")?.checked===true;
+  const openhackPhase=document.getElementById("active-audit-openhack-phase")?.value||"off";
   const includePublicDns=document.getElementById("active-audit-public-dns")?.checked===true;
   let completed=0,total=1,discoveryNote="";
   try{
@@ -243,7 +244,7 @@ async function auditCurrentPage(event){
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin||(selected.url&&tab.url!==selected.url))
       throw Error("The active page does not match the approved page, or Edge still withholds access. No evidence collected.");
     const queue=parseAuditPageQueue(tab.url,rawQueue,origin);
-    if(!forceRefresh&&!rawQueue.trim()&&!includeCodex){
+    if(!forceRefresh&&!rawQueue.trim()&&!includeCodex&&openhackPhase==="off"){
       const stored=await chrome.runtime.sendMessage({type:"activeAuditReadHistory"});
       const cached=stored?.ok&&reusableAuditReport(stored.reports,tab.url,Date.now(),includePublicDns);
       const current=await activeTab();
@@ -283,7 +284,7 @@ async function auditCurrentPage(event){
         throw Error("The page returned an HTTP error. Remaining pages were not visited.");
       }
       auditStatus.textContent="Preparing report · page "+(i+1)+" of "+total+"…";
-      const result=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:!includeCodex});
+      const result=await chrome.runtime.sendMessage({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:!includeCodex,...(i===0&&openhackPhase!=="off"?{openhackPhase}:{})});
       if(!result?.ok)throw Error(result?.error||"Analysis failed.");
       completed++;
       showAuditReports(result.reports||[],true);

@@ -1,5 +1,6 @@
 param(
-  [string]$ExtensionId
+  [string]$ExtensionId,
+  [switch]$InstallOpenHackBenchmark
 )
 $ErrorActionPreference = "Stop"
 
@@ -54,3 +55,7 @@ New-Item -Path $key -Force | Out-Null
 Set-Item -Path $key -Value $manifest
 Write-Host "Native messaging host registered for Edge extension $ExtensionId"
 Write-Host "No collection occurs until you opt into a ChatGPT tab in the extension."
+
+if ($InstallOpenHackBenchmark) {
+  & (Join-Path $PSScriptRoot "local-audit\install-openhack.ps1")
+}

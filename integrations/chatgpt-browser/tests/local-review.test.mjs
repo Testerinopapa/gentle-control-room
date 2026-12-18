@@ -58,3 +58,31 @@ test("DefectDojo projection excludes private report content and keeps reviews un
   assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
   assert.throws(()=>genericFindings({...report,observations:[]}));
 });
+
+test("OpenHack benchmark is opt-in and sends no public-site evidence",async()=>{
+  const requests=[];
+  const reply={status:"partial",phase:"router",nextPhase:"experts",scope:"isolated-source-benchmark",
+    expert:"broken-access-control",routingUnits:1,scenarios:1,reviewed:0,candidates:0,triaged:0,findings:0,validated:false,private:"PRIVATE"};
+  const context=vm.createContext({requestNativeCodex:async message=>{requests.push(message);return message.type==="codex_capabilities"?{openhackBenchmarkVersion:1}:reply;}});
+  vm.runInContext(source,context);
+  const skipped={url:"https://example.test/PRIVATE",engineCoverage:[],observations:[]};
+  await context.appendOpenHackBenchmark(skipped,{},null);
+  assert.equal(requests.length,0);
+  assert.equal(skipped.engineCoverage[0].status,"not-assessed");
+  const report={url:"https://example.test/PRIVATE",engineCoverage:[],observations:[]};
+  await context.appendOpenHackBenchmark(report,{},"router");
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)),[{version:1,type:"codex_capabilities"},{type:"openhack_benchmark",version:1,approved:true,phase:"router"}]);
+  assert.equal(report.openhackBenchmark.nextPhase,"experts");
+  assert.equal(report.openhackBenchmark.scenarios,1);
+  assert.equal(report.engineCoverage[0].status,"partial");
+  assert.equal(report.observations.length,0);
+  assert.doesNotMatch(JSON.stringify(report.openhackBenchmark),/PRIVATE/);
+  reply.status="completed";
+  await context.appendOpenHackBenchmark(skipped,{},"router");
+  assert.equal(skipped.engineCoverage.at(-1).status,"failed");
+  reply.status="completed";reply.validated=true;reply.phase="triage";reply.nextPhase="none";reply.reviewed=1;reply.candidates=1;reply.triaged=1;reply.findings=1;
+  await context.appendOpenHackBenchmark(report,{},"triage");
+  assert.equal(report.openhackBenchmark.findings,1);
+  assert.equal(report.engineCoverage.at(-1).status,"completed");
+  assert.equal(report.observations.length,0);
+});

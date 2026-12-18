@@ -132,3 +132,12 @@ dotnet run --project integrations/chatgpt-browser/native-host/GentleControlRoom.
 ```
 
 Use the returned JSON in the original isolated OpenHack run with upstream `record-scenario-backlog`; the host does not mark scenarios or findings complete. The command is only a router pilot, not the expert/triage integration. Existing native-host checks exercise rejection of wrong-sized and modified inputs, without model calls. Live acceptance requires the signed-in Windows host.
+
+
+### OpenHack in the extension
+
+One-time Windows setup from the repository root: run `integrations/chatgpt-browser/install-host.ps1 -InstallOpenHackBenchmark` (or run its local-audit/install-openhack.ps1 setup if the latest host is already installed). This uses Git and Python 3.11, checks out OpenHack at revision e43e4cb2bf8d8810467b987f798304af23dbcdc1 into the user's local application data directory, installs upstream dependencies, and prepares a fixed JavaScript policy fixture with one mandatory broken-access-control routing unit. No server is started. Existing run artifacts are preserved; a digest mismatch stops the setup.
+
+Reload the extension. In Website security audit, choose **OpenHack · isolated source benchmark → Route benchmark**, then click **Audit current page**. This single click sends no site URL or page content to OpenHack, and uses the existing signed-in read-only Codex bridge. The router's JSON must pass the upstream backlog recorder. The JSON and printable report show the phase, coverage counts and next phase separately from page observations. Choose **Review recorded scenarios** after inspecting the backlog summary, and **Triage recorded candidates** after reviewing candidate counts. Each scenario and candidate gets an independent Codex invocation and is recorded by upstream OpenHack; the final status is completed only after upstream validation of a nonempty run. A failed or missing result is never reported as a passed check. Scope is the fixed isolated source benchmark, not the audited public website. The previous command-line router pilot remains unchanged.
+
+OpenHack is a source-review harness, not a black-box website scanner. General source inputs and external target testing are not enabled by this benchmark integration.

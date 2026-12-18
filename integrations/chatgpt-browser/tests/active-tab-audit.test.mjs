@@ -638,3 +638,17 @@ test("authorized mail import attaches a redacted supplement only to the selected
  assert.equal(replacement.ok,true);assert.equal(replacement.reports[0].domainMailEvidence.dnssec,"reported-not-validated");
  assert.equal(replacement.reports.length,1);
 });
+
+test("one approved security audit records the optional isolated OpenHack phase separately",async()=>{
+ const s=setup();s.setNative(m=>m.type==="codex_capabilities"?{openhackBenchmarkVersion:1}:m.type==="openhack_benchmark"?
+  {scope:"isolated-source-benchmark",expert:"broken-access-control",phase:"router",nextPhase:"experts",status:"partial",
+    routingUnits:1,scenarios:1,reviewed:0,candidates:0,triaged:0,findings:0,validated:false}:{status:"unavailable"});
+ const r=await s.handle({type:"activeAuditPreview",tabId:7,url:s.tab.url,scope:"security"},s.side);
+ const result=await s.handle({type:"activeAuditAnalyze",id:r.id,approved:true,localOnly:true,openhackPhase:"router"},s.side);
+ assert.equal(result.ok,true);
+ assert.equal(result.reports[0].openhackBenchmark.nextPhase,"experts");
+ assert.equal(result.reports[0].engineCoverage.find(x=>x.id==="openhack").status,"partial");
+ assert.equal(result.reports[0].observations.length,0);
+ const request=s.calls.find(x=>x.type==="openhack_benchmark");
+ assert.deepEqual(JSON.parse(JSON.stringify(request)),{type:"openhack_benchmark",version:1,approved:true,phase:"router"});
+});
