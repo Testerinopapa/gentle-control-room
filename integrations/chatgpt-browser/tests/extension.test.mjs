@@ -3040,15 +3040,15 @@ test("hidden current address is resolved by optional tab metadata permission wit
    if(scenario==="granted"){
      assert.equal(doc.getElementById("active-audit-address").textContent,"https://example.com/");
      await ctx.auditCurrentPage({isTrusted:true});
-     assert.deepEqual(requests,[{permissions:["tabs"]},{origins:["https://example.com/*"]}]);
-     assert.equal(audits.length,1);assert.equal(audits[0].url,"https://example.com/");
+     assert.deepEqual(requests,[{permissions:["tabs"]},{origins:["https://example.com/*","https://dns.google/*"]}]);
+     assert.equal(audits.length,1);assert.equal(audits[0].url,"https://example.com/");assert.equal(audits[0].publicDns,true);
    }
   }finally{dom.window.close();}
  }
 });
 
 test("recent completed exact-page audit is reused without new captures; refresh bypasses reuse",async()=>{
- for(const scenario of ["cached","refresh","old","other","incomplete"]){
+ for(const scenario of ["cached","refresh","old","other","incomplete","dns-missing","dns-disabled"]){
   const dom=new JSDOM(markup),doc=dom.window.document,previews=[],analyses=[];
   const report={id:"cached",mode:"active-tab",source:"local-automated-checks",scope:"security",url:scenario==="other"?"https://example.com/other":"https://example.com/",createdAt:new Date(Date.now()-(scenario==="old"?90000000:1000)).toISOString(),headers:{status:scenario==="incomplete"?"not-captured":"completed"},security:{status:"completed"},summary:"Saved report",observations:[]};
   try{
@@ -3059,9 +3059,11 @@ test("recent completed exact-page audit is reused without new captures; refresh 
     return {ok:true,allowed:false,running:false,status:""};
    }}}});
    vm.runInContext(panelSource,ctx);await tick();
+   if(scenario!=="dns-missing"&&scenario!=="dns-disabled")report.publicDnsEvidence={source:"google-public-dns-json",hostname:"example.com",checkedAt:new Date().toISOString(),status:"completed",checks:Object.fromEntries(["spf","dmarc","mx","mtaSts","smtpTlsReporting"].map(id=>[id,{status:"record-observed",count:1,dnssec:"not-reported-authenticated"}]))};
+   doc.getElementById("active-audit-public-dns").checked=scenario!=="dns-disabled";
    doc.getElementById("active-audit-force-refresh").checked=scenario==="refresh";
    await ctx.auditCurrentPage({isTrusted:true});
-   if(scenario==="cached"){assert.equal(previews.length,0);assert.equal(analyses.length,0);assert.match(doc.getElementById("active-audit-status").textContent,/Reused/);}
+   if(scenario==="cached"||scenario==="dns-disabled"){assert.equal(previews.length,0);assert.equal(analyses.length,0);assert.match(doc.getElementById("active-audit-status").textContent,/Reused/);}
    else{assert.equal(previews.length,1);assert.equal(analyses[0].localOnly,true);}
   }finally{dom.window.close();}
  }

@@ -94,6 +94,85 @@ function normalizeSpectralEvidence(raw){
     association:"user-selected-report-unverified",producerVersion:"unverified",
     diagnosticCount:diagnostics.length,recognizedCount,otherCount,categoryCounts,diagnosticLevels};
 }
+// Automated presence-only lookup through the documented Google Public DNS JSON
+// endpoint. Only five standard public record questions for the selected hostname.
+// Never contact mail servers or policy URLs, enumerate names, or retain RDATA.
+const PUBLIC_DNS_PROVIDER="https://dns.google/resolve";
+const PUBLIC_DNS_PERMISSION="https://dns.google/*";
+function publicDnsQuestionSet(host){
+  if(typeof host!=="string"||host.length>240||!host.includes(".")||/^(?:[0-9.]+)$/.test(host)||/\.(?:local|internal|localhost|test|invalid|example)$/i.test(host)||!host.split(".").every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(x)))return null;
+  return [
+    {id:"spf",name:host,type:16,marker:/^"?v=spf1(?:\s|"|$)/i},
+    {id:"dmarc",name:"_dmarc."+host,type:16,marker:/^"?v=DMARC1(?:\s*;|"|$)/i},
+    {id:"mx",name:host,type:15},
+    {id:"mtaSts",name:"_mta-sts."+host,type:16,marker:/^"?v=STSv1(?:\s*;|"|$)/i},
+    {id:"smtpTlsReporting",name:"_smtp._tls."+host,type:16,marker:/^"?v=TLSRPTv1(?:\s*;|"|$)/i}
+  ];
+}
+function classifyPublicDnsAnswer(result,question){
+  const unknown={status:"unavailable",count:null,dnssec:"unknown"};
+  const canonical=name=>typeof name==="string"?name.toLowerCase().replace(/\.$/,""):null;
+  if(!result||result.TC!==false||![0,3].includes(result.Status)||
+     !Array.isArray(result.Question)||result.Question.length!==1||
+     canonical(result.Question[0]?.name)!==question.name||result.Question[0]?.type!==question.type)return unknown;
+  const answers=result.Answer===undefined?[]:result.Answer;
+  if(!Array.isArray(answers)||answers.length>100||answers.some(a=>!a||canonical(a.name)!==question.name||a.type!==question.type||typeof a.data!=="string"||a.data.length>8192))return unknown;
+  if(result.Status===3&&answers.length)return unknown;
+  const dnssec=result.AD===true?"resolver-reports-authenticated":result.AD===false?"not-reported-authenticated":"unknown";
+  const matching=question.type===15?answers:answers.filter(a=>question.marker.test(a.data));
+  const status=matching.length?"record-observed":result.Status===3?"name-not-found":"no-matching-record-observed";
+  return {status,count:matching.length,dnssec};
+}
+async function readPublicDnsJson(response){
+  if(!response?.ok||!/^application\/(?:json|dns-json)\b/i.test(response.headers.get("content-type")||""))return null;
+  const length=Number(response.headers.get("content-length")||0);
+  if(length>65536||!response.body?.getReader)return null;
+  const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+  let total=0,text="";
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      total+=value.byteLength;
+      if(total>65536){await reader.cancel();return null;}
+      text+=decoder.decode(value,{stream:true});
+    }
+    return JSON.parse(text+decoder.decode());
+  }finally{reader.releaseLock();}
+}
+async function runPublicDnsReview(url){
+  let host;
+  try{const selected=new URL(url);if(selected.protocol!=="https:"||selected.username||selected.password||selected.port||selected.search||selected.hash)return null;host=selected.hostname.toLowerCase();}catch{return null;}
+  const questions=publicDnsQuestionSet(host);
+  if(!questions)return null;
+  const unavailable=()=>({status:"unavailable",count:null,dnssec:"unknown"});
+  const base={source:"google-public-dns-json",hostname:host,checkedAt:new Date().toISOString()};
+  const failed=()=>({...base,status:"unavailable",checks:Object.fromEntries(questions.map(q=>[q.id,unavailable()]))});
+  try{
+    if(!await chrome.permissions.contains({origins:[PUBLIC_DNS_PERMISSION]})||typeof AbortSignal?.timeout!=="function")return failed();
+  }catch{return failed();}
+  const results=await Promise.all(questions.map(async q=>{
+    try{
+      const target=new URL(PUBLIC_DNS_PROVIDER);
+      target.searchParams.set("name",q.name);
+      target.searchParams.set("type",String(q.type));
+      target.searchParams.set("cd","0");
+      target.searchParams.set("edns_client_subnet","0.0.0.0/0");
+      const res=await fetch(target.href,{credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(5000)});
+      return [q.id,classifyPublicDnsAnswer(await readPublicDnsJson(res),q)];
+    }catch{return [q.id,unavailable()];}
+  }));
+  const completed=results.filter(([,r])=>r.status!=="unavailable").length;
+  return {...base,status:completed===questions.length?"completed":completed?"partial":"unavailable",checks:Object.fromEntries(results)};
+}
+function recentPublicDnsReview(history,url,now=Date.now()){
+  let host;
+  try{host=new URL(url).hostname.toLowerCase();}catch{return null;}
+  return history.map(r=>r.publicDnsEvidence).find(e=>{
+    const t=Date.parse(e?.checkedAt);
+    return e?.source==="google-public-dns-json"&&e.hostname===host&&Number.isFinite(t)&&now>=t&&now-t<(e.status==="completed"?86400000:300000);
+  })||null;
+}
 let activeAuditPreview=null,activeAuditSaving=false;
 function activeAuditUrl(raw){
   try{
@@ -440,7 +519,7 @@ async function handleActiveTabAudit(message,sender){
       }
       evidence.accessibility={status:accessibility.status,violationRules:accessibility.violationRules,incompleteRules:accessibility.incompleteRules,reportedRules:accessibility.checks.length};
       const id=crypto.randomUUID();
-      activeAuditPreview={id,tabId:message.tabId,url,evidence,until:Date.now()+120000};
+      activeAuditPreview={id,tabId:message.tabId,url,evidence,publicDns:securityFocus&&message.publicDns===true,refreshDns:message.refreshDns===true,until:Date.now()+120000};
       return {ok:true,id,evidence};
     }catch{
       if(typeof clearSecurityHeaders==="function")await clearSecurityHeaders(message.tabId).catch(()=>{});
@@ -560,6 +639,13 @@ async function handleActiveTabAudit(message,sender){
     const summary=preview.evidence.securityFocus?review+" security review signal(s) from the selected passive checks. Header review: "+(preview.evidence.headers?.status||"not-captured")+". Dependency review: "+(preview.evidence.security?.status||"unavailable")+". No finding is proof of exploitability; absence of findings is not proof of security.":detected+" detected issue(s) and "+review+" review signal(s) on the current page. "+(accessibility?.status==="completed"?"axe-core reported "+accessibility.violationRules+" accessibility violation rule(s), "+accessibility.incompleteRules+" rule(s) needing manual review.":"axe-core was unavailable; accessibility coverage is incomplete.")+" One page and one browser session only.";
     const report={id:preview.id,url:preview.url,createdAt:new Date().toISOString(),status:"partial",summary,observations,source:"local-automated-checks",mode:"active-tab",metrics:preview.evidence.metrics,performance:preview.evidence.performance||{},accessibility,scope:preview.evidence.securityFocus?"security":"legacy",headers:preview.evidence.headers,zap:preview.evidence.zap,security:preview.evidence.security,engineCoverage:buildAuditEngineCoverage(preview.evidence,codexStatus),codexSummary,codexPlan,codexStatus,codexError};
     const history=auditHistory(await chrome.storage.local.get([ACTIVE_AUDIT_KEY,ACTIVE_AUDIT_HISTORY]));
+    if(preview.publicDns){
+      // Capture has succeeded and the same selected public tab must still be active.
+      if(!await approvedActiveAuditTab(preview.tabId,preview.url))return {ok:false,error:"The approved tab changed. Audit stopped."};
+      report.publicDnsEvidence=(!preview.refreshDns&&recentPublicDnsReview(history,preview.url))||await runPublicDnsReview(preview.url);
+      if(!await approvedActiveAuditTab(preview.tabId,preview.url))return {ok:false,error:"The approved tab changed during DNS review. Audit stopped."};
+      report.engineCoverage.push({id:"public-dns",name:"Google Public DNS · record presence",status:report.publicDnsEvidence?.status||"not-assessed",detail:"Fixed public record questions for this exact hostname. No policy retrieval, mail connectivity or record validity testing."});
+    }
     if(report.scope==="security")report.siteCoverage=buildSiteAuditCoverage(report,history.slice(0,19));
     const reports=[report,...history.filter(r=>r.id!==report.id)].slice(0,20);
     await chrome.storage.local.set({[ACTIVE_AUDIT_KEY]:report,[ACTIVE_AUDIT_HISTORY]:reports});

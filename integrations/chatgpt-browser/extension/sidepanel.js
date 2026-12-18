@@ -31,8 +31,8 @@ function selectedAuditOrigin(raw){
   return new URL(url).origin;
 }
 // Invoke directly in the trusted button handler, before any asynchronous tab lookup.
-function requestAuditSiteAccess(origin){
-  return chrome.permissions.request({origins:[origin+"/*"]});
+function requestAuditSiteAccess(origin,includePublicDns=false){
+  return chrome.permissions.request({origins:[...new Set([origin+"/*",...(includePublicDns?["https://dns.google/*"]:[])])]});
 }
 async function activeTab(){
   const current=await chrome.tabs.query({active:true,currentWindow:true});
@@ -106,8 +106,8 @@ fixButton?.addEventListener("click",async()=>{
 
 const captureButton=document.getElementById("active-audit-capture"),auditStatus=document.getElementById("active-audit-status");
 let auditStopRequested=false;
-function reusableAuditReport(reports,url,now=Date.now()){
-  return Array.isArray(reports)?reports.find(r=>r?.mode==="active-tab"&&r.source==="local-automated-checks"&&r.scope==="security"&&r.url===url&&r.headers?.status==="completed"&&r.security?.status==="completed"&&Number.isFinite(Date.parse(r.createdAt))&&now-Date.parse(r.createdAt)>=0&&now-Date.parse(r.createdAt)<86400000):null;
+function reusableAuditReport(reports,url,now=Date.now(),requirePublicDns=false){
+  return Array.isArray(reports)?reports.find(r=>r?.mode==="active-tab"&&r.source==="local-automated-checks"&&r.scope==="security"&&r.url===url&&r.headers?.status==="completed"&&r.security?.status==="completed"&&Number.isFinite(Date.parse(r.createdAt))&&now-Date.parse(r.createdAt)>=0&&now-Date.parse(r.createdAt)<86400000&&(!requirePublicDns||(r.publicDnsEvidence?.status==="completed"&&Date.parse(r.publicDnsEvidence.checkedAt)<=now&&now-Date.parse(r.publicDnsEvidence.checkedAt)<86400000))):null;
 }
 function parseAuditPageQueue(currentUrl,raw,origin){
   const lines=String(raw||"").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -217,6 +217,7 @@ async function auditCurrentPage(event){
   const rawQueue=queueInput?.value||"";
   const forceRefresh=document.getElementById("active-audit-force-refresh")?.checked===true;
   const includeCodex=document.getElementById("active-audit-include-codex")?.checked===true;
+  const includePublicDns=document.getElementById("active-audit-public-dns")?.checked===true;
   let completed=0,total=1,discoveryNote="";
   try{
     const selected=displayedAuditTab;
@@ -236,15 +237,15 @@ async function auditCurrentPage(event){
     const origin=selectedAuditOrigin(selected.url);
     if(!origin)throw Error("Open an eligible public HTTPS page first.");
     // The trusted click authorizes the selected public origin and the disclosed bounded run.
-    const granted=await requestAuditSiteAccess(origin);
-    if(!granted)throw Error("Site access was not granted. Nothing was collected.");
+    const granted=await requestAuditSiteAccess(origin,includePublicDns);
+    if(!granted)throw Error("Site or optional DNS resolver access was not granted. Turn off public DNS checks to run without resolver access.");
     const tab=await activeTab();
     if(tab?.id!==selected.id||!canShowActiveAudit(tab.url)||new URL(tab.url).origin!==origin||(selected.url&&tab.url!==selected.url))
       throw Error("The active page does not match the approved page, or Edge still withholds access. No evidence collected.");
     const queue=parseAuditPageQueue(tab.url,rawQueue,origin);
     if(!forceRefresh&&!rawQueue.trim()&&!includeCodex){
       const stored=await chrome.runtime.sendMessage({type:"activeAuditReadHistory"});
-      const cached=stored?.ok&&reusableAuditReport(stored.reports,tab.url);
+      const cached=stored?.ok&&reusableAuditReport(stored.reports,tab.url,Date.now(),includePublicDns);
       const current=await activeTab();
       if(current?.id!==tab.id||current.url!==tab.url||current.pendingUrl)throw Error("The selected page changed. Audit stopped.");
       if(cached){
@@ -272,7 +273,7 @@ async function auditCurrentPage(event){
       }
       if(auditStopRequested)break;
       auditStatus.textContent="Running security checks · page "+(i+1)+" of "+total+"…";
-      const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url,scope:"security",reloadForHeaders:true});
+      const r=await chrome.runtime.sendMessage({type:"activeAuditPreview",tabId:tab.id,url,scope:"security",reloadForHeaders:true,publicDns:includePublicDns,refreshDns:forceRefresh&&i===0});
       if(!r?.ok||typeof r.id!=="string")throw Error(r?.error||"Capture failed.");
       const current=await activeTab();
       if(current?.id!==tab.id||current.url!==url||current.pendingUrl)
@@ -341,9 +342,21 @@ function renderAuditReport(){
     for(const engine of report.engineCoverage)addAuditText(target,"p",engine.name+": "+engine.status.replaceAll("-"," ")+" — "+engine.detail);
   }
   if(report.scope==="security"){
+    addAuditText(target,"h3","Public DNS · automated record presence");
+    const dns=report.publicDnsEvidence;
+    if(!dns)addAuditText(target,"p","Not assessed. Enable public DNS when running a fresh audit.");
+    else{
+      addAuditText(target,"p","Google Public DNS · "+dns.hostname+" · checked "+dns.checkedAt+" · "+dns.status+". Exact hostname only; this may be a web subdomain rather than the organization’s mail domain.");
+      const labels={spf:"SPF",dmarc:"DMARC",mx:"MX",mtaSts:"MTA-STS",smtpTlsReporting:"SMTP TLS reporting"};
+      for(const [id,label] of Object.entries(labels)){
+        const state=dns.checks[id];
+        addAuditText(target,"p",label+": "+state.status.replaceAll("-"," ")+(state.count===null?"":" · "+state.count+" matching record(s)")+" · DNSSEC: "+state.dnssec.replaceAll("-"," "));
+      }
+      addAuditText(target,"p","Presence is not validity or mail delivery. No mail server or policy URL was contacted. Resolver authentication signals are not independent DNSSEC validation; absent or unavailable evidence is not a confirmed security issue.");
+    }
     addAuditText(target,"h3","DNS and email security · imported configuration results");
     const mail=report.domainMailEvidence;
-    if(!mail)addAuditText(target,"p","Not assessed by the browser audit. No external results attached.");
+    if(!mail)addAuditText(target,"p","No external checkdmarc validation results attached.");
     else {
       addAuditText(target,"p","User-supplied checkdmarc summary for "+mail.domain+" · imported "+mail.importedAt+". Producer version, capture time and validity of the source are not independently verified. The browser did not run these checks.");
       addAuditText(target,"p","DNSSEC: "+mail.dnssec.replaceAll("-"," ")+". A not-validated result may also reflect unsigned DNS or a validation failure.");
